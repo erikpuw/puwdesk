@@ -14,13 +14,15 @@ fn check() -> Result<(), String> {
         .ok_or("Usage: portable-check <executable>")?;
     let b = std::fs::read(&file).map_err(|e| e.to_string())?;
     let names = puwdesk::portable::imports(&b)?;
+    let system_directory = std::path::PathBuf::from(
+        std::env::var_os("SystemRoot").ok_or("SystemRoot is unavailable")?,
+    )
+    .join("System32");
     for dll in &names {
         if puwdesk::portable::is_vc_runtime(dll) {
             return Err(format!("VC runtime import: {dll}"));
         }
-        if !std::path::Path::new("C:/Windows/System32")
-            .join(dll)
-            .is_file()
+        if !system_directory.join(dll).is_file()
             && !dll.to_ascii_lowercase().starts_with("api-ms-win-")
             && !dll.to_ascii_lowercase().starts_with("ext-ms-win-")
         {

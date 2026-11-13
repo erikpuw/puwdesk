@@ -1,6 +1,6 @@
 # puwdesk
 
-PuwDesk là dự án hình nền động mới bằng Rust cho Windows. Cảnh đầu tiên là vườn nổi trên mây, với cây, cỏ, dây leo và các lớp mây phản ứng theo chuột.
+puwdesk là dự án hình nền động mới bằng Rust cho Windows. Cảnh đầu tiên là vườn nổi trên mây, với cây, cỏ, dây leo và các lớp mây phản ứng theo chuột.
 
 ![Mẫu hình vườn nổi trên mây](docs/assets/floating-garden-reference.png)
 
@@ -12,7 +12,9 @@ Mẫu trên đã được chọn làm hướng hình ảnh. Bản dựng sẽ gi
 
 Ứng dụng vẽ một khung hình tĩnh khi khởi động, rồi chỉ chạy chuyển động khi desktop trống. Cửa sổ ứng dụng thông thường làm animation dừng; widget không có thanh tiêu đề và không nhận focus được xem là một phần của desktop. Không đổi ảnh nền Windows đã lưu.
 
-Bản DX12 ban đầu dùng RAM cao. Đo release trên Intel UHD: đỉnh private memory 230,64 MiB; giới hạn allocator giảm còn 180,53 MiB. Hai số đo đều chưa đạt mục tiêu 120 MiB. Phần render đang được tối ưu tiếp; chưa coi đây là bản phát hành ổn định. Chưa kiểm chứng Windows sạch, đa màn hình thật hoặc GPU counters.
+Mây xa và mây gần tự trôi theo thời gian với tốc độ khác nhau, kể cả khi chuột đứng yên. Từng tia nắng sáng lên rồi dịu xuống lệch nhịp phía sau cây và đảo. Chuột chỉ bổ sung tương tác nhẹ; tùy chọn giảm chuyển động dừng phần chuyển động nền này.
+
+Bản render hiện tại dùng Direct3D 11 và DirectComposition của Windows. Đo ngắn 5 giây trên Intel UHD, một màn hình 1920×1080: khung hình đầu khoảng 475 ms, đỉnh private memory 96,71 MiB, working set 99,29 MiB. Bản DX12 trước đó đạt 230,64 MiB private memory trong phép đo khởi tạo. Các số này chưa thay thế kiểm tra chạy ổn định 5 phút, độ trễ khung hình hoặc tải GPU. Chưa kiểm chứng Windows sạch hay đa màn hình thật.
 
 ## Chạy bản thử trên máy phát triển
 
@@ -34,11 +36,11 @@ Lệnh thứ hai mở preview; lệnh thứ ba chạy wallpaper rồi tự thoá
 
 ## Hướng kỹ thuật
 
-Ứng dụng dùng Rust, Win32, wgpu và WGSL. Cảnh là minh họa 2D tách lớp; mesh và shader điều khiển chuyển động. Tài nguyên cảnh và bảng dịch được nhúng trong executable.
+Ứng dụng dùng Rust, Win32, Direct3D 11, DirectComposition và HLSL. Cảnh là minh họa 2D tách lớp; shader điều khiển chuyển động. Texture và thiết bị đồ họa được dùng chung giữa các màn hình. Tài nguyên cảnh và bảng dịch được nhúng trong executable. Không dùng WebGL2, WebView2 hoặc trình duyệt để chạy cảnh.
 
 Bản phát hành MSVC sẽ liên kết tĩnh C runtime bằng `-C target-feature=+crt-static`. Trước khi phát hành phải kiểm tra DLL phụ thuộc và chạy thử trên Windows sạch bằng tài khoản thường, không có mạng. Máy build cần Rust và bộ công cụ C++/Windows SDK; máy người dùng không cần các công cụ đó.
 
-Mức RAM và tải GPU sẽ được đo trên bản release. Chưa có kết quả để cam kết hiệu năng.
+Giải nén gói portable rồi mở `puwdesk.exe`. Bản build liên kết CRT tĩnh và có công cụ kiểm tra import DLL. Việc chạy trên Windows sạch không cài Visual C++ Redistributable vẫn là bước xác minh còn thiếu trước phát hành ổn định.
 
 ## Tài liệu
 
@@ -46,4 +48,4 @@ Mức RAM và tải GPU sẽ được đo trên bản release. Chưa có kết q
 - [Kế hoạch triển khai](docs/superpowers/plans/2026-11-14-floating-garden-implementation.md)
 - [Ảnh mẫu đã chọn](docs/assets/floating-garden-reference.png)
 
-Tham khảo kỹ thuật: [liên kết CRT trong Rust](https://doc.rust-lang.org/reference/linkage.html#static-and-dynamic-c-runtimes), [wgpu](https://wgpu.rs/).
+Giấy phép thư viện: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Tham khảo kỹ thuật: [liên kết CRT trong Rust](https://doc.rust-lang.org/reference/linkage.html#static-and-dynamic-c-runtimes).

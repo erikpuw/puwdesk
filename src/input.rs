@@ -8,7 +8,7 @@ use windows::Win32::{
         CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
         CoUninitialize,
     },
-    UI::Accessibility::{CUIAutomation, IUIAutomation, UIA_ListControlTypeId},
+    UI::Accessibility::{CUIAutomation, IUIAutomation},
 };
 use windows_sys::Win32::{
     Foundation::*, System::LibraryLoader::GetModuleHandleW, UI::WindowsAndMessaging::*,
@@ -18,6 +18,14 @@ static TARGET: AtomicIsize = AtomicIsize::new(0);
 static LEFT_DOWN: AtomicBool = AtomicBool::new(false);
 static CLICK_PENDING: AtomicBool = AtomicBool::new(false);
 static CLICK_POINT: AtomicU64 = AtomicU64::new(0);
+
+fn particle_target(class: &str, control_type: Option<i32>) -> bool {
+    match class {
+        "Progman" | "WorkerW" | "PuwDesk.Wallpaper" => true,
+        "SysListView32" => control_type == Some(50008),
+        _ => false,
+    }
+}
 
 unsafe extern "system" fn mouse_callback(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if code >= 0 {
@@ -88,7 +96,11 @@ impl Input {
             }
             let mut class = [0u16; 128];
             let count = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32);
-            if String::from_utf16_lossy(&class[..count.max(0) as usize]) != "SysListView32" {
+            let class = String::from_utf16_lossy(&class[..count.max(0) as usize]);
+            if particle_target(&class, None) {
+                return Some(p);
+            }
+            if class != "SysListView32" {
                 return None;
             }
             // Accessibility is needed only to distinguish an icon from empty desktop on click.
@@ -101,10 +113,11 @@ impl Input {
                 .ElementFromPoint(windows::Win32::Foundation::POINT { x: p.x, y: p.y })
                 .ok()?;
             // Desktop icons are ListItem; only the empty List surface may spawn particles.
-            (element.CurrentControlType().ok()? == UIA_ListControlTypeId).then_some(p)
+            particle_target(&class, Some(element.CurrentControlType().ok()?.0)).then_some(p)
         }
     }
 }
+
 impl Drop for Input {
     fn drop(&mut self) {
         unsafe {
@@ -115,5 +128,20 @@ impl Drop for Input {
             self.uia.get_mut().take();
             CoUninitialize();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn particles_work_with_icons_hidden_but_never_on_an_icon_or_an_app() {
+        for class in ["Progman", "WorkerW", "PuwDesk.Wallpaper"] {
+            assert!(particle_target(class, None));
+        }
+        assert!(particle_target("SysListView32", Some(50008)));
+        assert!(!particle_target("SysListView32", Some(50007)));
+        assert!(!particle_target("SysListView32", None));
+        assert!(!particle_target("Chrome_WidgetWin_1", Some(50008)));
     }
 }

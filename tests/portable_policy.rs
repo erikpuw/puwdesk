@@ -2,10 +2,12 @@ use puwdesk::portable::{imports, is_vc_runtime};
 
 #[test]
 fn binary_links_static_crt() {
-    assert!(
-        cfg!(target_feature = "crt-static"),
-        "release policy requires static CRT"
-    );
+    const {
+        assert!(
+            cfg!(target_feature = "crt-static"),
+            "release policy requires static CRT"
+        );
+    }
 }
 
 #[test]

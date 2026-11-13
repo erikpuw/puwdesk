@@ -1,339 +1,405 @@
 use puwdesk::scene::{Scene, SceneUniform};
-use raw_window_handle::{
-    RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle,
+use std::{mem::size_of, rc::Rc};
+use windows::{
+    Win32::{
+        Foundation::{DXGI_STATUS_OCCLUDED, E_FAIL, E_INVALIDARG, HMODULE, HWND},
+        Graphics::{
+            Direct3D::Fxc::*, Direct3D::*, Direct3D11::*, DirectComposition::*, Dxgi::Common::*,
+            Dxgi::*,
+        },
+    },
+    core::{Error, Interface, PCSTR, Result},
 };
-use std::num::NonZeroIsize;
-use wgpu::util::DeviceExt;
 
-pub struct Renderer {
-    surface: wgpu::Surface<'static>,
-    instance: wgpu::Instance,
-    adapter: wgpu::Adapter,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    config: wgpu::SurfaceConfiguration,
-    pipeline: wgpu::RenderPipeline,
-    particle_pipeline: wgpu::RenderPipeline,
-    layout: wgpu::BindGroupLayout,
-    views: Vec<wgpu::TextureView>,
-    sampler: wgpu::Sampler,
-    uniform: wgpu::Buffer,
-    binding: wgpu::BindGroup,
-    pub adapter_name: String,
-    pub frames: u64,
+fn required<T>(value: Option<T>, name: &str) -> Result<T> {
+    value.ok_or_else(|| Error::new(E_FAIL, format!("Direct3D did not return {name}")))
 }
 
-impl Renderer {
-    /// HWND must outlive this surface; Wall drops its renderer before DestroyWindow.
-    pub unsafe fn new(
-        hwnd: isize,
-        width: u32,
-        height: u32,
-        shared: Option<&Self>,
-    ) -> Result<Self, String> {
-        let instance = if let Some(r) = shared {
-            r.instance.clone()
-        } else {
-            let mut d = wgpu::InstanceDescriptor::new_without_display_handle();
-            d.backends = wgpu::Backends::DX12;
-            d.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::Fxc;
-            d.backend_options.dx12.presentation_system = wgpu::Dx12SwapchainKind::DxgiFromVisual;
-            d.backend_options.dx12.agility_sdk = None;
-            wgpu::Instance::new(d)
-        };
-        let handle = Win32WindowHandle::new(NonZeroIsize::new(hwnd).ok_or("Null HWND")?);
-        // SAFETY: the native event loop owns HWND for the renderer's entire lifetime.
-        let surface = unsafe {
-            instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
-                raw_display_handle: Some(RawDisplayHandle::Windows(WindowsDisplayHandle::new())),
-                raw_window_handle: RawWindowHandle::Win32(handle),
+fn compile(entry: &[u8], target: &[u8]) -> Result<ID3DBlob> {
+    unsafe {
+        let source = include_bytes!("../assets/shaders/scene.hlsl");
+        let mut code = None;
+        let mut errors = None;
+        if let Err(error) = D3DCompile(
+            source.as_ptr().cast(),
+            source.len(),
+            windows::core::s!("puwdesk"),
+            None,
+            None,
+            PCSTR(entry.as_ptr()),
+            PCSTR(target.as_ptr()),
+            D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3,
+            0,
+            &mut code,
+            Some(&mut errors),
+        ) {
+            let detail = errors
+                .map(|blob| {
+                    String::from_utf8_lossy(std::slice::from_raw_parts(
+                        blob.GetBufferPointer().cast(),
+                        blob.GetBufferSize().min(4096),
+                    ))
+                    .trim_end_matches('\0')
+                    .to_owned()
+                })
+                .unwrap_or_else(|| error.to_string());
+            return Err(Error::new(error.code(), detail));
+        }
+        required(code, "shader bytecode")
+    }
+}
+
+struct Program {
+    vertex: ID3D11VertexShader,
+    pixel: ID3D11PixelShader,
+}
+impl Program {
+    fn new(device: &ID3D11Device, vertex: &[u8], pixel: &[u8]) -> Result<Self> {
+        unsafe {
+            let vs = compile(vertex, b"vs_5_0\0")?;
+            let ps = compile(pixel, b"ps_5_0\0")?;
+            let mut vertex = None;
+            let mut pixel = None;
+            device.CreateVertexShader(
+                std::slice::from_raw_parts(vs.GetBufferPointer().cast(), vs.GetBufferSize()),
+                None,
+                Some(&mut vertex),
+            )?;
+            device.CreatePixelShader(
+                std::slice::from_raw_parts(ps.GetBufferPointer().cast(), ps.GetBufferSize()),
+                None,
+                Some(&mut pixel),
+            )?;
+            Ok(Self {
+                vertex: required(vertex, "vertex shader")?,
+                pixel: required(pixel, "pixel shader")?,
             })
         }
-        .map_err(|e| e.to_string())?;
-        let adapter = if let Some(r) = shared {
-            r.adapter.clone()
-        } else {
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::LowPower,
-                compatible_surface: Some(&surface),
-                ..Default::default()
-            }))
-            .map_err(|e| e.to_string())?
-        };
-        let adapter_name = adapter.get_info().name;
-        let (device, queue) = if let Some(r) = shared {
-            (r.device.clone(), r.queue.clone())
-        } else {
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                label: Some("PuwDesk"),
-                memory_hints: wgpu::MemoryHints::Manual {
-                    suballocated_device_memory_block_size: 4 * 1024 * 1024..8 * 1024 * 1024,
-                },
-                ..Default::default()
-            }))
-            .map_err(|e| e.to_string())?
-        };
-        let mut config = surface
-            .get_default_config(&adapter, width.max(1), height.max(1))
-            .ok_or("Display is unsupported by the selected adapter")?;
-        config.desired_maximum_frame_latency = 1;
-        surface.configure(&device, &config);
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let layout = if let Some(r) = shared {
-            r.layout.clone()
-        } else {
-            let mut entries = vec![
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ];
-            for binding in 2..6 {
-                entries.push(wgpu::BindGroupLayoutEntry {
-                    binding,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                });
-            }
-            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("Garden layers"),
-                entries: &entries,
-            })
-        };
-        let views = if let Some(r) = shared {
-            r.views.clone()
-        } else {
-            let layers: [&[u8]; 4] = [
+    }
+}
+
+struct Gpu {
+    factory: IDXGIFactory2,
+    device: ID3D11Device,
+    context: ID3D11DeviceContext,
+    composition: IDCompositionDevice,
+    scene: Program,
+    particles: Program,
+    textures: Vec<Option<ID3D11ShaderResourceView>>,
+    sampler: ID3D11SamplerState,
+    blend: ID3D11BlendState,
+    raster: ID3D11RasterizerState,
+    name: String,
+}
+impl Gpu {
+    fn new() -> Result<Self> {
+        unsafe {
+            let factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
+            let adapter: IDXGIAdapter1 = if let Ok(modern) = factory.cast::<IDXGIFactory6>() {
+                modern.EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_MINIMUM_POWER)?
+            } else {
+                factory.EnumAdapters1(0)?
+            };
+            let desc = adapter.GetDesc1()?;
+            let name = String::from_utf16_lossy(
+                &desc.Description[..desc
+                    .Description
+                    .iter()
+                    .position(|x| *x == 0)
+                    .unwrap_or(desc.Description.len())],
+            );
+            let raw: IDXGIAdapter = adapter.cast()?;
+            let mut device = None;
+            let mut context = None;
+            // All rendering occurs on this event-loop thread; no extra graphics worker/device is needed.
+            D3D11CreateDevice(
+                &raw,
+                D3D_DRIVER_TYPE_UNKNOWN,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED,
+                Some(&[D3D_FEATURE_LEVEL_11_0]),
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                Some(&mut context),
+            )?;
+            let device = required(device, "device")?;
+            let context = required(context, "immediate context")?;
+            let dxgi: IDXGIDevice = device.cast()?;
+            let composition: IDCompositionDevice = DCompositionCreateDevice(&dxgi)?;
+            let scene = Program::new(&device, b"vs_main\0", b"fs_main\0")?;
+            let particles = Program::new(&device, b"vs_particle\0", b"fs_particle\0")?;
+            let assets: [&[u8]; 4] = [
                 include_bytes!("../assets/scene/background.png"),
                 include_bytes!("../assets/scene/island.png"),
                 include_bytes!("../assets/scene/tree.png"),
                 include_bytes!("../assets/scene/clouds.png"),
             ];
-            let mut views = Vec::with_capacity(4);
-            for data in layers {
-                let image = image::load_from_memory_with_format(data, image::ImageFormat::Png)
-                    .map_err(|e| e.to_string())?
+            let mut textures = Vec::with_capacity(4);
+            for bytes in assets {
+                let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+                    .map_err(|e| Error::new(E_INVALIDARG, e.to_string()))?
                     .into_rgba8();
-                let size = wgpu::Extent3d {
-                    width: image.width(),
-                    height: image.height(),
-                    depth_or_array_layers: 1,
+                let desc = D3D11_TEXTURE2D_DESC {
+                    Width: image.width(),
+                    Height: image.height(),
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
+                    Usage: D3D11_USAGE_IMMUTABLE,
+                    BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                    ..Default::default()
                 };
-                let texture = device.create_texture(&wgpu::TextureDescriptor {
-                    label: Some("Embedded illustration"),
-                    size,
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: wgpu::TextureFormat::Rgba8UnormSrgb,
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                    view_formats: &[],
-                });
-                queue.write_texture(
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &texture,
-                        mip_level: 0,
-                        origin: wgpu::Origin3d::ZERO,
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    image.as_raw(),
-                    wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(4 * image.width()),
-                        rows_per_image: Some(image.height()),
-                    },
-                    size,
-                );
-                views.push(texture.create_view(&Default::default()));
+                let initial = D3D11_SUBRESOURCE_DATA {
+                    pSysMem: image.as_raw().as_ptr().cast(),
+                    SysMemPitch: image.width() * 4,
+                    SysMemSlicePitch: 0,
+                };
+                let mut texture = None;
+                device.CreateTexture2D(&desc, Some(&initial), Some(&mut texture))?;
+                let texture: ID3D11Texture2D = required(texture, "art texture")?;
+                let mut view = None;
+                device.CreateShaderResourceView(&texture, None, Some(&mut view))?;
+                textures.push(Some(required(view, "art view")?));
             }
-            views
-        };
-        let sampler = shared.map(|r| r.sampler.clone()).unwrap_or_else(|| {
-            device.create_sampler(&wgpu::SamplerDescriptor {
-                label: Some("Illustration filtering"),
-                mag_filter: wgpu::FilterMode::Linear,
-                min_filter: wgpu::FilterMode::Linear,
-                ..Default::default()
-            })
-        });
-        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Scene state"),
-            contents: bytemuck::bytes_of(&Scene::new().uniform(width, height)),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        });
-        let binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Scene"),
-            layout: &layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
+            let mut sampler = None;
+            device.CreateSamplerState(
+                &D3D11_SAMPLER_DESC {
+                    Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+                    AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    MaxAnisotropy: 1,
+                    ComparisonFunc: D3D11_COMPARISON_NEVER,
+                    MaxLOD: f32::MAX,
+                    ..Default::default()
                 },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&views[0]),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&views[1]),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: wgpu::BindingResource::TextureView(&views[2]),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: wgpu::BindingResource::TextureView(&views[3]),
-                },
-            ],
-        });
-        let (pipeline, particle_pipeline) = if let Some(r) =
-            shared.filter(|r| r.config.format == config.format)
-        {
-            (r.pipeline.clone(), r.particle_pipeline.clone())
-        } else {
-            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("Floating garden"),
-                source: wgpu::ShaderSource::Wgsl(
-                    include_str!("../assets/shaders/scene.wgsl").into(),
-                ),
-            });
-            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("Garden"),
-                bind_group_layouts: &[Some(&layout)],
-                immediate_size: 0,
-            });
-            let make = |vertex, fragment, blend| {
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some("Garden"),
-                    layout: Some(&pipeline_layout),
-                    vertex: wgpu::VertexState {
-                        module: &shader,
-                        entry_point: Some(vertex),
-                        buffers: &[],
-                        compilation_options: Default::default(),
-                    },
-                    fragment: Some(wgpu::FragmentState {
-                        module: &shader,
-                        entry_point: Some(fragment),
-                        targets: &[Some(wgpu::ColorTargetState {
-                            format: config.format,
-                            blend,
-                            write_mask: wgpu::ColorWrites::ALL,
-                        })],
-                        compilation_options: Default::default(),
-                    }),
-                    primitive: Default::default(),
-                    depth_stencil: None,
-                    multisample: Default::default(),
-                    multiview_mask: None,
-                    cache: None,
-                })
+                Some(&mut sampler),
+            )?;
+            let mut blend_desc = D3D11_BLEND_DESC::default();
+            blend_desc.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
+                BlendEnable: true.into(),
+                SrcBlend: D3D11_BLEND_SRC_ALPHA,
+                DestBlend: D3D11_BLEND_INV_SRC_ALPHA,
+                BlendOp: D3D11_BLEND_OP_ADD,
+                SrcBlendAlpha: D3D11_BLEND_ONE,
+                DestBlendAlpha: D3D11_BLEND_INV_SRC_ALPHA,
+                BlendOpAlpha: D3D11_BLEND_OP_ADD,
+                RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8,
             };
-            (
-                make("vs_main", "fs_main", None),
-                make(
-                    "vs_particle",
-                    "fs_particle",
-                    Some(wgpu::BlendState::ALPHA_BLENDING),
-                ),
-            )
-        };
-        if let Some(e) = pollster::block_on(scope.pop()) {
-            return Err(e.to_string());
+            let mut blend = None;
+            device.CreateBlendState(&blend_desc, Some(&mut blend))?;
+            let mut raster = None;
+            device.CreateRasterizerState(
+                &D3D11_RASTERIZER_DESC {
+                    FillMode: D3D11_FILL_SOLID,
+                    CullMode: D3D11_CULL_NONE,
+                    DepthClipEnable: true.into(),
+                    ..Default::default()
+                },
+                Some(&mut raster),
+            )?;
+            Ok(Self {
+                factory,
+                device,
+                context,
+                composition,
+                scene,
+                particles,
+                textures,
+                sampler: required(sampler, "sampler")?,
+                blend: required(blend, "particle blending")?,
+                raster: required(raster, "rasterizer")?,
+                name,
+            })
         }
-        Ok(Self {
-            surface,
-            instance,
-            adapter,
-            device,
-            queue,
-            config,
-            pipeline,
-            particle_pipeline,
-            layout,
-            views,
-            sampler,
-            uniform,
-            binding,
-            adapter_name,
-            frames: 0,
-        })
+    }
+}
+
+fn render_target(
+    device: &ID3D11Device,
+    swapchain: &IDXGISwapChain1,
+) -> Result<ID3D11RenderTargetView> {
+    unsafe {
+        let buffer: ID3D11Texture2D = swapchain.GetBuffer(0)?;
+        let desc = D3D11_RENDER_TARGET_VIEW_DESC {
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM_SRGB,
+            ViewDimension: D3D11_RTV_DIMENSION_TEXTURE2D,
+            Anonymous: D3D11_RENDER_TARGET_VIEW_DESC_0 {
+                Texture2D: D3D11_TEX2D_RTV { MipSlice: 0 },
+            },
+        };
+        let mut view = None;
+        device.CreateRenderTargetView(&buffer, Some(&desc), Some(&mut view))?;
+        required(view, "swapchain target")
+    }
+}
+
+pub struct Renderer {
+    gpu: Rc<Gpu>,
+    swapchain: IDXGISwapChain1,
+    target: Option<ID3D11RenderTargetView>,
+    composition_target: IDCompositionTarget,
+    _visual: IDCompositionVisual,
+    uniform: ID3D11Buffer,
+    width: u32,
+    height: u32,
+    pub adapter_name: String,
+    pub frames: u64,
+}
+impl Renderer {
+    /// # Safety
+    /// HWND must stay valid on this event-loop thread until the renderer is dropped.
+    pub unsafe fn new(hwnd: isize, width: u32, height: u32, shared: Option<&Self>) -> Result<Self> {
+        unsafe {
+            if hwnd == 0 {
+                return Err(Error::new(E_INVALIDARG, "Null wallpaper window"));
+            }
+            let gpu = if let Some(r) = shared {
+                r.gpu.clone()
+            } else {
+                Rc::new(Gpu::new()?)
+            };
+            let (width, height) = (width.max(1), height.max(1));
+            let desc = DXGI_SWAP_CHAIN_DESC1 {
+                Width: width,
+                Height: height,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                BufferCount: 2,
+                Scaling: DXGI_SCALING_STRETCH,
+                SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+                AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
+                ..Default::default()
+            };
+            let swapchain = gpu
+                .factory
+                .CreateSwapChainForComposition(&gpu.device, &desc, None)?;
+            let target = Some(render_target(&gpu.device, &swapchain)?);
+            let visual = gpu.composition.CreateVisual()?;
+            visual.SetContent(&swapchain)?;
+            let composition_target = gpu
+                .composition
+                .CreateTargetForHwnd(HWND(hwnd as *mut _), true)?;
+            composition_target.SetRoot(&visual)?;
+            gpu.composition.Commit()?;
+            let mut uniform = None;
+            gpu.device.CreateBuffer(
+                &D3D11_BUFFER_DESC {
+                    ByteWidth: size_of::<SceneUniform>() as u32,
+                    Usage: D3D11_USAGE_DYNAMIC,
+                    BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
+                    CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0 as u32,
+                    ..Default::default()
+                },
+                None,
+                Some(&mut uniform),
+            )?;
+            let adapter_name = gpu.name.clone();
+            Ok(Self {
+                gpu,
+                swapchain,
+                target,
+                composition_target,
+                _visual: visual,
+                uniform: required(uniform, "scene constants")?,
+                width,
+                height,
+                adapter_name,
+                frames: 0,
+            })
+        }
     }
 
-    pub fn resize(&mut self, width: u32, height: u32) {
-        self.config.width = width.max(1);
-        self.config.height = height.max(1);
-        self.surface.configure(&self.device, &self.config);
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<()> {
+        unsafe {
+            self.gpu.context.OMSetRenderTargets(None, None);
+            self.target.take();
+            self.gpu.context.Flush();
+            self.width = width.max(1);
+            self.height = height.max(1);
+            self.swapchain.ResizeBuffers(
+                0,
+                self.width,
+                self.height,
+                DXGI_FORMAT_UNKNOWN,
+                DXGI_SWAP_CHAIN_FLAG(0),
+            )?;
+            self.target = Some(render_target(&self.gpu.device, &self.swapchain)?);
+            Ok(())
+        }
     }
 
-    pub fn draw(&mut self, scene: &Scene) -> Result<(), String> {
-        let frame = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(f)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
-            wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
-                self.surface.configure(&self.device, &self.config);
-                return Ok(());
+    pub fn draw(&mut self, scene: &Scene) -> Result<()> {
+        unsafe {
+            let data = scene.uniform(self.width, self.height);
+            let ctx = &self.gpu.context;
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            ctx.Map(
+                &self.uniform,
+                0,
+                D3D11_MAP_WRITE_DISCARD,
+                0,
+                Some(&mut mapped),
+            )?;
+            if mapped.pData.is_null() {
+                ctx.Unmap(&self.uniform, 0);
+                return Err(Error::new(E_FAIL, "Cannot map scene constants"));
             }
-            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-                return Ok(());
+            std::ptr::copy_nonoverlapping(
+                (&data as *const SceneUniform).cast::<u8>(),
+                mapped.pData.cast(),
+                size_of::<SceneUniform>(),
+            );
+            ctx.Unmap(&self.uniform, 0);
+            ctx.OMSetRenderTargets(Some(std::slice::from_ref(&self.target)), None);
+            ctx.OMSetBlendState(None, None, u32::MAX);
+            ctx.RSSetState(&self.gpu.raster);
+            ctx.RSSetViewports(Some(&[D3D11_VIEWPORT {
+                Width: self.width as f32,
+                Height: self.height as f32,
+                MaxDepth: 1.,
+                ..Default::default()
+            }]));
+            ctx.IASetInputLayout(None);
+            ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            let buffers = [Some(self.uniform.clone())];
+            ctx.VSSetConstantBuffers(0, Some(&buffers));
+            ctx.PSSetConstantBuffers(0, Some(&buffers));
+            ctx.PSSetShaderResources(0, Some(&self.gpu.textures));
+            ctx.PSSetSamplers(0, Some(&[Some(self.gpu.sampler.clone())]));
+            ctx.VSSetShader(&self.gpu.scene.vertex, None);
+            ctx.PSSetShader(&self.gpu.scene.pixel, None);
+            ctx.Draw(3, 0);
+            if data.particles.iter().any(|p| p[2] > 0.) {
+                ctx.OMSetBlendState(&self.gpu.blend, None, u32::MAX);
+                ctx.VSSetShader(&self.gpu.particles.vertex, None);
+                ctx.PSSetShader(&self.gpu.particles.pixel, None);
+                ctx.DrawInstanced(6, 96, 0, 0);
             }
-            wgpu::CurrentSurfaceTexture::Validation => {
-                return Err("Surface validation failed".into());
+            let status = self.swapchain.Present(1, DXGI_PRESENT(0));
+            status.ok()?;
+            if status != DXGI_STATUS_OCCLUDED {
+                self.frames += 1;
             }
-        };
-        let state: SceneUniform = scene.uniform(self.config.width, self.config.height);
-        self.queue
-            .write_buffer(&self.uniform, 0, bytemuck::bytes_of(&state));
-        let view = frame.texture.create_view(&Default::default());
-        let mut encoder = self.device.create_command_encoder(&Default::default());
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Garden"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &self.binding, &[]);
-            pass.draw(0..3, 0..1);
-            pass.set_pipeline(&self.particle_pipeline);
-            pass.draw(0..6, 0..96);
+            Ok(())
         }
-        self.queue.submit([encoder.finish()]);
-        self.queue.present(frame);
-        self.frames += 1;
-        Ok(())
+    }
+}
+impl Drop for Renderer {
+    fn drop(&mut self) {
+        unsafe {
+            self.gpu.context.OMSetRenderTargets(None, None);
+            let _ = self.composition_target.SetRoot(None);
+            let _ = self.gpu.composition.Commit();
+        }
     }
 }

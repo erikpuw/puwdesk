@@ -18,8 +18,13 @@ try {
     $notices = Join-Path $root 'THIRD_PARTY_NOTICES.md'
     if (-not (Test-Path -LiteralPath $notices)) { throw 'Third-party notices are required before packaging' }
     Copy-Item -LiteralPath $notices -Destination $package
+    Copy-Item -LiteralPath "$root/licenses" -Destination $package -Recurse
     $copy = Join-Path $package 'puwdesk.exe'
     if ((Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash) { throw 'Packaged executable differs from verified executable' }
+    # Registry license files may have Unix-epoch timestamps, outside ZIP's date range.
+    Get-ChildItem -LiteralPath $package -Recurse -File | Where-Object {
+        $_.LastWriteTime.Year -lt 1980 -or $_.LastWriteTime.Year -gt 2107
+    } | ForEach-Object { $_.LastWriteTime = [datetime]'2000-01-01' }
     Compress-Archive -LiteralPath $package -DestinationPath "$package.zip"
     Get-FileHash -LiteralPath "$package.zip" -Algorithm SHA256
     Write-Output "Package: $package.zip"

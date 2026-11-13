@@ -119,6 +119,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             0
         }
         WM_ERASEBKGND => 1,
+        WM_NCHITTEST if unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32 & WS_CHILD != 0 => {
+            HTTRANSPARENT as LRESULT
+        }
         WM_DISPLAYCHANGE => {
             REBUILD.store(true, Ordering::Relaxed);
             signal_state();
@@ -184,7 +187,7 @@ impl Controller {
             CreateWindowExW(
                 WS_EX_TOOLWINDOW,
                 wide("PuwDesk.Controller").as_ptr(),
-                wide("PuwDesk").as_ptr(),
+                wide("puwdesk").as_ptr(),
                 0,
                 0,
                 0,
@@ -440,7 +443,7 @@ unsafe extern "system" fn find_worker(hwnd: HWND, result: LPARAM) -> BOOL {
     1
 }
 
-fn desktop_parent() -> Result<(HWND, HWND, bool), String> {
+fn desktop_parent() -> Result<(HWND, HWND), String> {
     unsafe {
         let progman = FindWindowW(wide("Progman").as_ptr(), null());
         if progman.is_null() {
@@ -451,7 +454,7 @@ fn desktop_parent() -> Result<(HWND, HWND, bool), String> {
         let mut worker: HWND = null_mut();
         EnumWindows(Some(find_worker), &mut worker as *mut HWND as LPARAM);
         if !worker.is_null() {
-            return Ok((worker, HWND_BOTTOM, false));
+            return Ok((worker, HWND_BOTTOM));
         }
         let icons = FindWindowExW(
             progman,
@@ -460,7 +463,7 @@ fn desktop_parent() -> Result<(HWND, HWND, bool), String> {
             null(),
         );
         if !icons.is_null() {
-            return Ok((progman, icons, true));
+            return Ok((progman, icons));
         }
         Err("Compatible desktop host not found".into())
     }
@@ -472,8 +475,8 @@ fn create_walls(
     screens: &[Screen],
 ) -> Result<Vec<Wall>, String> {
     unsafe {
-        let (parent, after, layered) = if preview {
-            (null_mut(), HWND_TOP, false)
+        let (parent, after) = if preview {
+            (null_mut(), HWND_TOP)
         } else {
             desktop_parent()?
         };
@@ -503,7 +506,7 @@ fn create_walls(
                 if preview {
                     0
                 } else {
-                    WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | if layered { WS_EX_LAYERED } else { 0 }
+                    WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_LAYERED
                 },
                 wide(if preview {
                     "PuwDesk.Preview"
@@ -536,7 +539,7 @@ fn create_walls(
                 scene: Scene::new(),
                 last_pointer: None,
             };
-            if layered {
+            if !preview {
                 SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
             }
             if !preview {
@@ -552,20 +555,27 @@ fn create_walls(
             }
             let mut client: RECT = std::mem::zeroed();
             GetClientRect(hwnd, &mut client);
-            wall.renderer = Some(Renderer::new(
-                hwnd as isize,
-                client.right as u32,
-                client.bottom as u32,
-                walls.first().and_then(|w| w.renderer.as_ref()),
-            )?);
+            wall.renderer = Some(
+                Renderer::new(
+                    hwnd as isize,
+                    client.right as u32,
+                    client.bottom as u32,
+                    walls.first().and_then(|w| w.renderer.as_ref()),
+                )
+                .map_err(|e| e.to_string())?,
+            );
             // A paused wallpaper must still have an initial image behind visible applications.
-            wall.renderer.as_mut().unwrap().draw(&wall.scene)?;
+            wall.renderer
+                .as_mut()
+                .unwrap()
+                .draw(&wall.scene)
+                .map_err(|e| e.to_string())?;
             eprintln!(
                 "Initial paint: {} frame(s)",
                 wall.renderer.as_ref().unwrap().frames
             );
             eprintln!(
-                "Surface {}x{}: {} (DX12/DirectComposition, FXC)",
+                "Surface {}x{}: {} (D3D11/DirectComposition, FXC)",
                 client.right,
                 client.bottom,
                 wall.renderer.as_ref().unwrap().adapter_name
@@ -690,10 +700,10 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                     }
                     continue;
                 }
-                if let Some(window) = &ui {
-                    if IsDialogMessageW(window.hwnd, &msg) != 0 {
-                        continue;
-                    }
+                if let Some(window) = &ui
+                    && IsDialogMessageW(window.hwnd, &msg) != 0
+                {
+                    continue;
                 }
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
@@ -790,16 +800,17 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                 },
                 running && current_settings.interaction,
             );
-            if running && current_settings.interaction {
-                if let Some(click) = click {
-                    for wall in &mut walls {
-                        let mut point = click;
-                        ScreenToClient(wall.hwnd, &mut point);
-                        let w = (wall.rect.right - wall.rect.left) as u32;
-                        let h = (wall.rect.bottom - wall.rect.top) as u32;
-                        if let Some(uv) = scene_uv(w, h, [point.x as f32, point.y as f32]) {
-                            wall.scene.click(uv);
-                        }
+            if running
+                && current_settings.interaction
+                && let Some(click) = click
+            {
+                for wall in &mut walls {
+                    let mut point = click;
+                    ScreenToClient(wall.hwnd, &mut point);
+                    let w = (wall.rect.right - wall.rect.left) as u32;
+                    let h = (wall.rect.bottom - wall.rect.top) as u32;
+                    if let Some(uv) = scene_uv(w, h, [point.x as f32, point.y as f32]) {
+                        wall.scene.click(uv);
                     }
                 }
             }
@@ -820,7 +831,8 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                         wall.renderer
                             .as_mut()
                             .unwrap()
-                            .resize(rect.right as u32, rect.bottom as u32);
+                            .resize(rect.right as u32, rect.bottom as u32)
+                            .map_err(|e| e.to_string())?;
                         wall.rect.right = wall.rect.left + rect.right;
                         wall.rect.bottom = wall.rect.top + rect.bottom;
                     }
@@ -857,7 +869,7 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                     );
                     let renderer = wall.renderer.as_mut().unwrap();
                     let before = renderer.frames;
-                    renderer.draw(&wall.scene)?;
+                    renderer.draw(&wall.scene).map_err(|e| e.to_string())?;
                     total_frames += renderer.frames - before;
                 }
             } else if !running {

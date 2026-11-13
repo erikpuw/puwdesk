@@ -2,6 +2,11 @@ param([Parameter(Mandatory = $true)][string]$Binary)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $binaryPath = (Resolve-Path -LiteralPath $Binary).Path
+$version = [Diagnostics.FileVersionInfo]::GetVersionInfo($binaryPath)
+if ($version.FileDescription -cne 'puwdesk' -or $version.ProductName -cne 'puwdesk') {
+    throw "Unexpected application name: $($version.FileDescription) / $($version.ProductName)"
+}
+Write-Output 'PASS: executable description and product name are puwdesk'
 Push-Location $root
 try {
     & rtk cargo build --release --locked --target x86_64-pc-windows-msvc --bin portable-check

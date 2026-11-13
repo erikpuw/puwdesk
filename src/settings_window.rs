@@ -249,7 +249,7 @@ impl SettingsWindow {
             let hwnd = CreateWindowExW(
                 WS_EX_CONTROLPARENT,
                 class.as_ptr(),
-                wide("PuwDesk").as_ptr(),
+                wide("puwdesk").as_ptr(),
                 WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,

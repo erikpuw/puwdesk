@@ -2,6 +2,18 @@ use puwdesk::scene::{PointerInput, Scene, SceneUniform, scene_uv};
 use std::time::Duration;
 
 #[test]
+fn ambient_clock_advances_without_pointer_input() {
+    let mut scene = Scene::new();
+    for _ in 0..120 {
+        scene.update(Duration::from_millis(50), None);
+    }
+    let uniform = scene.uniform(1920, 1080);
+    assert!((uniform.canvas[2] - 6.).abs() < 0.001);
+    assert!(!scene.interactive());
+    assert_eq!(uniform.pointer, [0.5, 0.5, 0., 0.]);
+}
+
+#[test]
 fn click_uses_bounded_reusable_particles_and_expired_particles_disappear() {
     let mut scene = Scene::new();
     for _ in 0..100 {
