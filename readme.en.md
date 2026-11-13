@@ -1,0 +1,38 @@
+<p align="center">
+  <img src="assets/icon.png" width="112" alt="puwdesk icon">
+</p>
+
+<h1 align="center">puwdesk</h1>
+
+<p align="center">
+  A Windows live wallpaper written in Rust, using Direct3D 11 and DirectComposition.<br>
+  First release: <b>v1.0.1</b>.
+</p>
+
+<p align="center"><a href="README.md">Tiếng Việt</a> · <b>English</b></p>
+
+## Use
+
+Extract the portable package and open `puwdesk.exe`. Right-click its system tray icon to open settings or quit. Settings support English and Vietnamese. Start with Windows is optional and off by default.
+
+Animation pauses when a maximized or fullscreen window covers a monitor, when the session locks, or when the display turns off. Regular windows and context menus let the scene keep running.
+
+## Floating Garden theme
+
+The floating garden follows the Windows clock for day and night. Clouds drift past moving foliage and a small waterfall. Birds, butterflies and bees appear at random. At night, groups of fireflies fade when the pointer approaches.
+
+Click birds to send them away, or poke a bee repeatedly to summon a swarm. Shaking the tree has a chance to drop one of 100 items, including humorous adult novelty items. Drag or throw an item, or leave it to disappear. The tree stays locked until the item is gone.
+
+## Build
+
+Building requires Windows x64, Rust MSVC and the C++ build tools with Windows SDK. Theme files are private; restore `assets/themes/` before building from source.
+
+```powershell
+cargo test --locked
+cargo run --locked -- --preview --seconds 15
+cargo build --release --locked
+```
+
+The executable is at `target/x86_64-pc-windows-msvc/release/puwdesk.exe`. Builds use the static CRT so users do not need to install the Visual C++ Redistributable. A runtime check on a clean Windows installation is still pending.
+
+See the [GitHub content policy](docs/github-content.md) and [dependency licenses](THIRD_PARTY_NOTICES.md).
