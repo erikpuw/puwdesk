@@ -2,10 +2,12 @@ use windows::{Win32::Graphics::Direct3D::Fxc::*, core::PCSTR};
 
 #[test]
 fn embedded_scene_and_particle_shaders_compile_with_system_fxc() {
-    let source = include_bytes!("../assets/shaders/scene.hlsl");
+    let source = puwdesk::themes::floating_garden::SHADER;
     for (entry, target) in [
         (b"vs_main\0".as_slice(), b"vs_5_0\0".as_slice()),
         (b"fs_main\0".as_slice(), b"ps_5_0\0".as_slice()),
+        (b"vs_sprite\0".as_slice(), b"vs_5_0\0".as_slice()),
+        (b"fs_sprite\0".as_slice(), b"ps_5_0\0".as_slice()),
         (b"vs_particle\0".as_slice(), b"vs_5_0\0".as_slice()),
         (b"fs_particle\0".as_slice(), b"ps_5_0\0".as_slice()),
     ] {

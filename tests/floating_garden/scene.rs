@@ -1,4 +1,4 @@
-use puwdesk::scene::{PointerInput, Scene, SceneUniform, scene_uv};
+use puwdesk::themes::floating_garden::scene::{PointerInput, Scene, SceneUniform, scene_uv};
 use std::time::Duration;
 
 #[test]

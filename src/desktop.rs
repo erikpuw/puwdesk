@@ -4,7 +4,7 @@ use crate::{
     settings_window::SettingsWindow,
     tray::{Action, Tray},
 };
-use puwdesk::scene::{PointerInput, Scene, scene_uv};
+use puwdesk::themes::floating_garden::scene::{PointerInput, Scene, scene_uv};
 use puwdesk::{
     frame_clock::FrameClock,
     run_state::{RunInputs, WindowState, blocks_desktop, should_animate},
@@ -318,7 +318,6 @@ fn screens() -> Result<Vec<Screen>, String> {
 
 struct WindowScan<'a> {
     screens: &'a [Screen],
-    blocked: bool,
     blocker: Option<String>,
 }
 unsafe extern "system" fn scan_window(hwnd: HWND, data: LPARAM) -> BOOL {
@@ -353,13 +352,20 @@ unsafe extern "system" fn scan_window(hwnd: HWND, data: LPARAM) -> BOOL {
         )
     } < 0
     {
-        scan.blocked = true;
-        return 0;
+        return 1;
     }
     let mut r: RECT = unsafe { std::mem::zeroed() };
-    if unsafe { GetWindowRect(hwnd, &mut r) } == 0 {
-        scan.blocked = true;
-        return 0;
+    if unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+            (&mut r as *mut RECT).cast(),
+            std::mem::size_of::<RECT>() as u32,
+        )
+    } < 0
+        && unsafe { GetWindowRect(hwnd, &mut r) } == 0
+    {
+        return 1;
     }
     let intersects = scan.screens.iter().any(|s| {
         r.left < s.rect.right
@@ -367,29 +373,34 @@ unsafe extern "system" fn scan_window(hwnd: HWND, data: LPARAM) -> BOOL {
             && r.top < s.rect.bottom
             && r.bottom > s.rect.top
     });
-    scan.blocked = blocks_desktop(WindowState {
+    let blocked = blocks_desktop(WindowState {
         visible: true,
         minimized: false,
         cloaked: cloaked != 0,
         shell,
         wallpaper,
         intersects_display: intersects,
+        covers_display: scan.screens.iter().any(|s| {
+            puwdesk::run_state::covers_rect(
+                [r.left, r.top, r.right, r.bottom],
+                [s.rect.left, s.rect.top, s.rect.right, s.rect.bottom],
+            )
+        }),
         style: unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32,
         extended_style: unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32,
     });
-    if scan.blocked {
+    if blocked {
         scan.blocker = Some(format!(
             "{class} style={:#x} ex={:#x}",
             unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) },
             unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) }
         ));
     }
-    if scan.blocked { 0 } else { 1 }
+    if blocked { 0 } else { 1 }
 }
 fn visible_app(screens: &[Screen]) -> Option<String> {
     let mut scan = WindowScan {
         screens,
-        blocked: false,
         blocker: None,
     };
     unsafe {
@@ -398,11 +409,7 @@ fn visible_app(screens: &[Screen]) -> Option<String> {
             &mut scan as *mut WindowScan<'_> as LPARAM,
         );
     }
-    if scan.blocked {
-        Some(scan.blocker.unwrap_or_else(|| "unidentified window".into()))
-    } else {
-        None
-    }
+    scan.blocker
 }
 
 pub fn diagnose() -> Result<(), String> {
@@ -770,15 +777,11 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                     previous_blocker = blocker.clone();
                 }
                 running = !walls.is_empty()
-                    && if preview {
-                        ui.is_none()
-                    } else {
-                        should_animate(RunInputs {
-                            visible_app: blocker.is_some(),
-                            session_locked: LOCKED.load(Ordering::Relaxed),
-                            display_active: DISPLAY_ACTIVE.load(Ordering::Relaxed),
-                        })
-                    };
+                    && should_animate(RunInputs {
+                        visible_app: blocker.is_some(),
+                        session_locked: LOCKED.load(Ordering::Relaxed),
+                        display_active: DISPLAY_ACTIVE.load(Ordering::Relaxed),
+                    });
             }
             if previous_running != Some(running) {
                 eprintln!(

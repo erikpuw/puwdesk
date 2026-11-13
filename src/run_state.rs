@@ -16,6 +16,7 @@ pub struct WindowState {
     pub shell: bool,
     pub wallpaper: bool,
     pub intersects_display: bool,
+    pub covers_display: bool,
     pub style: u32,
     pub extended_style: u32,
 }
@@ -34,4 +35,19 @@ pub fn blocks_desktop(window: WindowState) -> bool {
         && !window.shell
         && !window.wallpaper
         && window.intersects_display
+        && (window.style & windows_sys::Win32::UI::WindowsAndMessaging::WS_MAXIMIZE != 0
+            || window.covers_display)
+}
+
+pub fn covers_rect(window: [i32; 4], display: [i32; 4]) -> bool {
+    let w = window.map(i64::from);
+    let d = display.map(i64::from);
+    w[2] > w[0]
+        && w[3] > w[1]
+        && d[2] > d[0]
+        && d[3] > d[1]
+        && w[0] <= d[0] + 2
+        && w[1] <= d[1] + 2
+        && w[2] >= d[2] - 2
+        && w[3] >= d[3] - 2
 }

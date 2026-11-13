@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+pub const FIREFLY_COUNT: u32 = 12;
+
 #[derive(Clone, Copy)]
 pub struct PointerInput {
     pub position: [f32; 2],
@@ -12,6 +14,20 @@ pub struct SceneUniform {
     pub canvas: [f32; 4],
     pub pointer: [f32; 4],
     pub particles: [[f32; 4]; 96],
+    pub sprites: [super::habitat::SpriteUniform; super::habitat::SPRITE_COUNT],
+    pub lighting: [f32; 4],
+}
+
+impl SceneUniform {
+    pub fn particle_instances(&self) -> u32 {
+        if self.lighting[2] > 0.001 && self.canvas[3] < 0.5 {
+            self.particles.len() as u32 + FIREFLY_COUNT
+        } else if self.particles.iter().any(|particle| particle[2] > 0.) {
+            self.particles.len() as u32
+        } else {
+            0
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -31,6 +47,8 @@ pub struct Scene {
     wind: [f32; 2],
     particles: [Particle; 96],
     seed: u32,
+    wildlife: super::habitat::Wildlife,
+    clock: super::daylight::LightingClock,
 }
 impl Default for Scene {
     fn default() -> Self {
@@ -39,6 +57,11 @@ impl Default for Scene {
 }
 impl Scene {
     pub fn new() -> Self {
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos() as u32)
+            .unwrap_or(0x5729ab41)
+            ^ std::process::id();
         Self {
             reduced_motion: false,
             time: 0.,
@@ -46,12 +69,16 @@ impl Scene {
             pointer: [0.5, 0.5],
             wind: [0., 0.],
             particles: [Particle::default(); 96],
-            seed: 0x5729ab41,
+            seed: seed.max(1),
+            wildlife: super::habitat::Wildlife::new(seed.rotate_left(13)),
+            clock: super::daylight::LightingClock::default(),
         }
     }
     pub fn update(&mut self, dt: Duration, pointer: Option<PointerInput>) {
         let dt = dt.as_secs_f32().min(0.1);
         self.time += dt;
+        self.clock.refresh();
+        self.wildlife.update(self.time);
         let mut target = [0., 0.];
         if let Some(p) = pointer.filter(|p| {
             p.position
@@ -97,10 +124,7 @@ impl Scene {
             if p.life > 0. {
                 continue;
             }
-            self.seed ^= self.seed << 13;
-            self.seed ^= self.seed >> 17;
-            self.seed ^= self.seed << 5;
-            let random = self.seed as f32 / u32::MAX as f32;
+            let random = super::habitat::random_unit(&mut self.seed);
             let angle = random * std::f32::consts::TAU;
             let duration = 0.8 + random * 1.4;
             *p = Particle {
@@ -116,6 +140,15 @@ impl Scene {
         self.time - self.last_input < 1.
     }
     pub fn uniform(&self, width: u32, height: u32) -> SceneUniform {
+        let mut sprites = super::habitat::sprites(
+            self.time,
+            self.wind[0],
+            self.reduced_motion,
+            self.wildlife.phases(self.time),
+        );
+        for animal in &mut sprites[super::habitat::FLORA_COUNT..super::habitat::FLORA_COUNT + 3] {
+            animal.atlas[2] *= self.clock.light[0];
+        }
         let mut particles = [[0.; 4]; 96];
         for (out, p) in particles.iter_mut().zip(&self.particles) {
             *out = [
@@ -134,6 +167,8 @@ impl Scene {
             ],
             pointer: [self.pointer[0], self.pointer[1], self.wind[0], self.wind[1]],
             particles,
+            sprites,
+            lighting: self.clock.light,
         }
     }
 }

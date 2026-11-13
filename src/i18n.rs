@@ -33,12 +33,12 @@ pub fn text(key: TextKey, language: Language) -> &'static str {
         ),
         TextKey::ReducedMotion => ("Giảm chuyển động", "Reduce motion"),
         TextKey::Hint => (
-            "Hiệu ứng chỉ chạy khi không còn cửa sổ ứng dụng hiện trên desktop. Thu nhỏ các cửa sổ để ngắm vườn.",
-            "Animation runs only when no application window is visible. Minimize your windows to enjoy the garden.",
+            "Hiệu ứng chỉ dừng khi có cửa sổ phóng to hoặc toàn màn hình. Cửa sổ thường và menu chuột phải không làm dừng.",
+            "Animation pauses for maximized or fullscreen windows. Normal windows and context menus keep it running.",
         ),
         TextKey::SettingsPause => (
-            "Đang tạm dừng vì cửa sổ cài đặt đang mở.",
-            "Paused while the settings window is open.",
+            "Mở cài đặt không làm dừng hiệu ứng.",
+            "Opening settings does not pause animation.",
         ),
         TextKey::OpenSettings => ("Mở cài đặt", "Open settings"),
         TextKey::Exit => ("Thoát puwdesk", "Quit puwdesk"),

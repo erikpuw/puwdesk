@@ -1,0 +1,42 @@
+use puwdesk::themes::floating_garden::daylight::lighting_at;
+
+#[test]
+fn windows_local_time_drives_day_twilight_and_moon() {
+    let midnight = lighting_at(0);
+    let noon = lighting_at(12 * 3600);
+    assert_eq!(midnight[0], 0.);
+    assert_eq!(midnight[2], 1.);
+    assert_eq!(noon[0], 1.);
+    assert_eq!(noon[2], 0.);
+    for hour in [6, 18] {
+        let light = lighting_at(hour * 3600);
+        assert!(light[0] > 0. && light[0] < 1.);
+        assert!(light[1] > 0.9);
+    }
+    for second in 0..86400 {
+        let light = lighting_at(second);
+        assert!(light.iter().all(|v| (0. ..=1.).contains(v)));
+        if second > 0 {
+            assert!((light[0] - lighting_at(second - 1)[0]).abs() < 0.002);
+        }
+    }
+    assert_eq!(lighting_at(86400), midnight);
+}
+
+#[test]
+fn fireflies_only_draw_at_night_and_leave_click_particle_capacity_unchanged() {
+    use puwdesk::themes::floating_garden::scene::{FIREFLY_COUNT, Scene};
+    let mut data = Scene::new().uniform(1920, 1080);
+    data.lighting = lighting_at(12 * 3600);
+    assert_eq!(data.particle_instances(), 0);
+    data.lighting = lighting_at(0);
+    assert_eq!(data.particle_instances(), 96 + FIREFLY_COUNT);
+    data.canvas[3] = 1.;
+    assert_eq!(data.particle_instances(), 0);
+    data.particles[0][2] = 1.;
+    assert_eq!(data.particle_instances(), 96);
+    data.canvas[3] = 0.;
+    assert_eq!(data.particle_instances(), 96 + FIREFLY_COUNT);
+    data.lighting = lighting_at(12 * 3600);
+    assert_eq!(data.particle_instances(), 96);
+}

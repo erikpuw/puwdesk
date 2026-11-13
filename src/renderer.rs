@@ -1,4 +1,7 @@
-use puwdesk::scene::{Scene, SceneUniform};
+use puwdesk::themes::floating_garden::{
+    self as theme,
+    scene::{Scene, SceneUniform},
+};
 use std::{mem::size_of, rc::Rc};
 use windows::{
     Win32::{
@@ -17,7 +20,7 @@ fn required<T>(value: Option<T>, name: &str) -> Result<T> {
 
 fn compile(entry: &[u8], target: &[u8]) -> Result<ID3DBlob> {
     unsafe {
-        let source = include_bytes!("../assets/shaders/scene.hlsl");
+        let source = theme::SHADER;
         let mut code = None;
         let mut errors = None;
         if let Err(error) = D3DCompile(
@@ -85,6 +88,7 @@ struct Gpu {
     composition: IDCompositionDevice,
     scene: Program,
     particles: Program,
+    sprites: Program,
     textures: Vec<Option<ID3D11ShaderResourceView>>,
     sampler: ID3D11SamplerState,
     blend: ID3D11BlendState,
@@ -129,14 +133,9 @@ impl Gpu {
             let composition: IDCompositionDevice = DCompositionCreateDevice(&dxgi)?;
             let scene = Program::new(&device, b"vs_main\0", b"fs_main\0")?;
             let particles = Program::new(&device, b"vs_particle\0", b"fs_particle\0")?;
-            let assets: [&[u8]; 4] = [
-                include_bytes!("../assets/scene/background.png"),
-                include_bytes!("../assets/scene/island.png"),
-                include_bytes!("../assets/scene/tree.png"),
-                include_bytes!("../assets/scene/clouds.png"),
-            ];
-            let mut textures = Vec::with_capacity(4);
-            for bytes in assets {
+            let sprites = Program::new(&device, b"vs_sprite\0", b"fs_sprite\0")?;
+            let mut textures = Vec::with_capacity(theme::TEXTURES.len());
+            for bytes in theme::TEXTURES {
                 let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
                     .map_err(|e| Error::new(E_INVALIDARG, e.to_string()))?
                     .into_rgba8();
@@ -210,6 +209,7 @@ impl Gpu {
                 composition,
                 scene,
                 particles,
+                sprites,
                 textures,
                 sampler: required(sampler, "sampler")?,
                 blend: required(blend, "particle blending")?,
@@ -379,11 +379,16 @@ impl Renderer {
             ctx.VSSetShader(&self.gpu.scene.vertex, None);
             ctx.PSSetShader(&self.gpu.scene.pixel, None);
             ctx.Draw(3, 0);
-            if data.particles.iter().any(|p| p[2] > 0.) {
+            ctx.OMSetBlendState(&self.gpu.blend, None, u32::MAX);
+            ctx.VSSetShader(&self.gpu.sprites.vertex, None);
+            ctx.PSSetShader(&self.gpu.sprites.pixel, None);
+            ctx.DrawInstanced(48, theme::habitat::SPRITE_COUNT as u32, 0, 0);
+            let particle_instances = data.particle_instances();
+            if particle_instances > 0 {
                 ctx.OMSetBlendState(&self.gpu.blend, None, u32::MAX);
                 ctx.VSSetShader(&self.gpu.particles.vertex, None);
                 ctx.PSSetShader(&self.gpu.particles.pixel, None);
-                ctx.DrawInstanced(6, 96, 0, 0);
+                ctx.DrawInstanced(6, particle_instances, 0, 0);
             }
             let status = self.swapchain.Present(1, DXGI_PRESENT(0));
             status.ok()?;
