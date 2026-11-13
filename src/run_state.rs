@@ -1,0 +1,37 @@
+#[derive(Clone, Copy, Debug)]
+pub struct RunInputs {
+    pub visible_app: bool,
+    pub session_locked: bool,
+    pub display_active: bool,
+}
+
+pub fn should_animate(inputs: RunInputs) -> bool {
+    !inputs.visible_app && !inputs.session_locked && inputs.display_active
+}
+
+pub struct WindowState {
+    pub visible: bool,
+    pub minimized: bool,
+    pub cloaked: bool,
+    pub shell: bool,
+    pub wallpaper: bool,
+    pub intersects_display: bool,
+    pub style: u32,
+    pub extended_style: u32,
+}
+pub fn is_passive_overlay(style: u32, extended_style: u32) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        WS_CAPTION, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    };
+    extended_style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) == WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+        && style & WS_CAPTION == 0
+}
+pub fn blocks_desktop(window: WindowState) -> bool {
+    window.visible
+        && !is_passive_overlay(window.style, window.extended_style)
+        && !window.minimized
+        && !window.cloaked
+        && !window.shell
+        && !window.wallpaper
+        && window.intersects_display
+}

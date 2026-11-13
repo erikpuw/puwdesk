@@ -1,0 +1,60 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    #[default]
+    Vi,
+    En,
+}
+#[derive(Clone, Copy)]
+pub enum TextKey {
+    Title,
+    Language,
+    Interaction,
+    ReducedMotion,
+    Hint,
+    SettingsPause,
+    OpenSettings,
+    Exit,
+    Close,
+    Error,
+    SaveFailed,
+    LoadFailed,
+}
+
+pub fn text(key: TextKey, language: Language) -> &'static str {
+    let pair = match key {
+        TextKey::Title => ("puwdesk", "puwdesk"),
+        TextKey::Language => ("Ngôn ngữ", "Language"),
+        TextKey::Interaction => (
+            "Tương tác chuột: gió và hạt sáng",
+            "Mouse interaction: wind and light particles",
+        ),
+        TextKey::ReducedMotion => ("Giảm chuyển động", "Reduce motion"),
+        TextKey::Hint => (
+            "Hiệu ứng chỉ chạy khi không còn cửa sổ ứng dụng hiện trên desktop. Thu nhỏ các cửa sổ để ngắm vườn.",
+            "Animation runs only when no application window is visible. Minimize your windows to enjoy the garden.",
+        ),
+        TextKey::SettingsPause => (
+            "Đang tạm dừng vì cửa sổ cài đặt đang mở.",
+            "Paused while the settings window is open.",
+        ),
+        TextKey::OpenSettings => ("Mở cài đặt", "Open settings"),
+        TextKey::Exit => ("Thoát puwdesk", "Quit puwdesk"),
+        TextKey::Close => ("Đóng cài đặt", "Close settings"),
+        TextKey::Error => ("puwdesk", "puwdesk"),
+        TextKey::SaveFailed => (
+            "Không thể lưu cài đặt. Tệp cũ được giữ nguyên; thay đổi chỉ áp dụng cho phiên này.",
+            "Could not save settings. The previous file is preserved; changes apply to this session only.",
+        ),
+        TextKey::LoadFailed => (
+            "Không đọc được cài đặt. Tệp cũ được giữ nguyên; ứng dụng dùng cài đặt mặc định.",
+            "Could not load settings. The previous file is preserved; defaults are used for this session.",
+        ),
+    };
+    match language {
+        Language::Vi => pair.0,
+        Language::En => pair.1,
+    }
+}

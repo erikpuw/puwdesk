@@ -1,0 +1,943 @@
+use crate::input::Input;
+use crate::renderer::Renderer;
+use crate::{
+    settings_window::SettingsWindow,
+    tray::{Action, Tray},
+};
+use puwdesk::scene::{PointerInput, Scene, scene_uv};
+use puwdesk::{
+    frame_clock::FrameClock,
+    run_state::{RunInputs, WindowState, blocks_desktop, should_animate},
+};
+use puwdesk::{
+    i18n::{Language, TextKey, text},
+    settings::{Settings, load_settings},
+};
+use std::{cell::RefCell, path::PathBuf, rc::Rc};
+use std::{
+    ptr::{null, null_mut},
+    sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering},
+    time::{Duration, Instant},
+};
+use windows_sys::{
+    Win32::{
+        Foundation::*,
+        Graphics::{Dwm::*, Gdi::*},
+        System::{
+            LibraryLoader::GetModuleHandleW, Power::*, RemoteDesktop::*, StationsAndDesktops::*,
+        },
+        UI::{Accessibility::*, WindowsAndMessaging::*},
+    },
+    core::GUID,
+};
+
+const STATE_MESSAGE: u32 = WM_APP + 1;
+const SHOW_SETTINGS: u32 = WM_APP + 5;
+const TRAY_DISPATCH: u32 = WM_APP + 6;
+const DISPLAY_GUID: GUID = GUID::from_u128(0x6fe69556_704a_47a0_8f24_c28d936fda47);
+static CONTROLLER: AtomicIsize = AtomicIsize::new(0);
+static DIRTY: AtomicBool = AtomicBool::new(true);
+static LOCKED: AtomicBool = AtomicBool::new(false);
+static DISPLAY_ACTIVE: AtomicBool = AtomicBool::new(true);
+static REBUILD: AtomicBool = AtomicBool::new(false);
+static SHELL_RESTART: AtomicU32 = AtomicU32::new(0);
+
+pub(crate) fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(Some(0)).collect()
+}
+
+fn signal_state() {
+    if !DIRTY.swap(true, Ordering::Relaxed) {
+        unsafe {
+            PostMessageW(
+                CONTROLLER.load(Ordering::Relaxed) as HWND,
+                STATE_MESSAGE,
+                0,
+                0,
+            );
+        }
+    }
+}
+
+unsafe extern "system" fn event_callback(
+    _: HWINEVENTHOOK,
+    event: u32,
+    hwnd: HWND,
+    object: i32,
+    _: i32,
+    _: u32,
+    _: u32,
+) {
+    if event == EVENT_OBJECT_LOCATIONCHANGE
+        && !hwnd.is_null()
+        && puwdesk::run_state::is_passive_overlay(
+            unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32,
+            unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32,
+        )
+    {
+        return;
+    }
+    if event == EVENT_SYSTEM_FOREGROUND
+        || event == EVENT_SYSTEM_MINIMIZESTART
+        || event == EVENT_SYSTEM_MINIMIZEEND
+        || (object == OBJID_WINDOW
+            && matches!(
+                event,
+                EVENT_OBJECT_SHOW
+                    | EVENT_OBJECT_HIDE
+                    | EVENT_OBJECT_DESTROY
+                    | EVENT_OBJECT_LOCATIONCHANGE
+                    | EVENT_OBJECT_CLOAKED
+                    | EVENT_OBJECT_UNCLOAKED
+            ))
+    {
+        signal_state();
+    }
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if msg != 0 && msg == SHELL_RESTART.load(Ordering::Relaxed) {
+        REBUILD.store(true, Ordering::Relaxed);
+        signal_state();
+    }
+    match msg {
+        crate::tray::CALLBACK => {
+            // Shell callbacks can be sent synchronously and never appear in PeekMessage.
+            unsafe {
+                PostMessageW(hwnd, TRAY_DISPATCH, (l as u32 & 0xffff) as usize, 0);
+            }
+            0
+        }
+        STATE_MESSAGE => {
+            DIRTY.store(true, Ordering::Relaxed);
+            0
+        }
+        WM_CLOSE => {
+            unsafe {
+                PostQuitMessage(0);
+            }
+            0
+        }
+        WM_ERASEBKGND => 1,
+        WM_DISPLAYCHANGE => {
+            REBUILD.store(true, Ordering::Relaxed);
+            signal_state();
+            0
+        }
+        WM_DPICHANGED => {
+            REBUILD.store(true, Ordering::Relaxed);
+            signal_state();
+            0
+        }
+        WM_WTSSESSION_CHANGE => {
+            if w == WTS_SESSION_LOCK as usize {
+                LOCKED.store(true, Ordering::Relaxed);
+            }
+            if w == WTS_SESSION_UNLOCK as usize {
+                LOCKED.store(false, Ordering::Relaxed);
+            }
+            signal_state();
+            0
+        }
+        WM_POWERBROADCAST => {
+            if w == PBT_APMSUSPEND as usize {
+                DISPLAY_ACTIVE.store(false, Ordering::Relaxed);
+            }
+            if w == PBT_APMRESUMEAUTOMATIC as usize {
+                REBUILD.store(true, Ordering::Relaxed);
+                DISPLAY_ACTIVE.store(true, Ordering::Relaxed);
+            }
+            if w == PBT_POWERSETTINGCHANGE as usize && l != 0 {
+                let setting = unsafe { &*(l as *const POWERBROADCAST_SETTING) };
+                if (
+                    setting.PowerSetting.data1,
+                    setting.PowerSetting.data2,
+                    setting.PowerSetting.data3,
+                    setting.PowerSetting.data4,
+                ) == (
+                    DISPLAY_GUID.data1,
+                    DISPLAY_GUID.data2,
+                    DISPLAY_GUID.data3,
+                    DISPLAY_GUID.data4,
+                ) && setting.DataLength >= 4
+                {
+                    let state =
+                        unsafe { std::ptr::read_unaligned(setting.Data.as_ptr() as *const u32) };
+                    DISPLAY_ACTIVE.store(state != 0, Ordering::Relaxed);
+                }
+            }
+            signal_state();
+            1
+        }
+        _ => unsafe { DefWindowProcW(hwnd, msg, w, l) },
+    }
+}
+
+struct Controller {
+    hwnd: HWND,
+    hook: HWINEVENTHOOK,
+    power: HPOWERNOTIFY,
+}
+impl Controller {
+    unsafe fn new(instance: HINSTANCE) -> Result<Self, String> {
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                wide("PuwDesk.Controller").as_ptr(),
+                wide("PuwDesk").as_ptr(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                null_mut(),
+                null_mut(),
+                instance,
+                null(),
+            )
+        };
+        if hwnd.is_null() {
+            return Err(format!("Controller window: {}", unsafe { GetLastError() }));
+        }
+        let mut controller = Self {
+            hwnd,
+            hook: null_mut(),
+            power: 0,
+        };
+        CONTROLLER.store(hwnd as isize, Ordering::Relaxed);
+        SHELL_RESTART.store(
+            unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) },
+            Ordering::Relaxed,
+        );
+        controller.hook = unsafe {
+            SetWinEventHook(
+                EVENT_MIN,
+                EVENT_MAX,
+                null_mut(),
+                Some(event_callback),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            )
+        };
+        if controller.hook.is_null() {
+            return Err("Cannot monitor desktop window events".into());
+        }
+        if unsafe { WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) } == 0 {
+            return Err("Cannot monitor session lock".into());
+        }
+        controller.power = unsafe {
+            RegisterPowerSettingNotification(hwnd, &DISPLAY_GUID, DEVICE_NOTIFY_WINDOW_HANDLE)
+        };
+        if controller.power == 0 {
+            return Err("Cannot monitor display power".into());
+        }
+        let desk = unsafe { OpenInputDesktop(0, 0, DESKTOP_READOBJECTS) };
+        let mut name = [0u16; 64];
+        let mut needed = 0;
+        let unlocked = !desk.is_null()
+            && unsafe {
+                GetUserObjectInformationW(
+                    desk,
+                    UOI_NAME,
+                    name.as_mut_ptr().cast(),
+                    std::mem::size_of_val(&name) as u32,
+                    &mut needed,
+                )
+            } != 0
+            && String::from_utf16_lossy(
+                &name[..name.iter().position(|c| *c == 0).unwrap_or(name.len())],
+            )
+            .eq_ignore_ascii_case("Default");
+        if !desk.is_null() {
+            unsafe {
+                CloseDesktop(desk);
+            }
+        }
+        LOCKED.store(!unlocked, Ordering::Relaxed);
+        DIRTY.store(true, Ordering::Relaxed);
+        Ok(controller)
+    }
+}
+impl Drop for Controller {
+    fn drop(&mut self) {
+        unsafe {
+            CONTROLLER.store(0, Ordering::Relaxed);
+            if !self.hook.is_null() {
+                UnhookWinEvent(self.hook);
+            }
+            if self.power != 0 {
+                UnregisterPowerSettingNotification(self.power);
+            }
+            WTSUnRegisterSessionNotification(self.hwnd);
+            DestroyWindow(self.hwnd);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Screen {
+    rect: RECT,
+}
+unsafe extern "system" fn collect_screen(
+    monitor: HMONITOR,
+    _: HDC,
+    _: *mut RECT,
+    data: LPARAM,
+) -> BOOL {
+    let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+    if unsafe { GetMonitorInfoW(monitor, &mut info) } != 0 {
+        unsafe {
+            (*(data as *mut Vec<Screen>)).push(Screen {
+                rect: info.rcMonitor,
+            });
+        }
+    }
+    1
+}
+fn screens() -> Result<Vec<Screen>, String> {
+    let mut result = Vec::new();
+    if unsafe {
+        EnumDisplayMonitors(
+            null_mut(),
+            null(),
+            Some(collect_screen),
+            &mut result as *mut Vec<Screen> as LPARAM,
+        )
+    } == 0
+        || result.is_empty()
+    {
+        return Err("No active display".into());
+    }
+    Ok(result)
+}
+
+struct WindowScan<'a> {
+    screens: &'a [Screen],
+    blocked: bool,
+    blocker: Option<String>,
+}
+unsafe extern "system" fn scan_window(hwnd: HWND, data: LPARAM) -> BOOL {
+    let scan = unsafe { &mut *(data as *mut WindowScan<'_>) };
+    if unsafe { IsWindowVisible(hwnd) } == 0 || unsafe { IsIconic(hwnd) } != 0 {
+        return 1;
+    }
+    let mut name = [0u16; 128];
+    let count = unsafe { GetClassNameW(hwnd, name.as_mut_ptr(), name.len() as i32) };
+    let class = String::from_utf16_lossy(&name[..count.max(0) as usize]);
+    let shell = matches!(
+        class.as_str(),
+        "Progman"
+            | "WorkerW"
+            | "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "NotifyIconOverflowWindow"
+            | "tooltips_class32"
+            | "#32768"
+    );
+    let wallpaper = class == "PuwDesk.Wallpaper" || class == "PuwDesk.Controller";
+    if shell || wallpaper {
+        return 1;
+    }
+    let mut cloaked = 0u32;
+    if unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED as u32,
+            (&mut cloaked as *mut u32).cast(),
+            4,
+        )
+    } < 0
+    {
+        scan.blocked = true;
+        return 0;
+    }
+    let mut r: RECT = unsafe { std::mem::zeroed() };
+    if unsafe { GetWindowRect(hwnd, &mut r) } == 0 {
+        scan.blocked = true;
+        return 0;
+    }
+    let intersects = scan.screens.iter().any(|s| {
+        r.left < s.rect.right
+            && r.right > s.rect.left
+            && r.top < s.rect.bottom
+            && r.bottom > s.rect.top
+    });
+    scan.blocked = blocks_desktop(WindowState {
+        visible: true,
+        minimized: false,
+        cloaked: cloaked != 0,
+        shell,
+        wallpaper,
+        intersects_display: intersects,
+        style: unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32,
+        extended_style: unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32,
+    });
+    if scan.blocked {
+        scan.blocker = Some(format!(
+            "{class} style={:#x} ex={:#x}",
+            unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) },
+            unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) }
+        ));
+    }
+    if scan.blocked { 0 } else { 1 }
+}
+fn visible_app(screens: &[Screen]) -> Option<String> {
+    let mut scan = WindowScan {
+        screens,
+        blocked: false,
+        blocker: None,
+    };
+    unsafe {
+        EnumWindows(
+            Some(scan_window),
+            &mut scan as *mut WindowScan<'_> as LPARAM,
+        );
+    }
+    if scan.blocked {
+        Some(scan.blocker.unwrap_or_else(|| "unidentified window".into()))
+    } else {
+        None
+    }
+}
+
+pub fn diagnose() -> Result<(), String> {
+    eprintln!("Desktop blocker: {:?}", visible_app(&screens()?));
+    Ok(())
+}
+
+struct Wall {
+    renderer: Option<Renderer>,
+    hwnd: HWND,
+    rect: RECT,
+    scene: Scene,
+    last_pointer: Option<[f32; 2]>,
+}
+impl Drop for Wall {
+    fn drop(&mut self) {
+        self.renderer.take();
+        if unsafe { IsWindow(self.hwnd) } != 0 {
+            unsafe {
+                DestroyWindow(self.hwnd);
+            }
+        }
+    }
+}
+
+unsafe extern "system" fn find_worker(hwnd: HWND, result: LPARAM) -> BOOL {
+    if !unsafe { FindWindowExW(hwnd, null_mut(), wide("SHELLDLL_DefView").as_ptr(), null()) }
+        .is_null()
+    {
+        let worker = unsafe { FindWindowExW(null_mut(), hwnd, wide("WorkerW").as_ptr(), null()) };
+        if !worker.is_null() {
+            unsafe {
+                *(result as *mut HWND) = worker;
+            }
+            return 0;
+        }
+    }
+    1
+}
+
+fn desktop_parent() -> Result<(HWND, HWND, bool), String> {
+    unsafe {
+        let progman = FindWindowW(wide("Progman").as_ptr(), null());
+        if progman.is_null() {
+            return Err("Explorer desktop not found".into());
+        }
+        let mut result = 0usize;
+        SendMessageTimeoutW(progman, 0x052c, 0, 0, SMTO_ABORTIFHUNG, 1000, &mut result);
+        let mut worker: HWND = null_mut();
+        EnumWindows(Some(find_worker), &mut worker as *mut HWND as LPARAM);
+        if !worker.is_null() {
+            return Ok((worker, HWND_BOTTOM, false));
+        }
+        let icons = FindWindowExW(
+            progman,
+            null_mut(),
+            wide("SHELLDLL_DefView").as_ptr(),
+            null(),
+        );
+        if !icons.is_null() {
+            return Ok((progman, icons, true));
+        }
+        Err("Compatible desktop host not found".into())
+    }
+}
+
+fn create_walls(
+    instance: HINSTANCE,
+    preview: bool,
+    screens: &[Screen],
+) -> Result<Vec<Wall>, String> {
+    unsafe {
+        let (parent, after, layered) = if preview {
+            (null_mut(), HWND_TOP, false)
+        } else {
+            desktop_parent()?
+        };
+        let bounds = if preview {
+            vec![Screen {
+                rect: RECT {
+                    left: 60,
+                    top: 60,
+                    right: 1160,
+                    bottom: 680,
+                },
+            }]
+        } else {
+            screens.to_vec()
+        };
+        let mut walls: Vec<Wall> = Vec::new();
+        for screen in bounds {
+            let r = screen.rect;
+            let mut point = POINT {
+                x: r.left,
+                y: r.top,
+            };
+            if !preview {
+                MapWindowPoints(null_mut(), parent, &mut point, 1);
+            }
+            let hwnd = CreateWindowExW(
+                if preview {
+                    0
+                } else {
+                    WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | if layered { WS_EX_LAYERED } else { 0 }
+                },
+                wide(if preview {
+                    "PuwDesk.Preview"
+                } else {
+                    "PuwDesk.Wallpaper"
+                })
+                .as_ptr(),
+                wide("puwdesk").as_ptr(),
+                if preview {
+                    WS_OVERLAPPEDWINDOW | WS_VISIBLE
+                } else {
+                    WS_CHILD | WS_VISIBLE
+                },
+                point.x,
+                point.y,
+                r.right - r.left,
+                r.bottom - r.top,
+                parent,
+                null_mut(),
+                instance,
+                null(),
+            );
+            if hwnd.is_null() {
+                return Err(format!("Wallpaper window: {}", GetLastError()));
+            }
+            let mut wall = Wall {
+                renderer: None,
+                hwnd,
+                rect: r,
+                scene: Scene::new(),
+                last_pointer: None,
+            };
+            if layered {
+                SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+            }
+            if !preview {
+                SetWindowPos(
+                    hwnd,
+                    after,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+            let mut client: RECT = std::mem::zeroed();
+            GetClientRect(hwnd, &mut client);
+            wall.renderer = Some(Renderer::new(
+                hwnd as isize,
+                client.right as u32,
+                client.bottom as u32,
+                walls.first().and_then(|w| w.renderer.as_ref()),
+            )?);
+            // A paused wallpaper must still have an initial image behind visible applications.
+            wall.renderer.as_mut().unwrap().draw(&wall.scene)?;
+            eprintln!(
+                "Initial paint: {} frame(s)",
+                wall.renderer.as_ref().unwrap().frames
+            );
+            eprintln!(
+                "Surface {}x{}: {} (DX12/DirectComposition, FXC)",
+                client.right,
+                client.bottom,
+                wall.renderer.as_ref().unwrap().adapter_name
+            );
+            walls.push(wall);
+        }
+        Ok(walls)
+    }
+}
+
+struct SingleInstance(HANDLE);
+impl Drop for SingleInstance {
+    fn drop(&mut self) {
+        unsafe {
+            CloseHandle(self.0);
+        }
+    }
+}
+fn singleton() -> Result<Option<SingleInstance>, String> {
+    unsafe {
+        let handle = windows_sys::Win32::System::Threading::CreateMutexW(
+            null(),
+            0,
+            wide("Local\\PuwDesk.singleton").as_ptr(),
+        );
+        if handle.is_null() {
+            return Err(format!("Single-instance guard: {}", GetLastError()));
+        }
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            CloseHandle(handle);
+            let hwnd = FindWindowW(wide("PuwDesk.Controller").as_ptr(), null());
+            if !hwnd.is_null() {
+                PostMessageW(hwnd, SHOW_SETTINGS, 0, 0);
+            }
+            return Ok(None);
+        }
+        Ok(Some(SingleInstance(handle)))
+    }
+}
+
+pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(), String> {
+    unsafe {
+        let _single = if preview {
+            None
+        } else {
+            match singleton()? {
+                Some(guard) => Some(guard),
+                None => return Ok(()),
+            }
+        };
+        let instance = GetModuleHandleW(null());
+        for name in ["PuwDesk.Controller", "PuwDesk.Wallpaper", "PuwDesk.Preview"] {
+            let class = wide(name);
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(wndproc),
+                hInstance: instance,
+                lpszClassName: class.as_ptr(),
+                hIcon: LoadIconW(instance, 101usize as *const u16),
+                hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+                ..std::mem::zeroed()
+            };
+            if RegisterClassW(&wc) == 0 {
+                return Err(format!("RegisterClassW: {}", GetLastError()));
+            }
+        }
+        let controller = Controller::new(instance)?;
+        let input = Input::new(controller.hwnd)?;
+        let config_path =
+            PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is unavailable")?)
+                .join("PuwDesk/settings.json");
+        let settings = Rc::new(RefCell::new(match load_settings(&config_path) {
+            Ok(s) => s,
+            Err(e) => {
+                let message = format!(
+                    "{}\n\n{}\n{e}",
+                    text(TextKey::LoadFailed, Language::Vi),
+                    config_path.display()
+                );
+                MessageBoxW(
+                    null_mut(),
+                    wide(&message).as_ptr(),
+                    wide(text(TextKey::Error, Language::Vi)).as_ptr(),
+                    MB_OK | MB_ICONERROR,
+                );
+                Settings::default()
+            }
+        }));
+        let mut tray = Tray::new(controller.hwnd)?;
+        let mut ui: Option<SettingsWindow> = None;
+        let mut open_settings =
+            show_settings || (!preview && seconds.is_none() && !config_path.exists());
+        let mut displays = screens()?;
+        let mut walls = create_walls(instance, preview, &displays)?;
+        let start = Instant::now();
+        let mut clock = FrameClock::new(start);
+        let mut running = false;
+        let mut previous_running = None;
+        let mut previous_blocker: Option<String> = None;
+        let mut total_frames = 0u64;
+        loop {
+            let mut msg: MSG = std::mem::zeroed();
+            while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                if msg.message == WM_QUIT {
+                    eprintln!("Exit: {total_frames} frames");
+                    return Ok(());
+                }
+                if msg.hwnd == controller.hwnd && msg.message == SHOW_SETTINGS {
+                    open_settings = true;
+                    continue;
+                }
+                if msg.hwnd == controller.hwnd && msg.message == TRAY_DISPATCH {
+                    match puwdesk::tray_event::decode(msg.wParam as isize) {
+                        Some(puwdesk::tray_event::TrayEvent::Settings) => open_settings = true,
+                        Some(puwdesk::tray_event::TrayEvent::Menu) => {
+                            match tray.menu(settings.borrow().language) {
+                                Some(Action::Settings) => open_settings = true,
+                                Some(Action::Exit) => PostQuitMessage(0),
+                                None => {}
+                            }
+                        }
+                        None => {}
+                    }
+                    continue;
+                }
+                if let Some(window) = &ui {
+                    if IsDialogMessageW(window.hwnd, &msg) != 0 {
+                        continue;
+                    }
+                }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            if ui.as_ref().is_some_and(|window| IsWindow(window.hwnd) == 0) {
+                ui.take();
+                DIRTY.store(true, Ordering::Relaxed);
+            }
+            if open_settings {
+                if let Some(window) = &ui {
+                    window.show();
+                } else {
+                    ui = Some(SettingsWindow::new(
+                        settings.clone(),
+                        config_path.clone(),
+                        controller.hwnd,
+                    )?);
+                }
+                open_settings = false;
+                DIRTY.store(true, Ordering::Relaxed);
+            }
+            if seconds.is_some_and(|s| start.elapsed() >= Duration::from_secs(s)) {
+                break;
+            }
+            if REBUILD.swap(false, Ordering::Relaxed)
+                || walls.iter().any(|w| IsWindow(w.hwnd) == 0)
+                || (walls.is_empty() && DIRTY.load(Ordering::Relaxed))
+            {
+                let retained: Vec<_> = walls
+                    .iter()
+                    .map(|w| ((w.rect.left, w.rect.top), w.scene.clone()))
+                    .collect();
+                walls.clear();
+                if let Ok(current) = screens() {
+                    displays = current;
+                }
+                match create_walls(instance, preview, &displays) {
+                    Ok(mut created) => {
+                        for wall in &mut created {
+                            if let Some((_, scene)) = retained
+                                .iter()
+                                .find(|(origin, _)| *origin == (wall.rect.left, wall.rect.top))
+                            {
+                                wall.scene = scene.clone();
+                            }
+                        }
+                        walls = created;
+                    }
+                    Err(e) => eprintln!("Desktop unavailable; waiting for shell events: {e}"),
+                }
+                if let Err(e) = tray.readd() {
+                    eprintln!("Tray restore pending: {e}");
+                }
+                DIRTY.store(true, Ordering::Relaxed);
+            }
+            if DIRTY.swap(false, Ordering::Relaxed) {
+                let blocker = if preview {
+                    None
+                } else {
+                    visible_app(&displays)
+                };
+                if blocker != previous_blocker {
+                    eprintln!("Desktop blocker: {}", blocker.as_deref().unwrap_or("none"));
+                    previous_blocker = blocker.clone();
+                }
+                running = !walls.is_empty()
+                    && if preview {
+                        ui.is_none()
+                    } else {
+                        should_animate(RunInputs {
+                            visible_app: blocker.is_some(),
+                            session_locked: LOCKED.load(Ordering::Relaxed),
+                            display_active: DISPLAY_ACTIVE.load(Ordering::Relaxed),
+                        })
+                    };
+            }
+            if previous_running != Some(running) {
+                eprintln!(
+                    "Animation: {}",
+                    if running {
+                        "running"
+                    } else {
+                        "paused (application, session or display)"
+                    }
+                );
+                previous_running = Some(running);
+            }
+            let current_settings = settings.borrow().clone();
+            let click = input.take_click(
+                if preview {
+                    walls.first().map(|w| w.hwnd)
+                } else {
+                    None
+                },
+                running && current_settings.interaction,
+            );
+            if running && current_settings.interaction {
+                if let Some(click) = click {
+                    for wall in &mut walls {
+                        let mut point = click;
+                        ScreenToClient(wall.hwnd, &mut point);
+                        let w = (wall.rect.right - wall.rect.left) as u32;
+                        let h = (wall.rect.bottom - wall.rect.top) as u32;
+                        if let Some(uv) = scene_uv(w, h, [point.x as f32, point.y as f32]) {
+                            wall.scene.click(uv);
+                        }
+                    }
+                }
+            }
+            let interactive = walls.iter().any(|wall| wall.scene.interactive());
+            if let Some(dt) = clock.tick(Instant::now(), running, interactive) {
+                let pointer = input.position();
+                for wall in &mut walls {
+                    let mut rect: RECT = std::mem::zeroed();
+                    GetClientRect(wall.hwnd, &mut rect);
+                    if (rect.right - rect.left, rect.bottom - rect.top)
+                        != (
+                            wall.rect.right - wall.rect.left,
+                            wall.rect.bottom - wall.rect.top,
+                        )
+                        && rect.right > 0
+                        && rect.bottom > 0
+                    {
+                        wall.renderer
+                            .as_mut()
+                            .unwrap()
+                            .resize(rect.right as u32, rect.bottom as u32);
+                        wall.rect.right = wall.rect.left + rect.right;
+                        wall.rect.bottom = wall.rect.top + rect.bottom;
+                    }
+                    let position = pointer.and_then(|mut p| {
+                        ScreenToClient(wall.hwnd, &mut p);
+                        scene_uv(
+                            rect.right as u32,
+                            rect.bottom as u32,
+                            [p.x as f32, p.y as f32],
+                        )
+                    });
+                    let sample = position.map(|position| PointerInput {
+                        position,
+                        velocity: wall
+                            .last_pointer
+                            .filter(|_| dt.as_secs_f32() > 0.0001)
+                            .map(|last| {
+                                [
+                                    (position[0] - last[0]) / dt.as_secs_f32(),
+                                    (position[1] - last[1]) / dt.as_secs_f32(),
+                                ]
+                            })
+                            .unwrap_or([0., 0.]),
+                    });
+                    wall.last_pointer = position;
+                    wall.scene.reduced_motion = current_settings.reduced_motion;
+                    wall.scene.update(
+                        dt,
+                        if current_settings.interaction {
+                            sample
+                        } else {
+                            None
+                        },
+                    );
+                    let renderer = wall.renderer.as_mut().unwrap();
+                    let before = renderer.frames;
+                    renderer.draw(&wall.scene)?;
+                    total_frames += renderer.frames - before;
+                }
+            } else if !running {
+                for wall in &mut walls {
+                    wall.last_pointer = None;
+                }
+            }
+            let mut timeout = clock
+                .wait(Instant::now(), running)
+                .map(|d| d.as_millis().max(1).min(u32::MAX as u128) as u32)
+                .unwrap_or(u32::MAX);
+            if let Some(s) = seconds {
+                timeout = timeout.min(
+                    Duration::from_secs(s)
+                        .saturating_sub(start.elapsed())
+                        .as_millis()
+                        .max(1)
+                        .min(u32::MAX as u128) as u32,
+                );
+            }
+            MsgWaitForMultipleObjectsEx(0, null(), timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        }
+        eprintln!("Exit: {total_frames} frames; paused state submits no frames");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn sent_tray_notification_reaches_queued_event_loop() {
+        unsafe {
+            let instance = GetModuleHandleW(null());
+            let class = wide(&format!("puwdesk.tray.test.{}", std::process::id()));
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(wndproc),
+                hInstance: instance,
+                lpszClassName: class.as_ptr(),
+                ..std::mem::zeroed()
+            };
+            assert_ne!(RegisterClassW(&wc), 0);
+            let hwnd = CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                class.as_ptr(),
+                wide("").as_ptr(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                null_mut(),
+                null_mut(),
+                instance,
+                null(),
+            );
+            assert!(!hwnd.is_null());
+            struct Guard(HWND, HINSTANCE, Vec<u16>);
+            impl Drop for Guard {
+                fn drop(&mut self) {
+                    unsafe {
+                        DestroyWindow(self.0);
+                        UnregisterClassW(self.2.as_ptr(), self.1);
+                    }
+                }
+            }
+            let _guard = Guard(hwnd, instance, class);
+            SendMessageW(
+                hwnd,
+                crate::tray::CALLBACK,
+                0,
+                ((1u32 << 16) | WM_CONTEXTMENU) as isize,
+            );
+            let mut msg: MSG = std::mem::zeroed();
+            assert_ne!(
+                PeekMessageW(&mut msg, hwnd, TRAY_DISPATCH, TRAY_DISPATCH, PM_REMOVE),
+                0,
+                "Win32 sends tray callbacks directly to WndProc; they must be forwarded to the state-owning event loop"
+            );
+            assert_eq!(msg.wParam, WM_CONTEXTMENU as usize);
+        }
+    }
+}

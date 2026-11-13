@@ -1,0 +1,7 @@
+# Rust project: do not install these packages with pip.
+# Build dependencies are declared in Cargo.toml; Cargo.lock pins all resolved versions.
+# Direct crates: bytemuck, image (PNG only), pollster, raw-window-handle,
+# serde, serde_json, wgpu (DX12 + WGSL), windows-sys and windows (native UI Automation hit testing).
+# Build-only: image, ico and winresource generate the multi-size Windows icon and resources.
+# Developer machine: Rust stable MSVC x64 and Microsoft C++ Build Tools / Windows SDK.
+# End user: Windows 10/11 x64 with a DX12-capable graphics driver. No runtime installer.

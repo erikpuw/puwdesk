@@ -1,0 +1,6 @@
+/target/
+/dist/
+/.superpowers/
+/.codebase-memory/
+/.gitnexus/
+*.log
