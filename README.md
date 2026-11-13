@@ -56,6 +56,8 @@ Lệnh thứ hai mở preview; lệnh thứ ba chạy wallpaper rồi tự thoá
 
 Mỗi theme có vùng mã và tài nguyên riêng. Floating Garden nằm tại `src/themes/floating_garden/`, ảnh và shader tại `assets/themes/floating-garden/`, kiểm thử tại `tests/floating_garden/`. Module theme khai báo các tài nguyên cần nhúng; renderer đọc khai báo này. Tích hợp desktop, cài đặt, tray và tên `puwdesk` thuộc phần lõi ứng dụng.
 
+Thư mục `assets/themes/` được giữ riêng trên máy build và bỏ qua trong Git. Khi lấy source từ GitHub, cần bổ sung thư mục này trước khi chạy Cargo; source công khai chưa thể build độc lập. Bản portable đã nhúng tài nguyên nên người dùng không cần chép thêm theme. Các commit cũ vẫn chứa tài nguyên đã từng được theo dõi; commit loại khỏi Git không xóa lịch sử đó.
+
 Ứng dụng dùng Rust, Win32, Direct3D 11, DirectComposition và HLSL. Cảnh là minh họa 2D tách lớp; shader điều khiển chuyển động. Texture và thiết bị đồ họa được dùng chung giữa các màn hình. Tài nguyên cảnh và bảng dịch được nhúng trong executable. Không dùng WebGL2, WebView2 hoặc trình duyệt để chạy cảnh.
 
 Bản phát hành MSVC sẽ liên kết tĩnh C runtime bằng `-C target-feature=+crt-static`. Trước khi phát hành phải kiểm tra DLL phụ thuộc và chạy thử trên Windows sạch bằng tài khoản thường, không có mạng. Máy build cần Rust và bộ công cụ C++/Windows SDK; máy người dùng không cần các công cụ đó.
