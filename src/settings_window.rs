@@ -16,6 +16,7 @@ use windows_sys::Win32::{
     UI::{
         Controls::{BST_CHECKED, BST_UNCHECKED},
         HiDpi::*,
+        Input::KeyboardAndMouse::EnableWindow,
         WindowsAndMessaging::*,
     },
 };
@@ -25,11 +26,13 @@ const INTERACTION: i32 = 103;
 const REDUCED: i32 = 104;
 const CLOSE: i32 = 105;
 const EXIT: i32 = 106;
+const STARTUP: i32 = 108;
 struct UiState {
     settings: Rc<RefCell<Settings>>,
     path: PathBuf,
     controller: HWND,
     font: Cell<HFONT>,
+    startup: Cell<bool>,
 }
 impl UiState {
     fn refresh(&self, hwnd: HWND) {
@@ -41,6 +44,7 @@ impl UiState {
                 (101, TextKey::Language),
                 (INTERACTION, TextKey::Interaction),
                 (REDUCED, TextKey::ReducedMotion),
+                (STARTUP, TextKey::StartWithWindows),
                 (107, TextKey::Hint),
                 (CLOSE, TextKey::Close),
                 (EXIT, TextKey::Exit),
@@ -67,6 +71,16 @@ impl UiState {
                 GetDlgItem(hwnd, REDUCED),
                 BM_SETCHECK,
                 if s.reduced_motion {
+                    BST_CHECKED as usize
+                } else {
+                    BST_UNCHECKED as usize
+                },
+                0,
+            );
+            SendMessageW(
+                GetDlgItem(hwnd, STARTUP),
+                BM_SETCHECK,
+                if self.startup.get() {
                     BST_CHECKED as usize
                 } else {
                     BST_UNCHECKED as usize
@@ -101,9 +115,10 @@ impl UiState {
                 (LANG, 168, 62, 292, 160),
                 (INTERACTION, 20, 108, 460, 28),
                 (REDUCED, 20, 146, 460, 28),
-                (107, 20, 192, 460, 64),
-                (CLOSE, 20, 272, 218, 34),
-                (EXIT, 252, 272, 218, 34),
+                (STARTUP, 20, 184, 460, 28),
+                (107, 20, 230, 460, 64),
+                (CLOSE, 20, 312, 218, 34),
+                (EXIT, 252, 312, 218, 34),
             ] {
                 let child = GetDlgItem(hwnd, id);
                 MoveWindow(child, scale(x), scale(y), scale(w), scale(h), 1);
@@ -121,6 +136,27 @@ impl UiState {
     }
     fn changed(&self, hwnd: HWND, id: i32) {
         unsafe {
+            if id == STARTUP {
+                let next = SendMessageW(GetDlgItem(hwnd, STARTUP), BM_GETCHECK, 0, 0)
+                    == BST_CHECKED as isize;
+                if let Err(error) = puwdesk::autostart::set_enabled(next) {
+                    let language = self.settings.borrow().language;
+                    MessageBoxW(
+                        hwnd,
+                        wide(&format!(
+                            "{}\n\n{error}",
+                            text(TextKey::StartupFailed, language)
+                        ))
+                        .as_ptr(),
+                        wide(text(TextKey::Error, language)).as_ptr(),
+                        MB_OK | MB_ICONERROR,
+                    );
+                } else {
+                    self.startup.set(next);
+                }
+                self.refresh(hwnd);
+                return;
+            }
             let mut settings = self.settings.borrow().clone();
             match id {
                 LANG => {
@@ -193,7 +229,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                     PostQuitMessage(0);
                 }
             } else if (id == LANG && (w >> 16) == CBN_SELCHANGE as usize)
-                || ((id == INTERACTION || id == REDUCED) && (w >> 16) == BN_CLICKED as usize)
+                || ((id == INTERACTION || id == REDUCED || id == STARTUP)
+                    && (w >> 16) == BN_CLICKED as usize)
             {
                 unsafe {
                     (*data).changed(hwnd, id);
@@ -268,7 +305,7 @@ impl SettingsWindow {
                 left: 0,
                 top: 0,
                 right: 500 * dpi as i32 / 96,
-                bottom: 330 * dpi as i32 / 96,
+                bottom: 370 * dpi as i32 / 96,
             };
             AdjustWindowRectExForDpi(
                 &mut bounds,
@@ -286,6 +323,7 @@ impl SettingsWindow {
                 bounds.bottom - bounds.top,
                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
             );
+            let startup = puwdesk::autostart::enabled();
             let state = Self {
                 hwnd,
                 data: Box::new(UiState {
@@ -293,6 +331,7 @@ impl SettingsWindow {
                     path,
                     controller,
                     font: Cell::new(null_mut()),
+                    startup: Cell::new(startup.as_ref().copied().unwrap_or(false)),
                 }),
             };
             SetWindowLongPtrW(
@@ -310,6 +349,7 @@ impl SettingsWindow {
                 ),
                 (INTERACTION, "BUTTON", BS_AUTOCHECKBOX as u32 | WS_TABSTOP),
                 (REDUCED, "BUTTON", BS_AUTOCHECKBOX as u32 | WS_TABSTOP),
+                (STARTUP, "BUTTON", BS_AUTOCHECKBOX as u32 | WS_TABSTOP),
                 (107, "STATIC", 0),
                 (CLOSE, "BUTTON", BS_DEFPUSHBUTTON as u32 | WS_TABSTOP),
                 (EXIT, "BUTTON", BS_PUSHBUTTON as u32 | WS_TABSTOP),
@@ -348,6 +388,20 @@ impl SettingsWindow {
             state.data.layout(hwnd);
             state.data.refresh(hwnd);
             state.show();
+            if let Err(error) = startup {
+                EnableWindow(GetDlgItem(hwnd, STARTUP), 0);
+                let language = state.data.settings.borrow().language;
+                MessageBoxW(
+                    hwnd,
+                    wide(&format!(
+                        "{}\n\n{error}",
+                        text(TextKey::StartupFailed, language)
+                    ))
+                    .as_ptr(),
+                    wide(text(TextKey::Error, language)).as_ptr(),
+                    MB_OK | MB_ICONERROR,
+                );
+            }
             Ok(state)
         }
     }

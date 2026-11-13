@@ -1,8 +1,9 @@
 use std::{
     cell::RefCell,
+    collections::VecDeque,
     ptr::{null, null_mut},
-    sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering},
-    sync::mpsc,
+    sync::atomic::{AtomicIsize, Ordering},
+    sync::{Mutex, mpsc},
     thread::{self, JoinHandle},
 };
 use windows::Win32::{
@@ -19,8 +20,13 @@ use windows_sys::Win32::{
 };
 
 static TARGET: AtomicIsize = AtomicIsize::new(0);
-static CLICK_PENDING: AtomicBool = AtomicBool::new(false);
-static CLICK_POINT: AtomicU64 = AtomicU64::new(0);
+static BUTTONS: Mutex<VecDeque<PointerEvent>> = Mutex::new(VecDeque::new());
+
+#[derive(Clone, Copy)]
+pub struct PointerEvent {
+    pub point: POINT,
+    pub down: bool,
+}
 
 fn particle_target(class: &str, control_type: Option<i32>) -> bool {
     match class {
@@ -31,13 +37,17 @@ fn particle_target(class: &str, control_type: Option<i32>) -> bool {
 }
 
 unsafe extern "system" fn mouse_callback(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
-    if code >= 0 && w == WM_LBUTTONDOWN as usize {
+    if code >= 0 && (w == WM_LBUTTONDOWN as usize || w == WM_LBUTTONUP as usize) {
         let event = unsafe { &*(l as *const MSLLHOOKSTRUCT) };
-        CLICK_POINT.store(
-            event.pt.x as u32 as u64 | ((event.pt.y as u32 as u64) << 32),
-            Ordering::Relaxed,
-        );
-        CLICK_PENDING.store(true, Ordering::Release);
+        if let Ok(mut queue) = BUTTONS.lock() {
+            if queue.len() >= 32 {
+                queue.pop_front();
+            }
+            queue.push_back(PointerEvent {
+                point: event.pt,
+                down: w == WM_LBUTTONDOWN as usize,
+            });
+        }
         unsafe {
             PostMessageW(TARGET.load(Ordering::Relaxed) as HWND, WM_APP + 2, 0, 0);
         }
@@ -121,6 +131,10 @@ impl Input {
                 observer: None,
             };
             TARGET.store(controller as isize, Ordering::Relaxed);
+            if let Ok(mut queue) = BUTTONS.lock() {
+                queue.clear();
+                queue.reserve(32);
+            }
             input.observer = Some(MouseObserver::new()?);
             Ok(input)
         }
@@ -129,18 +143,19 @@ impl Input {
         let mut p = POINT { x: 0, y: 0 };
         (unsafe { GetCursorPos(&mut p) } != 0).then_some(p)
     }
-    pub fn take_click(&self, preview: Option<HWND>, enabled: bool) -> Option<POINT> {
-        if !CLICK_PENDING.swap(false, Ordering::Acquire) {
-            return None;
+    pub fn take_event(&self, preview: Option<HWND>, enabled: bool) -> Option<PointerEvent> {
+        loop {
+            let event = BUTTONS.lock().ok()?.pop_front()?;
+            if !enabled {
+                continue;
+            }
+            if !event.down || self.background_point(event.point, preview).is_some() {
+                return Some(event);
+            }
         }
-        if !enabled {
-            return None;
-        }
-        let packed = CLICK_POINT.load(Ordering::Relaxed);
-        let p = POINT {
-            x: packed as u32 as i32,
-            y: (packed >> 32) as u32 as i32,
-        };
+    }
+
+    fn background_point(&self, p: POINT, preview: Option<HWND>) -> Option<POINT> {
         unsafe {
             let hwnd = WindowFromPoint(p);
             if let Some(preview) = preview {
@@ -205,5 +220,43 @@ mod tests {
         let observer = MouseObserver::new().expect("Install native mouse observer");
         assert_ne!(observer.thread_id, unsafe { GetCurrentThreadId() });
         drop(observer);
+    }
+
+    #[test]
+    fn background_window_can_take_and_release_capture_without_activation() {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            GetCapture, ReleaseCapture, SetCapture,
+        };
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        unsafe {
+            let hwnd = CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                class.as_ptr(),
+                class.as_ptr(),
+                WS_POPUP,
+                0,
+                0,
+                10,
+                10,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            );
+            assert!(!hwnd.is_null());
+            struct Guard(HWND);
+            impl Drop for Guard {
+                fn drop(&mut self) {
+                    unsafe {
+                        DestroyWindow(self.0);
+                    }
+                }
+            }
+            let _guard = Guard(hwnd);
+            SetCapture(hwnd);
+            assert_eq!(GetCapture(), hwnd);
+            ReleaseCapture();
+            assert!(GetCapture().is_null());
+        }
     }
 }

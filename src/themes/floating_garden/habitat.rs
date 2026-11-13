@@ -1,5 +1,5 @@
 pub const FLORA_COUNT: usize = 12;
-pub const SPRITE_COUNT: usize = 16;
+pub const SPRITE_COUNT: usize = 25;
 
 pub(super) fn random_unit(seed: &mut u32) -> f32 {
     *seed ^= *seed << 13;
@@ -22,11 +22,17 @@ impl Wildlife {
     }
 
     pub fn update(&mut self, time: f32) {
-        for (index, start) in self.starts.iter_mut().enumerate() {
-            if time >= *start + 14. {
-                let (minimum, range) = [(25., 65.), (12., 38.), (10., 35.)][index];
-                *start = time + minimum + random_unit(&mut self.seed) * range;
+        for index in 0..self.starts.len() {
+            if time >= self.starts[index] + 14. {
+                self.postpone(index, time);
             }
+        }
+    }
+
+    pub fn postpone(&mut self, index: usize, time: f32) {
+        if let Some(start) = self.starts.get_mut(index) {
+            let (minimum, range) = [(25., 65.), (12., 38.), (10., 35.)][index];
+            *start = time + minimum + random_unit(&mut self.seed) * range;
         }
     }
 

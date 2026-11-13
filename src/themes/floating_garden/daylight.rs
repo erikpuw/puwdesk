@@ -1,6 +1,26 @@
 use std::time::{Duration, Instant};
 use windows_sys::Win32::{Foundation::SYSTEMTIME, System::SystemInformation::GetLocalTime};
 
+pub fn fade_firefly_groups(visibility: &mut [f32; 3], dt: f32, point: Option<[f32; 2]>) {
+    let point = point.filter(|point| point.iter().all(|v| v.is_finite()));
+    let areas = [
+        [0.43, 0.19, 0.77, 0.42],
+        [0.35, 0.50, 0.56, 0.65],
+        [0.62, 0.59, 0.80, 0.81],
+    ];
+    for (opacity, area) in visibility.iter_mut().zip(areas) {
+        let nearby = point.is_some_and(|p| {
+            p[0] >= area[0] - 0.025
+                && p[0] <= area[2] + 0.025
+                && p[1] >= area[1] - 0.025
+                && p[1] <= area[3] + 0.025
+        });
+        let target = if nearby { 0. } else { 1. };
+        let rate = if nearby { 14. } else { 5. };
+        *opacity += (target - *opacity) * (1. - (-dt.clamp(0., 0.1) * rate).exp());
+    }
+}
+
 pub fn lighting_at(local_seconds: u32) -> [f32; 4] {
     let fraction = (local_seconds % 86400) as f32 / 86400.;
     let elevation = ((fraction - 0.25) * std::f32::consts::TAU).sin();

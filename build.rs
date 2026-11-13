@@ -1,8 +1,13 @@
+#[path = "src/themes/floating_garden/build_assets.rs"]
+mod floating_garden_assets;
+
 fn main() {
+    let root = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    let output = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    floating_garden_assets::build(&root, &output);
     println!("cargo:rerun-if-changed=app.manifest");
     println!("cargo:rerun-if-changed=assets/icon.png");
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
-        let root = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
         let source = image::open(root.join("assets/icon.png"))
             .expect("Decode application icon")
             .into_rgba8();

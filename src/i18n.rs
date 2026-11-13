@@ -13,6 +13,8 @@ pub enum TextKey {
     Language,
     Interaction,
     ReducedMotion,
+    StartWithWindows,
+    StartupFailed,
     Hint,
     SettingsPause,
     OpenSettings,
@@ -27,11 +29,16 @@ pub fn text(key: TextKey, language: Language) -> &'static str {
     let pair = match key {
         TextKey::Title => ("puwdesk", "puwdesk"),
         TextKey::Language => ("Ngôn ngữ", "Language"),
-        TextKey::Interaction => (
-            "Tương tác chuột: gió và hạt sáng",
-            "Mouse interaction: wind and light particles",
-        ),
+        TextKey::Interaction => ("Tương tác với vườn", "Interact with the garden"),
         TextKey::ReducedMotion => ("Giảm chuyển động", "Reduce motion"),
+        TextKey::StartWithWindows => (
+            "Chạy cùng Windows (giữ ứng dụng ở thư mục này)",
+            "Start with Windows (keep the app in this folder)",
+        ),
+        TextKey::StartupFailed => (
+            "Không thể truy cập tùy chọn chạy cùng Windows.",
+            "Could not access the Windows startup option.",
+        ),
         TextKey::Hint => (
             "Hiệu ứng chỉ dừng khi có cửa sổ phóng to hoặc toàn màn hình. Cửa sổ thường và menu chuột phải không làm dừng.",
             "Animation pauses for maximized or fullscreen windows. Normal windows and context menus keep it running.",

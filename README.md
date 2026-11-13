@@ -22,6 +22,16 @@ Chim, bướm và ong có lịch xuất hiện ngẫu nhiên độc lập. Mỗi
 
 Cảnh lấy giờ địa phương từ Windows: chuyển sáng/tối êm quanh 6 giờ và 18 giờ, đêm hiện trăng và nền trời riêng. Đất, cây, hoa và nước đổi sang màu đêm; chim, bướm, ong ẩn vào ban đêm. Có 12 đốm đom đóm nhỏ quanh tán cây và cụm hoa, bay chậm và lấp lánh lệch nhịp. Giảm chuyển động ẩn đom đóm. Đồng hồ được đọc tối đa mỗi giây khi cảnh chạy và cập nhật khi resume; không đánh thức renderer đang pause. Không đổi giờ hoặc múi giờ Windows.
 
+Đưa chuột gần một cụm đom đóm làm cụm đó mờ đi; rời khu vực thì chúng hiện lại. Các cụm ở xa vẫn sáng.
+
+## Nghịch vườn
+
+Bấm chim đang hiện để chim bay đi. Chọc ong nhiều lần trong thời gian ngắn sẽ gọi một bầy nhỏ bay quanh con trỏ rồi tản đi. Bấm cây làm cây rung; mỗi lần có thể rơi đồ hoặc không. Bộ rơi có 100 hình, gồm đồ công nghệ, thức ăn, thú vật, quần áo và đồ chơi; gói mì Hảo Hảo được vẽ lại theo phong cách vườn.
+
+Chỉ có một món mỗi lần. Khi món còn trên cảnh, cây khóa tương tác. Giữ chuột trái trên món để kéo, thả khi đang di chuyển để ném; chạm nhẹ làm món nảy lên. Món bị bỏ yên 30 giây sẽ mờ rồi mất, chạm lại đặt lại thời gian chờ. Ném khỏi cảnh cũng dọn món và mở lại cây. Thời gian này chỉ tiến khi animation chạy.
+
+Trong cài đặt có ô **Chạy cùng Windows**, mặc định tắt nếu chưa đăng ký. Bật để chạy khi tài khoản hiện tại đăng nhập; tắt để gỡ đăng ký. Ứng dụng không yêu cầu quyền admin. Giữ executable ở thư mục cố định sau khi bật; nếu chuyển thư mục, bật lại tùy chọn từ vị trí mới. Trạng thái được đọc trực tiếp từ mục startup của Windows.
+
 Bản render hiện tại dùng Direct3D 11 và DirectComposition của Windows. Đo ngắn 5 giây trên Intel UHD, một màn hình 1920×1080: khung hình đầu khoảng 475 ms, đỉnh private memory 96,71 MiB, working set 99,29 MiB. Bản DX12 trước đó đạt 230,64 MiB private memory trong phép đo khởi tạo. Các số này chưa thay thế kiểm tra chạy ổn định 5 phút, độ trễ khung hình hoặc tải GPU. Chưa kiểm chứng Windows sạch hay đa màn hình thật.
 
 ## Chạy bản thử trên máy phát triển
@@ -61,3 +71,5 @@ Giải nén gói portable rồi mở `puwdesk.exe`. Bản build liên kết CRT 
 Giấy phép thư viện: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Tham khảo kỹ thuật: [liên kết CRT trong Rust](https://doc.rust-lang.org/reference/linkage.html#static-and-dynamic-c-runtimes).
 
 Tài nguyên và prompt tách lớp: [garden-layers.md](docs/assets/garden-layers.md).
+
+Tài nguyên mini game: [garden-loot.md](docs/assets/garden-loot.md).

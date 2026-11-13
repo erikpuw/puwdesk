@@ -26,7 +26,11 @@ use windows_sys::{
         System::{
             LibraryLoader::GetModuleHandleW, Power::*, RemoteDesktop::*, StationsAndDesktops::*,
         },
-        UI::{Accessibility::*, WindowsAndMessaging::*},
+        UI::{
+            Accessibility::*,
+            Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture},
+            WindowsAndMessaging::*,
+        },
     },
     core::GUID,
 };
@@ -697,12 +701,18 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                     match puwdesk::tray_event::decode(msg.wParam as isize) {
                         Some(puwdesk::tray_event::TrayEvent::Settings) => open_settings = true,
                         Some(puwdesk::tray_event::TrayEvent::Menu) => {
-                            match tray.menu(settings.borrow().language) {
-                                Some(Action::Settings) => open_settings = true,
-                                Some(Action::Exit) => PostQuitMessage(0),
-                                None => {}
+                            if let Err(error) = tray.menu(settings.borrow().language) {
+                                eprintln!("Tray menu: {error}");
                             }
                         }
+                        None => {}
+                    }
+                    continue;
+                }
+                if msg.hwnd == controller.hwnd && msg.message == crate::tray::MENU_COMMAND {
+                    match Action::from_command(msg.wParam) {
+                        Some(Action::Settings) => open_settings = true,
+                        Some(Action::Exit) => PostQuitMessage(0),
                         None => {}
                     }
                     continue;
@@ -795,25 +805,42 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                 previous_running = Some(running);
             }
             let current_settings = settings.borrow().clone();
-            let click = input.take_click(
+            if !running || !current_settings.interaction {
+                for wall in &mut walls {
+                    wall.scene.cancel_drag();
+                    if GetCapture() == wall.hwnd {
+                        ReleaseCapture();
+                    }
+                }
+            }
+            while let Some(event) = input.take_event(
                 if preview {
                     walls.first().map(|w| w.hwnd)
                 } else {
                     None
                 },
                 running && current_settings.interaction,
-            );
-            if running
-                && current_settings.interaction
-                && let Some(click) = click
-            {
+            ) {
                 for wall in &mut walls {
-                    let mut point = click;
+                    let mut point = event.point;
                     ScreenToClient(wall.hwnd, &mut point);
                     let w = (wall.rect.right - wall.rect.left) as u32;
                     let h = (wall.rect.bottom - wall.rect.top) as u32;
-                    if let Some(uv) = scene_uv(w, h, [point.x as f32, point.y as f32]) {
-                        wall.scene.click(uv);
+                    let uv = scene_uv(w, h, [point.x as f32, point.y as f32]);
+                    if event.down {
+                        if let Some(uv) = uv
+                            && wall.scene.click(uv)
+                        {
+                            SetCapture(wall.hwnd);
+                            if GetCapture() != wall.hwnd {
+                                wall.scene.release(Some(uv));
+                            }
+                        }
+                    } else if wall.scene.dragging() {
+                        wall.scene.release(uv);
+                        if GetCapture() == wall.hwnd {
+                            ReleaseCapture();
+                        }
                     }
                 }
             }
@@ -821,6 +848,9 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
             if let Some(dt) = clock.tick(Instant::now(), running, interactive) {
                 let pointer = input.position();
                 for wall in &mut walls {
+                    if wall.scene.dragging() && GetCapture() != wall.hwnd {
+                        wall.scene.cancel_drag();
+                    }
                     let mut rect: RECT = std::mem::zeroed();
                     GetClientRect(wall.hwnd, &mut rect);
                     if (rect.right - rect.left, rect.bottom - rect.top)
@@ -870,6 +900,9 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                             None
                         },
                     );
+                    if !wall.scene.dragging() && GetCapture() == wall.hwnd {
+                        ReleaseCapture();
+                    }
                     let renderer = wall.renderer.as_mut().unwrap();
                     let before = renderer.frames;
                     renderer.draw(&wall.scene).map_err(|e| e.to_string())?;

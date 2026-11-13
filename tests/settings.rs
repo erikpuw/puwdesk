@@ -79,6 +79,8 @@ fn ui_has_readable_distinct_translations_in_both_languages() {
         TextKey::Language,
         TextKey::Interaction,
         TextKey::ReducedMotion,
+        TextKey::StartWithWindows,
+        TextKey::StartupFailed,
         TextKey::Hint,
         TextKey::SettingsPause,
         TextKey::OpenSettings,

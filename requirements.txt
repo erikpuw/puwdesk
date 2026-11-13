@@ -2,6 +2,7 @@
 # Build dependencies are declared in Cargo.toml; Cargo.lock pins all resolved versions.
 # Direct crates: bytemuck, image (PNG only), serde, serde_json,
 # windows-sys and windows (Win32, Direct3D11/DirectComposition, native UI Automation).
+# Win32 feature bindings also cover mouse capture and the current-user startup registry entry.
 # Build-only: image, ico and winresource generate the multi-size Windows icon and resources.
 # Developer machine: Rust stable MSVC x64 and Microsoft C++ Build Tools / Windows SDK.
 # End user: Windows 10/11 x64 with a Direct3D 11-capable graphics driver. No runtime installer.

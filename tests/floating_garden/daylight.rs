@@ -40,3 +40,26 @@ fn fireflies_only_draw_at_night_and_leave_click_particle_capacity_unchanged() {
     data.lighting = lighting_at(12 * 3600);
     assert_eq!(data.particle_instances(), 96);
 }
+
+#[test]
+fn approaching_fireflies_hides_only_the_nearby_group_and_leaving_restores_it() {
+    use puwdesk::themes::floating_garden::daylight::fade_firefly_groups;
+    let mut visibility = [1.; 3];
+    for _ in 0..10 {
+        fade_firefly_groups(&mut visibility, 0.05, Some([0.60, 0.30]));
+    }
+    assert!(visibility[0] < 0.01);
+    assert!(visibility[1] > 0.99 && visibility[2] > 0.99);
+    for _ in 0..25 {
+        fade_firefly_groups(&mut visibility, 0.05, Some([0.1, 0.9]));
+    }
+    assert!(visibility.iter().all(|v| *v > 0.99));
+    for _ in 0..10 {
+        fade_firefly_groups(&mut visibility, 0.05, Some([0.71, 0.69]));
+    }
+    assert!(visibility[2] < 0.01 && visibility[0] > 0.99);
+    for _ in 0..25 {
+        fade_firefly_groups(&mut visibility, 0.05, None);
+    }
+    assert!(visibility.iter().all(|v| *v > 0.99));
+}
