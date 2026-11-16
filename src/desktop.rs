@@ -844,8 +844,7 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                     }
                 }
             }
-            let interactive = walls.iter().any(|wall| wall.scene.interactive());
-            if let Some(dt) = clock.tick(Instant::now(), running, interactive) {
+            if let Some(dt) = clock.tick(Instant::now(), running) {
                 let pointer = input.position();
                 for wall in &mut walls {
                     if wall.scene.dragging() && GetCapture() != wall.hwnd {

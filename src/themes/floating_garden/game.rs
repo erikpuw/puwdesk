@@ -97,16 +97,6 @@ impl Game {
     pub fn shake(&self) -> f32 {
         self.shake
     }
-    pub fn interactive(&self) -> bool {
-        self.dragging()
-            || self.shake.abs() > 0.0001
-            || self.bird.is_some()
-            || self.bee.is_some()
-            || self.swarm > 0.
-            || self
-                .item
-                .is_some_and(|item| item.velocity[0].abs() + item.velocity[1].abs() > 0.02)
-    }
 
     pub fn press(
         &mut self,
@@ -162,14 +152,11 @@ impl Game {
             return Action::TreeLocked;
         }
         if self.cooldown > 0. {
-            return Action::Tree;
+            return Action::TreeLocked;
         }
         self.cooldown = 0.35;
-        self.shake_velocity += if habitat::random_unit(seed) < 0.5 {
-            -0.08
-        } else {
-            0.08
-        };
+        self.shake_velocity =
+            (self.shake_velocity + 0.40 + habitat::random_unit(seed) * 0.04).min(0.7);
         if habitat::random_unit(seed) < 0.22 {
             let kind = (habitat::random_unit(seed) * loot::NAMES.len() as f32) as usize;
             self.item = Some(Item {
@@ -239,7 +226,7 @@ impl Game {
         let steps = (dt / 0.016).ceil() as usize;
         let step = dt / steps as f32;
         for _ in 0..steps {
-            self.shake_velocity += (-self.shake * 70. - self.shake_velocity * 11.) * step;
+            self.shake_velocity += (-self.shake * 70. - self.shake_velocity * 7.) * step;
             self.shake += self.shake_velocity * step;
             if let Some(item) = &mut self.item
                 && !item.held

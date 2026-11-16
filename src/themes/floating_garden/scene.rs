@@ -40,13 +40,13 @@ struct Particle {
     velocity: [f32; 2],
     life: f32,
     duration: f32,
+    leaf: bool,
 }
 
 #[derive(Clone)]
 pub struct Scene {
     pub reduced_motion: bool,
     time: f32,
-    last_input: f32,
     pointer: [f32; 2],
     wind: [f32; 2],
     particles: [Particle; 96],
@@ -71,7 +71,6 @@ impl Scene {
         Self {
             reduced_motion: false,
             time: 0.,
-            last_input: -2.,
             pointer: [0.5, 0.5],
             wind: [0., 0.],
             particles: [Particle::default(); 96],
@@ -102,9 +101,6 @@ impl Scene {
                 .all(|x| x.is_finite())
         }) {
             self.pointer = p.position.map(|x| x.clamp(-4., 4.));
-            if p.velocity[0].abs() + p.velocity[1].abs() > 0.006 {
-                self.last_input = self.time;
-            }
             if !self.reduced_motion {
                 target = p.velocity.map(|x| (x * 0.014).clamp(-0.025, 0.025));
             }
@@ -113,16 +109,24 @@ impl Scene {
         for (wind, target) in self.wind.iter_mut().zip(target) {
             *wind += (target - *wind) * blend;
         }
-        for p in &mut self.particles {
+        for (index, p) in self.particles.iter_mut().enumerate() {
+            if p.leaf && self.reduced_motion {
+                p.life = 0.;
+            }
             if p.life <= 0. {
                 continue;
             }
             p.life = (p.life - dt).max(0.);
             if !self.reduced_motion {
-                p.position[0] += (p.velocity[0] + self.wind[0] * 0.7) * dt;
+                let flutter = if p.leaf {
+                    (self.time * 2.1 + index as f32 * 2.39996).sin() * 0.009
+                } else {
+                    0.
+                };
+                p.position[0] += (p.velocity[0] + self.wind[0] * 0.7 + flutter) * dt;
                 p.position[1] += p.velocity[1] * dt;
                 p.velocity[0] *= (-dt * 0.8).exp();
-                p.velocity[1] -= dt * 0.008;
+                p.velocity[1] += dt * if p.leaf { 0.004 } else { -0.008 };
             }
         }
     }
@@ -130,10 +134,10 @@ impl Scene {
         if !position.iter().all(|x| x.is_finite() && x.abs() <= 4.) {
             return false;
         }
-        self.last_input = self.time;
         let sprites = self.uniform(1, 1).sprites;
         let action = self.game.press(position, &sprites, &mut self.seed);
         match action {
+            super::game::Action::Tree if !self.reduced_motion => self.falling_leaves(),
             super::game::Action::Bird => self.wildlife.postpone(0, self.time),
             super::game::Action::Swarm => self.wildlife.postpone(2, self.time),
             _ => {}
@@ -157,10 +161,30 @@ impl Scene {
                 velocity: [angle.cos() * 0.04, angle.sin() * 0.03 - 0.02],
                 life: duration,
                 duration,
+                leaf: false,
             };
             remaining -= 1;
         }
         false
+    }
+    fn falling_leaves(&mut self) {
+        let canopy = [[0.48, 0.38], [0.56, 0.34], [0.65, 0.24], [0.73, 0.31]];
+        for (p, origin) in self
+            .particles
+            .iter_mut()
+            .filter(|p| p.life <= 0.)
+            .zip(canopy)
+        {
+            let random = super::habitat::random_unit(&mut self.seed);
+            let duration = 3.5 + random * 1.5;
+            *p = Particle {
+                position: [origin[0] + (random - 0.5) * 0.014, origin[1]],
+                velocity: [(random - 0.5) * 0.016, 0.028 + random * 0.014],
+                life: duration,
+                duration,
+                leaf: true,
+            };
+        }
     }
     pub fn release(&mut self, position: Option<[f32; 2]>) {
         self.game.release(position);
@@ -170,9 +194,6 @@ impl Scene {
     }
     pub fn cancel_drag(&mut self) {
         self.game.cancel_drag();
-    }
-    pub fn interactive(&self) -> bool {
-        self.time - self.last_input < 1. || self.game.interactive()
     }
     pub fn uniform(&self, width: u32, height: u32) -> SceneUniform {
         let mut sprites = super::habitat::sprites(
@@ -199,8 +220,14 @@ impl Scene {
             *out = [
                 p.position[0],
                 p.position[1],
-                if p.life > 0. { p.life / p.duration } else { 0. },
-                3.0,
+                if p.life <= 0. {
+                    0.
+                } else if p.leaf {
+                    ((p.duration - p.life) / 0.15).min(1.) * (p.life / 0.9).min(1.)
+                } else {
+                    p.life / p.duration
+                },
+                if p.leaf { -5.5 } else { 3.0 },
             ];
         }
         SceneUniform {

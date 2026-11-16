@@ -7,6 +7,26 @@ fn world() -> [habitat::SpriteUniform; habitat::SPRITE_COUNT] {
     habitat::sprites(10., 0., false, [5., 5., 5.])
 }
 
+#[test]
+fn tree_press_compresses_rebounds_and_settles_without_repeat_impulses() {
+    let mut game = Game::default();
+    let mut seed = 1;
+    assert_eq!(game.press([0.63, 0.30], &world(), &mut seed), Action::Tree);
+    let mut peak = 0f32;
+    let mut rebound = 0f32;
+    for _ in 0..360 {
+        game.update(1. / 120., None, false);
+        peak = peak.max(game.shake());
+        rebound = rebound.min(game.shake());
+    }
+    assert!(
+        (0.015..0.06).contains(&peak),
+        "Invisible or excessive compression: {peak}"
+    );
+    assert!(rebound < -0.002, "Spring must rebound: {rebound}");
+    assert!(game.shake().abs() < 0.0002, "Spring did not settle");
+}
+
 fn drop_item(game: &mut Game, seed: &mut u32) {
     for _ in 0..100 {
         game.press([0.63, 0.30], &world(), seed);

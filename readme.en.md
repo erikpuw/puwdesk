@@ -17,11 +17,15 @@ Extract the portable package and open `puwdesk.exe`. Right-click its system tray
 
 Animation pauses when a maximized or fullscreen window covers a monitor, when the session locks, or when the display turns off. Regular windows and context menus let the scene keep running.
 
+While running, animation is capped at 60 FPS.
+
 ## Floating Garden theme
 
 The floating garden follows the Windows clock for day and night. Clouds drift past moving foliage and a small waterfall. Birds, butterflies and bees appear at random. At night, groups of fireflies fade when the pointer approaches.
 
 Click birds to send them away, or poke a bee repeatedly to summon a swarm. Shaking the tree has a chance to drop one of 100 items, including humorous adult novelty items. Drag or throw an item, or leave it to disappear. The tree stays locked until the item is gone.
+
+The tree compresses and springs back when shaken, shedding a few gently falling leaves. Flower and foliage bases, plus both ends of the waterfall, fade into the scene.
 
 ## Build
 

@@ -13,7 +13,7 @@ impl FrameClock {
             was_running: false,
         }
     }
-    pub fn tick(&mut self, now: Instant, running: bool, interactive: bool) -> Option<Duration> {
+    pub fn tick(&mut self, now: Instant, running: bool) -> Option<Duration> {
         if !running {
             self.was_running = false;
             return None;
@@ -30,7 +30,7 @@ impl FrameClock {
             .saturating_duration_since(self.previous)
             .min(Duration::from_millis(100));
         self.previous = now;
-        self.next = now + Duration::from_secs_f64(1. / if interactive { 60. } else { 30. });
+        self.next = now + Duration::from_secs_f64(1. / 60.);
         Some(dt)
     }
     pub fn wait(&self, now: Instant, running: bool) -> Option<Duration> {

@@ -17,11 +17,15 @@ Giải nén bản portable rồi mở `puwdesk.exe`. Nhấp phải icon ở khay
 
 Animation tạm dừng khi có cửa sổ phóng to hoặc toàn màn hình che màn hình, khi khóa máy hoặc tắt màn hình. Cửa sổ thường và menu chuột phải vẫn cho cảnh chạy.
 
+Khi chạy, animation giới hạn tối đa 60 FPS.
+
 ## Theme Floating Garden
 
 Vườn nổi trên mây có ngày đêm theo giờ Windows, mây trôi, thác nước và cây lá lay động. Chim, bướm, ong xuất hiện ngẫu nhiên; đom đóm ban đêm mờ đi theo cụm khi chuột đến gần.
 
 Bấm vào chim để làm nó bay đi, chọc ong nhiều lần để gọi cả bầy. Rung cây có cơ hội rơi một trong 100 món đồ, gồm cả vật phẩm hài hước dành cho người lớn. Có thể kéo, ném đồ; đồ tự biến mất nếu để yên. Cây chỉ tương tác lại khi món đồ đã mất.
+
+Cây nhún lò xo khi rung, kèm vài chiếc lá rơi nhẹ. Gốc hoa, cụm lá và hai đầu dòng nước được làm mềm để hòa vào cảnh.
 
 ## Build
 

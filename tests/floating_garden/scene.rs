@@ -2,6 +2,63 @@ use puwdesk::themes::floating_garden::scene::{PointerInput, Scene, SceneUniform,
 use std::time::Duration;
 
 #[test]
+fn tree_releases_a_few_falling_leaves_and_reduced_motion_hides_them() {
+    let mut scene = Scene::new();
+    scene.click([0.63, 0.30]);
+    // A repeated press during cooldown or while loot exists must not emit more leaves.
+    scene.click([0.63, 0.30]);
+    scene.update(Duration::from_millis(100), None);
+    let first = scene.uniform(1920, 1080);
+    let leaves: Vec<_> = first
+        .particles
+        .iter()
+        .filter(|p| p[3] < 0. && p[2] > 0.)
+        .collect();
+    assert_eq!(leaves.len(), 4);
+    for _ in 0..10 {
+        scene.update(Duration::from_millis(100), None);
+    }
+    let later = scene.uniform(1920, 1080);
+    for (before, after) in first.particles.iter().zip(later.particles) {
+        if before[3] < 0. && before[2] > 0. {
+            assert!(after[1] > before[1], "Leaf should drift downward");
+        }
+    }
+    for _ in 0..60 {
+        scene.update(Duration::from_millis(100), None);
+    }
+    assert!(
+        scene
+            .uniform(1920, 1080)
+            .particles
+            .iter()
+            .all(|p| p[2] <= 0.)
+    );
+
+    let mut reduced = Scene::new();
+    reduced.reduced_motion = true;
+    reduced.click([0.63, 0.30]);
+    assert!(
+        reduced
+            .uniform(1920, 1080)
+            .particles
+            .iter()
+            .all(|p| p[2] <= 0.)
+    );
+    let mut toggled = Scene::new();
+    toggled.click([0.63, 0.30]);
+    toggled.reduced_motion = true;
+    toggled.update(Duration::ZERO, None);
+    assert!(
+        toggled
+            .uniform(1920, 1080)
+            .particles
+            .iter()
+            .all(|p| p[2] <= 0.)
+    );
+}
+
+#[test]
 fn ambient_clock_advances_without_pointer_input() {
     let mut scene = Scene::new();
     for _ in 0..120 {
@@ -9,7 +66,6 @@ fn ambient_clock_advances_without_pointer_input() {
     }
     let uniform = scene.uniform(1920, 1080);
     assert!((uniform.canvas[2] - 6.).abs() < 0.001);
-    assert!(!scene.interactive());
     assert_eq!(uniform.pointer, [0.5, 0.5, 0., 0.]);
 }
 
@@ -22,7 +78,6 @@ fn click_uses_bounded_reusable_particles_and_expired_particles_disappear() {
     let data = scene.uniform(1920, 1080);
     let alive = data.particles.iter().filter(|p| p[2] > 0.).count();
     assert_eq!(alive, 96);
-    assert!(scene.interactive());
     for _ in 0..100 {
         scene.update(Duration::from_millis(50), None);
     }
@@ -64,7 +119,7 @@ fn nonfinite_input_cannot_poison_gpu_uniforms() {
 }
 
 #[test]
-fn pointer_wind_decays_and_interaction_budget_expires() {
+fn pointer_wind_decays_without_new_input() {
     let mut scene = Scene::new();
     scene.update(
         Duration::from_millis(16),
@@ -75,12 +130,10 @@ fn pointer_wind_decays_and_interaction_budget_expires() {
     );
     let wind = scene.uniform(1920, 1080).pointer[2];
     assert!(wind > 0.);
-    assert!(scene.interactive());
     for _ in 0..100 {
         scene.update(Duration::from_millis(50), None);
     }
     assert!(scene.uniform(1920, 1080).pointer[2].abs() < wind * 0.01);
-    assert!(!scene.interactive());
 }
 
 #[test]
