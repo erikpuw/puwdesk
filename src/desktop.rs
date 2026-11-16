@@ -24,7 +24,14 @@ use windows_sys::{
         Foundation::*,
         Graphics::{Dwm::*, Gdi::*},
         System::{
-            LibraryLoader::GetModuleHandleW, Power::*, RemoteDesktop::*, StationsAndDesktops::*,
+            LibraryLoader::GetModuleHandleW,
+            Power::*,
+            RemoteDesktop::*,
+            StationsAndDesktops::*,
+            Threading::{
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, SetWaitableTimerEx,
+                TIMER_ALL_ACCESS,
+            },
         },
         UI::{
             Accessibility::*,
@@ -627,6 +634,54 @@ fn singleton() -> Result<Option<SingleInstance>, String> {
     }
 }
 
+struct FrameTimer(HANDLE);
+impl FrameTimer {
+    fn new() -> Result<Self, String> {
+        unsafe {
+            let mut handle = CreateWaitableTimerExW(
+                null(),
+                null(),
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                TIMER_ALL_ACCESS,
+            );
+            if handle.is_null() {
+                handle = CreateWaitableTimerExW(null(), null(), 0, TIMER_ALL_ACCESS);
+            }
+            if handle.is_null() {
+                return Err(format!("Frame timer: {}", GetLastError()));
+            }
+            Ok(Self(handle))
+        }
+    }
+    fn wait(&self, duration: Option<Duration>) -> Result<(), String> {
+        unsafe {
+            let result = if let Some(duration) = duration {
+                if duration.is_zero() {
+                    return Ok(());
+                }
+                let due = -(duration.as_nanos().div_ceil(100).clamp(1, i64::MAX as u128) as i64);
+                if SetWaitableTimerEx(self.0, &due, 0, None, null(), null(), 0) == 0 {
+                    return Err(format!("Arm frame timer: {}", GetLastError()));
+                }
+                MsgWaitForMultipleObjectsEx(1, &self.0, u32::MAX, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
+            } else {
+                MsgWaitForMultipleObjectsEx(0, null(), u32::MAX, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
+            };
+            if result == WAIT_FAILED {
+                return Err(format!("Wait for frame: {}", GetLastError()));
+            }
+        }
+        Ok(())
+    }
+}
+impl Drop for FrameTimer {
+    fn drop(&mut self) {
+        unsafe {
+            CloseHandle(self.0);
+        }
+    }
+}
+
 pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(), String> {
     unsafe {
         let _single = if preview {
@@ -682,6 +737,7 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
         let mut walls = create_walls(instance, preview, &displays)?;
         let start = Instant::now();
         let mut clock = FrameClock::new(start);
+        let frame_timer = FrameTimer::new()?;
         let mut running = false;
         let mut previous_running = None;
         let mut previous_blocker: Option<String> = None;
@@ -948,20 +1004,12 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                     MB_OK | MB_ICONERROR,
                 );
             }
-            let mut timeout = clock
-                .wait(Instant::now(), running)
-                .map(|d| d.as_millis().max(1).min(u32::MAX as u128) as u32)
-                .unwrap_or(u32::MAX);
+            let mut wait = clock.wait(Instant::now(), running);
             if let Some(s) = seconds {
-                timeout = timeout.min(
-                    Duration::from_secs(s)
-                        .saturating_sub(start.elapsed())
-                        .as_millis()
-                        .max(1)
-                        .min(u32::MAX as u128) as u32,
-                );
+                let remaining = Duration::from_secs(s).saturating_sub(start.elapsed());
+                wait = Some(wait.map_or(remaining, |delay| delay.min(remaining)));
             }
-            MsgWaitForMultipleObjectsEx(0, null(), timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            frame_timer.wait(wait)?;
         }
         eprintln!("Exit: {total_frames} frames; paused state submits no frames");
         Ok(())

@@ -30,7 +30,14 @@ impl FrameClock {
             .saturating_duration_since(self.previous)
             .min(Duration::from_millis(100));
         self.previous = now;
-        self.next = now + Duration::from_secs_f64(1. / 60.);
+        let interval = Duration::from_secs_f64(1. / 60.);
+        let scheduled = self.next + interval;
+        // Keep the cadence after small timer delays, but never catch up a stalled frame in a burst.
+        self.next = if scheduled > now {
+            scheduled
+        } else {
+            now + interval
+        };
         Some(dt)
     }
     pub fn wait(&self, now: Instant, running: bool) -> Option<Duration> {

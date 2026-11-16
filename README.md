@@ -17,9 +17,12 @@ Giải nén bản portable rồi mở `puwdesk.exe`. Nhấp phải icon ở khay
 
 Trong cài đặt, chọn theme Floating Garden hoặc chọn file `.mp4` làm hình nền. Video phát lặp, không tiếng, cắt giữa để vừa màn hình và giữ đúng tỷ lệ. App lưu đường dẫn, không sao chép video; hãy giữ file ở vị trí đã chọn. Nên dùng MP4/H.264. Codec phải được Windows hỗ trợ; Windows N cần Media Feature Pack.
 
+Hủy hộp chọn video giữ nguyên hình nền hiện tại. Hộp chọn chạy trên thread riêng, không khóa cửa sổ cài đặt.
+
 Animation tạm dừng khi có cửa sổ phóng to hoặc toàn màn hình che màn hình, khi khóa máy hoặc tắt màn hình. Cửa sổ thường và menu chuột phải vẫn cho cảnh chạy.
 
 Khi chạy, animation giới hạn tối đa 60 FPS.
+Lịch frame giữ nhịp khi timer trễ nhẹ; app dùng timer độ chính xác cao của Windows, không đổi độ phân giải timer toàn hệ thống.
 Video giữ nhịp khung hình của file gốc trong giới hạn này, không nội suy lên 60 FPS.
 
 ## Theme Floating Garden

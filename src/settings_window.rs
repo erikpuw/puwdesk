@@ -40,6 +40,48 @@ const PICKER_DONE: u32 = WM_APP + 40;
 type PickResult = Result<Option<PathBuf>, String>;
 type PendingPicker = (usize, Receiver<PickResult>, Arc<AtomicBool>);
 
+struct PickerOwner(HWND);
+impl PickerOwner {
+    fn new(bounds: RECT) -> Result<Self, String> {
+        unsafe {
+            use windows::Win32::System::Com::{
+                COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize,
+            };
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED)
+                .ok()
+                .map_err(|e| e.to_string())?;
+            let hwnd = CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                wide("STATIC").as_ptr(),
+                wide("puwdesk").as_ptr(),
+                WS_POPUP,
+                bounds.left,
+                bounds.top,
+                (bounds.right - bounds.left).max(1),
+                (bounds.bottom - bounds.top).max(1),
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            );
+            if hwnd.is_null() {
+                let error = format!("Video picker window: {}", GetLastError());
+                CoUninitialize();
+                return Err(error);
+            }
+            Ok(Self(hwnd))
+        }
+    }
+}
+impl Drop for PickerOwner {
+    fn drop(&mut self) {
+        unsafe {
+            DestroyWindow(self.0);
+            windows::Win32::System::Com::CoUninitialize();
+        }
+    }
+}
+
 unsafe extern "system" fn picker_hook(hwnd: HWND, msg: u32, _: WPARAM, param: LPARAM) -> usize {
     unsafe {
         if msg == WM_INITDIALOG {
@@ -288,17 +330,23 @@ impl UiState {
         let worker_cancel = cancel.clone();
         let token = NEXT.fetch_add(1, Ordering::Relaxed);
         let owner = hwnd as isize;
+        let mut bounds: RECT = unsafe { std::mem::zeroed() };
+        unsafe {
+            GetWindowRect(hwnd, &mut bounds);
+        }
         let title = text(TextKey::BrowseVideo, self.settings.borrow().language).to_owned();
         let spawned = std::thread::Builder::new()
             .name("puwdesk-video-picker".into())
             .spawn(move || {
-                let result = unsafe {
+                let result = (|| unsafe {
+                    // Own the modal dialog and its COM apartment on the same worker thread.
+                    let dialog_owner = PickerOwner::new(bounds)?;
                     let mut file = vec![0u16; 32768];
                     let filter = wide("MP4 video\0*.mp4\0");
                     let title = wide(&title);
                     let mut dialog: OPENFILENAMEW = std::mem::zeroed();
                     dialog.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
-                    dialog.hwndOwner = owner as HWND;
+                    dialog.hwndOwner = dialog_owner.0;
                     dialog.lpstrFilter = filter.as_ptr();
                     dialog.lpstrFile = file.as_mut_ptr();
                     dialog.nMaxFile = file.len() as u32;
@@ -325,7 +373,7 @@ impl UiState {
                             Err(format!("File dialog error: {error}"))
                         }
                     }
-                };
+                })();
                 let _ = send.send(result);
                 unsafe {
                     PostMessageW(owner as HWND, PICKER_DONE, token, 0);
@@ -663,6 +711,67 @@ impl Drop for SettingsWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop; opens and automatically cancels a test dialog"]
+    fn native_picker_cancel_preserves_settings_and_keeps_owner_responsive() {
+        use std::time::{Duration, Instant};
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+        unsafe {
+            let settings = Rc::new(RefCell::new(Settings::default()));
+            let ui = SettingsWindow::new(
+                settings,
+                std::env::temp_dir().join("puwdesk-cancel-must-not-save.json"),
+                null_mut(),
+            )
+            .unwrap();
+            let hwnd = ui.hwnd;
+            let state = &ui.data;
+            SendMessageW(GetDlgItem(hwnd, SOURCE), CB_SETCURSEL, 1, 0);
+            state.changed(hwnd, SOURCE);
+            let start = Instant::now();
+            let mut disabled = false;
+            let mut done = false;
+            while start.elapsed() < Duration::from_secs(5) {
+                disabled |= IsWindowEnabled(hwnd) == 0;
+                if start.elapsed() >= Duration::from_millis(600)
+                    && let Some((_, _, cancel)) = state.picker.borrow().as_ref()
+                {
+                    cancel.store(true, Ordering::Release);
+                }
+                let mut msg: MSG = std::mem::zeroed();
+                while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    if msg.message == PICKER_DONE {
+                        state.picked(hwnd, msg.wParam);
+                        done = true;
+                    } else {
+                        TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                }
+                if done {
+                    break;
+                }
+                MsgWaitForMultipleObjectsEx(0, null(), 10, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            }
+            assert!(
+                done,
+                "Cancel did not complete without blocking the owner loop"
+            );
+            assert_eq!(state.settings.borrow().wallpaper, Wallpaper::Theme);
+            assert!(state.picker.borrow().is_none());
+            assert_eq!(
+                SendMessageW(GetDlgItem(hwnd, SOURCE), CB_GETCURSEL, 0, 0),
+                0
+            );
+            assert_ne!(IsWindowEnabled(GetDlgItem(hwnd, BROWSE)), 0);
+            DestroyWindow(hwnd);
+            assert!(
+                !disabled,
+                "A dialog on the worker thread disabled the settings thread's owner"
+            );
+        }
+    }
 
     fn state(token: usize, receive: Receiver<PickResult>, cancel: Arc<AtomicBool>) -> UiState {
         UiState {
