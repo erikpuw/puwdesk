@@ -23,12 +23,30 @@ pub enum TextKey {
     Error,
     SaveFailed,
     LoadFailed,
+    WallpaperSource,
+    Theme,
+    Video,
+    BrowseVideo,
+    NoVideo,
+    VideoFailed,
 }
 
 pub fn text(key: TextKey, language: Language) -> &'static str {
     let pair = match key {
         TextKey::Title => ("puwdesk", "puwdesk"),
         TextKey::Language => ("Ngôn ngữ", "Language"),
+        TextKey::WallpaperSource => ("Loại hình nền", "Wallpaper"),
+        TextKey::Theme => ("Theme Floating Garden", "Floating Garden theme"),
+        TextKey::Video => ("Video (.mp4)", "MP4 video"),
+        TextKey::BrowseVideo => ("Chọn video .mp4...", "Choose .mp4 video..."),
+        TextKey::NoVideo => (
+            "Video phát lặp, không tiếng. Chưa chọn file.",
+            "Videos loop without sound. No file selected.",
+        ),
+        TextKey::VideoFailed => (
+            "Không mở được video. Dùng file MP4/H.264 mà Windows hỗ trợ; kiểm tra file và codec hệ thống.",
+            "Could not open the video. Use an MP4/H.264 file supported by Windows; check the file and system codecs.",
+        ),
         TextKey::Interaction => ("Tương tác với vườn", "Interact with the garden"),
         TextKey::ReducedMotion => ("Giảm chuyển động", "Reduce motion"),
         TextKey::StartWithWindows => (

@@ -6,3 +6,4 @@ pub mod run_state;
 pub mod settings;
 pub mod themes;
 pub mod tray_event;
+pub mod video;

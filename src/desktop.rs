@@ -11,7 +11,7 @@ use puwdesk::{
 };
 use puwdesk::{
     i18n::{Language, TextKey, text},
-    settings::{Settings, load_settings},
+    settings::{Settings, Wallpaper, load_settings},
 };
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 use std::{
@@ -805,7 +805,18 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                 previous_running = Some(running);
             }
             let current_settings = settings.borrow().clone();
-            if !running || !current_settings.interaction {
+            let mut video_error = None;
+            for wall in &mut walls {
+                if let Some(renderer) = &mut wall.renderer
+                    && let Err(error) = renderer.set_wallpaper(&current_settings.wallpaper, running)
+                {
+                    video_error = Some(error.to_string());
+                    break;
+                }
+            }
+            let interaction = current_settings.interaction
+                && matches!(current_settings.wallpaper, Wallpaper::Theme);
+            if !running || !interaction {
                 for wall in &mut walls {
                     wall.scene.cancel_drag();
                     if GetCapture() == wall.hwnd {
@@ -819,7 +830,7 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                 } else {
                     None
                 },
-                running && current_settings.interaction,
+                running && interaction,
             ) {
                 for wall in &mut walls {
                     let mut point = event.point;
@@ -891,26 +902,51 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                     });
                     wall.last_pointer = position;
                     wall.scene.reduced_motion = current_settings.reduced_motion;
-                    wall.scene.update(
-                        dt,
-                        if current_settings.interaction {
-                            sample
-                        } else {
-                            None
-                        },
-                    );
+                    if matches!(current_settings.wallpaper, Wallpaper::Theme) {
+                        wall.scene
+                            .update(dt, if interaction { sample } else { None });
+                    }
                     if !wall.scene.dragging() && GetCapture() == wall.hwnd {
                         ReleaseCapture();
                     }
                     let renderer = wall.renderer.as_mut().unwrap();
                     let before = renderer.frames;
-                    renderer.draw(&wall.scene).map_err(|e| e.to_string())?;
+                    if let Err(error) = renderer.draw(&wall.scene) {
+                        if matches!(current_settings.wallpaper, Wallpaper::Video { .. }) {
+                            video_error = Some(error.to_string());
+                            break;
+                        }
+                        return Err(error.to_string());
+                    }
                     total_frames += renderer.frames - before;
                 }
             } else if !running {
                 for wall in &mut walls {
                     wall.last_pointer = None;
                 }
+            }
+            if let Some(error) = video_error {
+                settings.borrow_mut().wallpaper = Wallpaper::Theme;
+                for wall in &mut walls {
+                    if let Some(renderer) = &mut wall.renderer {
+                        renderer
+                            .set_wallpaper(&Wallpaper::Theme, false)
+                            .map_err(|e| e.to_string())?;
+                    }
+                }
+                if let Some(window) = &ui {
+                    window.refresh();
+                }
+                MessageBoxW(
+                    controller.hwnd,
+                    wide(&format!(
+                        "{}\n\n{error}",
+                        text(TextKey::VideoFailed, current_settings.language)
+                    ))
+                    .as_ptr(),
+                    wide("puwdesk").as_ptr(),
+                    MB_OK | MB_ICONERROR,
+                );
             }
             let mut timeout = clock
                 .wait(Instant::now(), running)

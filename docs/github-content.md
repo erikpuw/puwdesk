@@ -8,7 +8,7 @@ Các mục sau được `.gitignore` bỏ qua và giữ trên máy:
 | --- | --- |
 | `assets/themes/` | Hình theme, atlas đồ vật và shader của theme |
 | `docs/assets/`, `docs/superpowers/`, `docs/releases/` | Ảnh tham chiếu, prompt, tài liệu thiết kế, kế hoạch nội bộ và note phát hành để chủ dự án copy khi đăng release |
-| `target/`, `dist/`, `*.log` | Cache build, bản chạy, gói phát hành và log; gói portable có thể tải riêng qua GitHub Releases |
+| `target/`, `dist/`, `*.log`, `*.mp4` | Cache build, bản chạy, gói phát hành, log và video riêng; gói portable có thể tải riêng qua GitHub Releases |
 | `.superpowers/`, `.gitnexus/`, `.codebase-memory/`, `.agents/`, `.codex/` | Dữ liệu công cụ và cấu hình agent cục bộ |
 | `.env`, `.env.*`, `private/`, `*.pfx`, `*.p12`, `*.pem`, `*.key` | Biến môi trường riêng, khóa và chứng chỉ; `.env.example` được phép theo dõi |
 

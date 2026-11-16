@@ -15,9 +15,12 @@
 
 Extract the portable package and open `puwdesk.exe`. Right-click its system tray icon to open settings or quit. Settings support English and Vietnamese. Start with Windows is optional and off by default.
 
+In settings, choose the Floating Garden theme or a local `.mp4` wallpaper. Videos loop without sound and crop from the center to fill the screen without stretching. The app saves the path rather than copying the video, so keep the file in place. MP4/H.264 is recommended. Windows must support the codec; Windows N requires the Media Feature Pack.
+
 Animation pauses when a maximized or fullscreen window covers a monitor, when the session locks, or when the display turns off. Regular windows and context menus let the scene keep running.
 
 While running, animation is capped at 60 FPS.
+Video keeps its original frame cadence within this cap, without interpolation to 60 FPS.
 
 ## Floating Garden theme
 

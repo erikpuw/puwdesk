@@ -6,3 +6,5 @@
 # Build-only: image, ico and winresource generate the multi-size Windows icon and resources.
 # Developer machine: Rust stable MSVC x64 and Microsoft C++ Build Tools / Windows SDK.
 # End user: Windows 10/11 x64 with a Direct3D 11-capable graphics driver. No runtime installer.
+# Media Foundation MP4 playback uses Windows system codecs; no FFmpeg runtime dependency.
+# windows-core 0.62.2 is an existing windows dependency, now direct for COM callback macros.

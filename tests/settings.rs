@@ -1,6 +1,6 @@
 use puwdesk::{
     i18n::{Language, TextKey, text},
-    settings::{Settings, load_settings, save_settings},
+    settings::{Settings, Wallpaper, load_settings, save_settings},
 };
 use std::{fs, path::PathBuf};
 struct Fixture(PathBuf);
@@ -38,11 +38,41 @@ fn first_run_defaults_to_vietnamese_and_roundtrips_english_and_options() {
         language: Language::En,
         interaction: false,
         reduced_motion: true,
+        wallpaper: Wallpaper::Theme,
     };
     save_settings(&f.file(), &s).unwrap();
     assert_eq!(load_settings(&f.file()).unwrap(), s);
     save_settings(&f.file(), &Settings::default()).unwrap();
     assert_eq!(load_settings(&f.file()).unwrap(), Settings::default());
+}
+
+#[test]
+fn old_settings_keep_theme_and_video_path_roundtrips_without_copying_the_clip() {
+    let f = Fixture::new();
+    fs::write(
+        f.file(),
+        br#"{"language":"en","interaction":false,"reduced_motion":true}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        load_settings(&f.file()).unwrap().wallpaper,
+        Wallpaper::Theme
+    );
+    let clip = f.0.join("vườn trên mây.MP4");
+    fs::write(&clip, b"test path only").unwrap();
+    let s = Settings {
+        wallpaper: Wallpaper::Video { path: clip.clone() },
+        ..Settings::default()
+    };
+    save_settings(&f.file(), &s).unwrap();
+    assert_eq!(load_settings(&f.file()).unwrap(), s);
+    assert!(puwdesk::settings::validate_video(&clip).is_ok());
+    assert!(puwdesk::settings::validate_video(&f.0).is_err());
+    assert!(puwdesk::settings::validate_video(std::path::Path::new("relative.mp4")).is_err());
+    assert!(puwdesk::settings::validate_video(&f.0.join("missing.mp4")).is_err());
+    let wrong = f.0.join("clip.txt");
+    fs::write(&wrong, b"not a video").unwrap();
+    assert!(puwdesk::settings::validate_video(&wrong).is_err());
 }
 #[test]
 fn malformed_and_future_language_config_are_preserved() {
@@ -89,6 +119,12 @@ fn ui_has_readable_distinct_translations_in_both_languages() {
         TextKey::Error,
         TextKey::SaveFailed,
         TextKey::LoadFailed,
+        TextKey::WallpaperSource,
+        TextKey::Theme,
+        TextKey::Video,
+        TextKey::BrowseVideo,
+        TextKey::NoVideo,
+        TextKey::VideoFailed,
     ] {
         assert!(!text(key, Language::Vi).is_empty());
         assert!(!text(key, Language::En).is_empty());

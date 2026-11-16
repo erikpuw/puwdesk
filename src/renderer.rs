@@ -2,7 +2,8 @@ use puwdesk::themes::floating_garden::{
     self as theme,
     scene::{Scene, SceneUniform},
 };
-use std::{mem::size_of, rc::Rc};
+use puwdesk::{settings::Wallpaper, video::VideoPlayer};
+use std::{cell::RefCell, mem::size_of, rc::Rc};
 use windows::{
     Win32::{
         Foundation::{DXGI_STATUS_OCCLUDED, E_FAIL, E_INVALIDARG, HMODULE, HWND},
@@ -82,6 +83,8 @@ impl Program {
 }
 
 struct Gpu {
+    wallpaper: RefCell<Wallpaper>,
+    video: RefCell<Option<VideoPlayer>>,
     factory: IDXGIFactory2,
     device: ID3D11Device,
     context: ID3D11DeviceContext,
@@ -115,12 +118,12 @@ impl Gpu {
             let raw: IDXGIAdapter = adapter.cast()?;
             let mut device = None;
             let mut context = None;
-            // All rendering occurs on this event-loop thread; no extra graphics worker/device is needed.
+            // Media Foundation uses this device on decoder threads as well as the render thread.
             D3D11CreateDevice(
                 &raw,
                 D3D_DRIVER_TYPE_UNKNOWN,
                 HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED,
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
                 Some(&[D3D_FEATURE_LEVEL_11_0]),
                 D3D11_SDK_VERSION,
                 Some(&mut device),
@@ -129,6 +132,8 @@ impl Gpu {
             )?;
             let device = required(device, "device")?;
             let context = required(context, "immediate context")?;
+            let multithread: ID3D11Multithread = context.cast()?;
+            let _ = multithread.SetMultithreadProtected(true);
             let dxgi: IDXGIDevice = device.cast()?;
             let composition: IDCompositionDevice = DCompositionCreateDevice(&dxgi)?;
             let scene = Program::new(&device, b"vs_main\0", b"fs_main\0")?;
@@ -203,6 +208,8 @@ impl Gpu {
                 Some(&mut raster),
             )?;
             Ok(Self {
+                wallpaper: RefCell::new(Wallpaper::Theme),
+                video: RefCell::new(None),
                 factory,
                 device,
                 context,
@@ -240,6 +247,8 @@ fn render_target(
 }
 
 pub struct Renderer {
+    source: Wallpaper,
+    video_timestamp: Option<i64>,
     gpu: Rc<Gpu>,
     swapchain: IDXGISwapChain1,
     target: Option<ID3D11RenderTargetView>,
@@ -305,6 +314,8 @@ impl Renderer {
             )?;
             let adapter_name = gpu.name.clone();
             Ok(Self {
+                source: Wallpaper::Theme,
+                video_timestamp: None,
                 gpu,
                 swapchain,
                 target,
@@ -320,6 +331,7 @@ impl Renderer {
     }
 
     pub fn resize(&mut self, width: u32, height: u32) -> Result<()> {
+        self.video_timestamp = None;
         unsafe {
             self.gpu.context.OMSetRenderTargets(None, None);
             self.target.take();
@@ -340,6 +352,22 @@ impl Renderer {
 
     pub fn draw(&mut self, scene: &Scene) -> Result<()> {
         unsafe {
+            if let Some(video) = self.gpu.video.borrow_mut().as_mut() {
+                let timestamp = video.frame()?;
+                if timestamp.is_none() || timestamp == self.video_timestamp {
+                    return Ok(());
+                }
+                self.gpu.context.OMSetRenderTargets(None, None);
+                let surface: IDXGISurface = self.swapchain.GetBuffer(0)?;
+                video.transfer(&surface, self.width, self.height)?;
+                let status = self.swapchain.Present(1, DXGI_PRESENT(0));
+                status.ok()?;
+                self.video_timestamp = timestamp;
+                if status != DXGI_STATUS_OCCLUDED {
+                    self.frames += 1;
+                }
+                return Ok(());
+            }
             let data = scene.uniform(self.width, self.height);
             let ctx = &self.gpu.context;
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
@@ -397,6 +425,24 @@ impl Renderer {
             }
             Ok(())
         }
+    }
+    pub fn set_wallpaper(&mut self, source: &Wallpaper, running: bool) -> Result<()> {
+        if &*self.gpu.wallpaper.borrow() != source {
+            let player = match source {
+                Wallpaper::Theme => None,
+                Wallpaper::Video { path } => Some(VideoPlayer::new(&self.gpu.device, path)?),
+            };
+            *self.gpu.video.borrow_mut() = player;
+            *self.gpu.wallpaper.borrow_mut() = source.clone();
+        }
+        if &self.source != source {
+            self.source = source.clone();
+            self.video_timestamp = None;
+        }
+        if let Some(video) = self.gpu.video.borrow_mut().as_mut() {
+            video.set_running(running)?;
+        }
+        Ok(())
     }
 }
 impl Drop for Renderer {

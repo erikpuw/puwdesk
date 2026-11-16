@@ -1,20 +1,25 @@
 use crate::desktop::wide;
 use puwdesk::{
     i18n::{Language, TextKey, text},
-    settings::{Settings, save_settings},
+    settings::{Settings, Wallpaper, save_settings},
 };
 use std::{
     cell::{Cell, RefCell},
     path::PathBuf,
     ptr::{null, null_mut},
     rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver},
+    },
 };
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
     System::LibraryLoader::GetModuleHandleW,
     UI::{
-        Controls::{BST_CHECKED, BST_UNCHECKED},
+        Controls::{BST_CHECKED, BST_UNCHECKED, Dialogs::*},
         HiDpi::*,
         Input::KeyboardAndMouse::EnableWindow,
         WindowsAndMessaging::*,
@@ -27,12 +32,38 @@ const REDUCED: i32 = 104;
 const CLOSE: i32 = 105;
 const EXIT: i32 = 106;
 const STARTUP: i32 = 108;
+const SOURCE: i32 = 109;
+const BROWSE: i32 = 110;
+const SOURCE_LABEL: i32 = 111;
+const VIDEO_PATH: i32 = 112;
+const PICKER_DONE: u32 = WM_APP + 40;
+type PickResult = Result<Option<PathBuf>, String>;
+type PendingPicker = (usize, Receiver<PickResult>, Arc<AtomicBool>);
+
+unsafe extern "system" fn picker_hook(hwnd: HWND, msg: u32, _: WPARAM, param: LPARAM) -> usize {
+    unsafe {
+        if msg == WM_INITDIALOG {
+            let dialog = &*(param as *const OPENFILENAMEW);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, dialog.lCustData);
+            SetTimer(hwnd, 1, 50, None);
+        } else if msg == WM_TIMER {
+            let cancel = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const AtomicBool;
+            // The worker owns the Arc until GetOpenFileNameW returns and destroys the hook window.
+            if !cancel.is_null() && (*cancel).load(Ordering::Acquire) {
+                PostMessageW(GetParent(hwnd), WM_CLOSE, 0, 0);
+            }
+        }
+    }
+    0
+}
 struct UiState {
     settings: Rc<RefCell<Settings>>,
     path: PathBuf,
     controller: HWND,
     font: Cell<HFONT>,
     startup: Cell<bool>,
+    picker: RefCell<Option<PendingPicker>>,
+    close_pending: Cell<bool>,
 }
 impl UiState {
     fn refresh(&self, hwnd: HWND) {
@@ -45,6 +76,8 @@ impl UiState {
                 (INTERACTION, TextKey::Interaction),
                 (REDUCED, TextKey::ReducedMotion),
                 (STARTUP, TextKey::StartWithWindows),
+                (SOURCE_LABEL, TextKey::WallpaperSource),
+                (BROWSE, TextKey::BrowseVideo),
                 (107, TextKey::Hint),
                 (CLOSE, TextKey::Close),
                 (EXIT, TextKey::Exit),
@@ -87,6 +120,29 @@ impl UiState {
                 },
                 0,
             );
+            SendMessageW(GetDlgItem(hwnd, SOURCE), CB_RESETCONTENT, 0, 0);
+            for key in [TextKey::Theme, TextKey::Video] {
+                SendMessageW(
+                    GetDlgItem(hwnd, SOURCE),
+                    CB_ADDSTRING,
+                    0,
+                    wide(text(key, s.language)).as_ptr() as isize,
+                );
+            }
+            let video = matches!(s.wallpaper, Wallpaper::Video { .. });
+            SendMessageW(
+                GetDlgItem(hwnd, SOURCE),
+                CB_SETCURSEL,
+                usize::from(video),
+                0,
+            );
+            let label = match &s.wallpaper {
+                Wallpaper::Video { path } => path.to_string_lossy().into_owned(),
+                Wallpaper::Theme => text(TextKey::NoVideo, s.language).to_owned(),
+            };
+            SetWindowTextW(GetDlgItem(hwnd, VIDEO_PATH), wide(&label).as_ptr());
+            EnableWindow(GetDlgItem(hwnd, INTERACTION), i32::from(!video));
+            EnableWindow(GetDlgItem(hwnd, REDUCED), i32::from(!video));
         }
     }
     fn layout(&self, hwnd: HWND) {
@@ -116,9 +172,13 @@ impl UiState {
                 (INTERACTION, 20, 108, 460, 28),
                 (REDUCED, 20, 146, 460, 28),
                 (STARTUP, 20, 184, 460, 28),
-                (107, 20, 230, 460, 64),
-                (CLOSE, 20, 312, 218, 34),
-                (EXIT, 252, 312, 218, 34),
+                (SOURCE_LABEL, 20, 228, 130, 24),
+                (SOURCE, 168, 224, 292, 160),
+                (BROWSE, 20, 266, 218, 30),
+                (VIDEO_PATH, 20, 308, 460, 26),
+                (107, 20, 346, 460, 64),
+                (CLOSE, 20, 428, 218, 34),
+                (EXIT, 252, 428, 218, 34),
             ] {
                 let child = GetDlgItem(hwnd, id);
                 MoveWindow(child, scale(x), scale(y), scale(w), scale(h), 1);
@@ -136,6 +196,14 @@ impl UiState {
     }
     fn changed(&self, hwnd: HWND, id: i32) {
         unsafe {
+            if id == BROWSE
+                || (id == SOURCE
+                    && SendMessageW(GetDlgItem(hwnd, SOURCE), CB_GETCURSEL, 0, 0) == 1
+                    && matches!(self.settings.borrow().wallpaper, Wallpaper::Theme))
+            {
+                self.begin_picker(hwnd);
+                return;
+            }
             if id == STARTUP {
                 let next = SendMessageW(GetDlgItem(hwnd, STARTUP), BM_GETCHECK, 0, 0)
                     == BST_CHECKED as isize;
@@ -159,6 +227,13 @@ impl UiState {
             }
             let mut settings = self.settings.borrow().clone();
             match id {
+                SOURCE => {
+                    if SendMessageW(GetDlgItem(hwnd, SOURCE), CB_GETCURSEL, 0, 0) == 0 {
+                        settings.wallpaper = Wallpaper::Theme;
+                    } else {
+                        return;
+                    }
+                }
                 LANG => {
                     settings.language =
                         if SendMessageW(GetDlgItem(hwnd, LANG), CB_GETCURSEL, 0, 0) == 1 {
@@ -179,6 +254,11 @@ impl UiState {
                 }
                 _ => return,
             }
+            self.apply(hwnd, settings);
+        }
+    }
+    fn apply(&self, hwnd: HWND, settings: Settings) {
+        unsafe {
             *self.settings.borrow_mut() = settings.clone();
             self.refresh(hwnd);
             PostMessageW(self.controller, WM_APP + 1, 0, 0);
@@ -197,9 +277,127 @@ impl UiState {
             }
         }
     }
+    fn begin_picker(&self, hwnd: HWND) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(1);
+        if self.picker.borrow().is_some() {
+            return;
+        }
+        let (send, receive) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = cancel.clone();
+        let token = NEXT.fetch_add(1, Ordering::Relaxed);
+        let owner = hwnd as isize;
+        let title = text(TextKey::BrowseVideo, self.settings.borrow().language).to_owned();
+        let spawned = std::thread::Builder::new()
+            .name("puwdesk-video-picker".into())
+            .spawn(move || {
+                let result = unsafe {
+                    let mut file = vec![0u16; 32768];
+                    let filter = wide("MP4 video\0*.mp4\0");
+                    let title = wide(&title);
+                    let mut dialog: OPENFILENAMEW = std::mem::zeroed();
+                    dialog.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+                    dialog.hwndOwner = owner as HWND;
+                    dialog.lpstrFilter = filter.as_ptr();
+                    dialog.lpstrFile = file.as_mut_ptr();
+                    dialog.nMaxFile = file.len() as u32;
+                    dialog.lpstrTitle = title.as_ptr();
+                    dialog.lpfnHook = Some(picker_hook);
+                    dialog.lCustData = Arc::as_ptr(&worker_cancel) as isize;
+                    dialog.Flags = OFN_ENABLEHOOK
+                        | OFN_FILEMUSTEXIST
+                        | OFN_PATHMUSTEXIST
+                        | OFN_NOCHANGEDIR
+                        | OFN_EXPLORER;
+                    if GetOpenFileNameW(&mut dialog) != 0 {
+                        use std::os::windows::ffi::OsStringExt;
+                        let end = file.iter().position(|v| *v == 0).unwrap_or(file.len());
+                        let path = PathBuf::from(std::ffi::OsString::from_wide(&file[..end]));
+                        puwdesk::settings::validate_video(&path)
+                            .map(|_| Some(path))
+                            .map_err(|e| e.to_string())
+                    } else {
+                        let error = CommDlgExtendedError();
+                        if error == 0 {
+                            Ok(None)
+                        } else {
+                            Err(format!("File dialog error: {error}"))
+                        }
+                    }
+                };
+                let _ = send.send(result);
+                unsafe {
+                    PostMessageW(owner as HWND, PICKER_DONE, token, 0);
+                }
+            });
+        match spawned {
+            Ok(_) => {
+                *self.picker.borrow_mut() = Some((token, receive, cancel));
+                unsafe {
+                    EnableWindow(GetDlgItem(hwnd, SOURCE), 0);
+                    EnableWindow(GetDlgItem(hwnd, BROWSE), 0);
+                }
+            }
+            Err(e) => self.video_error(hwnd, &e.to_string()),
+        }
+    }
+    fn picked(&self, hwnd: HWND, token: usize) {
+        if !self
+            .picker
+            .borrow()
+            .as_ref()
+            .is_some_and(|(pending, _, _)| *pending == token)
+        {
+            return;
+        }
+        let result = self
+            .picker
+            .borrow_mut()
+            .take()
+            .and_then(|(_, r, _)| r.try_recv().ok());
+        if self.close_pending.get() {
+            unsafe {
+                DestroyWindow(hwnd);
+            }
+            return;
+        }
+        unsafe {
+            EnableWindow(GetDlgItem(hwnd, SOURCE), 1);
+            EnableWindow(GetDlgItem(hwnd, BROWSE), 1);
+        }
+        match result {
+            Some(Ok(Some(path))) => {
+                let mut settings = self.settings.borrow().clone();
+                settings.wallpaper = Wallpaper::Video { path };
+                self.apply(hwnd, settings);
+            }
+            Some(Err(e)) => self.video_error(hwnd, &e),
+            _ => self.refresh(hwnd),
+        }
+    }
+    fn video_error(&self, hwnd: HWND, error: &str) {
+        let language = self.settings.borrow().language;
+        unsafe {
+            MessageBoxW(
+                hwnd,
+                wide(&format!(
+                    "{}\n\n{error}",
+                    text(TextKey::VideoFailed, language)
+                ))
+                .as_ptr(),
+                wide("puwdesk").as_ptr(),
+                MB_OK | MB_ICONERROR,
+            );
+        }
+        self.refresh(hwnd);
+    }
 }
 impl Drop for UiState {
     fn drop(&mut self) {
+        if let Some((_, _, cancel)) = self.picker.get_mut().as_ref() {
+            cancel.store(true, Ordering::Release);
+        }
         let font = self.font.get();
         if !font.is_null() {
             unsafe {
@@ -212,9 +410,29 @@ impl Drop for UiState {
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let data = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const UiState };
     match msg {
+        PICKER_DONE if !data.is_null() => {
+            unsafe {
+                (*data).picked(hwnd, w);
+            }
+            0
+        }
         WM_CLOSE => {
             unsafe {
-                DestroyWindow(hwnd);
+                let pending = if data.is_null() {
+                    None
+                } else {
+                    (*data)
+                        .picker
+                        .borrow()
+                        .as_ref()
+                        .map(|(_, _, cancel)| cancel.clone())
+                };
+                if let Some(cancel) = pending {
+                    (*data).close_pending.set(true);
+                    cancel.store(true, Ordering::Release);
+                } else {
+                    DestroyWindow(hwnd);
+                }
             }
             0
         }
@@ -222,14 +440,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
             let id = (w & 0xffff) as i32;
             if id == CLOSE {
                 unsafe {
-                    DestroyWindow(hwnd);
+                    SendMessageW(hwnd, WM_CLOSE, 0, 0);
                 }
             } else if id == EXIT {
                 unsafe {
                     PostQuitMessage(0);
                 }
-            } else if (id == LANG && (w >> 16) == CBN_SELCHANGE as usize)
-                || ((id == INTERACTION || id == REDUCED || id == STARTUP)
+            } else if ((id == LANG || id == SOURCE) && (w >> 16) == CBN_SELCHANGE as usize)
+                || ((id == INTERACTION || id == REDUCED || id == STARTUP || id == BROWSE)
                     && (w >> 16) == BN_CLICKED as usize)
             {
                 unsafe {
@@ -305,7 +523,7 @@ impl SettingsWindow {
                 left: 0,
                 top: 0,
                 right: 500 * dpi as i32 / 96,
-                bottom: 370 * dpi as i32 / 96,
+                bottom: 486 * dpi as i32 / 96,
             };
             AdjustWindowRectExForDpi(
                 &mut bounds,
@@ -332,6 +550,8 @@ impl SettingsWindow {
                     controller,
                     font: Cell::new(null_mut()),
                     startup: Cell::new(startup.as_ref().copied().unwrap_or(false)),
+                    picker: RefCell::new(None),
+                    close_pending: Cell::new(false),
                 }),
             };
             SetWindowLongPtrW(
@@ -350,6 +570,18 @@ impl SettingsWindow {
                 (INTERACTION, "BUTTON", BS_AUTOCHECKBOX as u32 | WS_TABSTOP),
                 (REDUCED, "BUTTON", BS_AUTOCHECKBOX as u32 | WS_TABSTOP),
                 (STARTUP, "BUTTON", BS_AUTOCHECKBOX as u32 | WS_TABSTOP),
+                (SOURCE_LABEL, "STATIC", 0),
+                (
+                    SOURCE,
+                    "COMBOBOX",
+                    CBS_DROPDOWNLIST as u32 | WS_TABSTOP | WS_VSCROLL,
+                ),
+                (BROWSE, "BUTTON", BS_PUSHBUTTON as u32 | WS_TABSTOP),
+                (
+                    VIDEO_PATH,
+                    "EDIT",
+                    ES_READONLY as u32 | ES_AUTOHSCROLL as u32 | WS_TABSTOP,
+                ),
                 (107, "STATIC", 0),
                 (CLOSE, "BUTTON", BS_DEFPUSHBUTTON as u32 | WS_TABSTOP),
                 (EXIT, "BUTTON", BS_PUSHBUTTON as u32 | WS_TABSTOP),
@@ -411,13 +643,59 @@ impl SettingsWindow {
             SetForegroundWindow(self.hwnd);
         }
     }
+    pub fn refresh(&self) {
+        self.data.refresh(self.hwnd);
+    }
 }
 impl Drop for SettingsWindow {
     fn drop(&mut self) {
+        if let Some((_, _, cancel)) = self.data.picker.borrow().as_ref() {
+            cancel.store(true, Ordering::Release);
+        }
         unsafe {
             if IsWindow(self.hwnd) != 0 {
                 DestroyWindow(self.hwnd);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(token: usize, receive: Receiver<PickResult>, cancel: Arc<AtomicBool>) -> UiState {
+        UiState {
+            settings: Rc::new(RefCell::new(Settings::default())),
+            path: PathBuf::new(),
+            controller: null_mut(),
+            font: Cell::new(null_mut()),
+            startup: Cell::new(false),
+            picker: RefCell::new(Some((token, receive, cancel))),
+            close_pending: Cell::new(false),
+        }
+    }
+
+    #[test]
+    fn stale_picker_result_cannot_consume_a_new_windows_selection() {
+        let (_send, receive) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let state = state(2, receive, cancel.clone());
+        state.picked(null_mut(), 1);
+        assert!(state.picker.borrow().is_some());
+        drop(state);
+        assert!(cancel.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn closing_settings_discards_a_completed_video_selection() {
+        let (send, receive) = mpsc::channel();
+        send.send(Ok(Some(PathBuf::from("C:/must-not-be-saved.mp4"))))
+            .unwrap();
+        let state = state(3, receive, Arc::new(AtomicBool::new(true)));
+        state.close_pending.set(true);
+        state.picked(null_mut(), 3);
+        assert_eq!(state.settings.borrow().wallpaper, Wallpaper::Theme);
+        assert!(state.picker.borrow().is_none());
     }
 }

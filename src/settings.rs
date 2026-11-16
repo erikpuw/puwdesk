@@ -4,17 +4,40 @@ use std::{
     error::Error,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
 
 pub type SettingsError = Box<dyn Error + Send + Sync>;
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Wallpaper {
+    #[default]
+    Theme,
+    Video {
+        path: PathBuf,
+    },
+}
+
+pub fn validate_video(path: &Path) -> Result<(), SettingsError> {
+    if !path.is_absolute()
+        || !path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("mp4"))
+        || !path.is_file()
+        || path.metadata()?.len() == 0
+    {
+        return Err("Choose an existing, nonempty local .mp4 file using an absolute path".into());
+    }
+    Ok(())
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub language: Language,
     pub interaction: bool,
     pub reduced_motion: bool,
+    pub wallpaper: Wallpaper,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -22,6 +45,7 @@ impl Default for Settings {
             language: Language::Vi,
             interaction: true,
             reduced_motion: false,
+            wallpaper: Wallpaper::Theme,
         }
     }
 }
