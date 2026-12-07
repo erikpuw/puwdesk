@@ -84,10 +84,7 @@ fn hash(cycle: i32, slot: usize) -> f32 {
 
 fn place(cloud: &Cloud, slot: usize, speed: f32, time: f32, span: [f32; 2]) -> [[f32; 4]; 2] {
     let art = CLOUD_ART[cloud.art];
-    let size = [
-        art[2] * cloud.scale / ART[0],
-        art[3] * cloud.scale / ART[1],
-    ];
+    let size = [art[2] * cloud.scale / ART[0], art[3] * cloud.scale / ART[1]];
     let start = [cloud.origin[0] / ART[0], cloud.origin[1] / ART[1]];
     // Enter fully hidden on the right, leave fully hidden on the left.
     let left = span[0] - size[0] - 0.03;
@@ -221,7 +218,10 @@ impl Events {
         } else {
             PI - heading
         };
-        let from = [0.15 + r(&mut self.seed) * 0.7, 0.04 + r(&mut self.seed) * 0.24];
+        let from = [
+            0.15 + r(&mut self.seed) * 0.7,
+            0.04 + r(&mut self.seed) * 0.24,
+        ];
         // 570 art px of travel, in art uv.
         let to = [
             from[0] + heading.cos() * 570. / ART[0],

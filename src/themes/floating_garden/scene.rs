@@ -216,11 +216,18 @@ impl Scene {
         self.game.cancel_drag();
     }
     pub fn uniform(&self, width: u32, height: u32) -> SceneUniform {
+        // The visible stretch of sky in painting widths; wider than 0..1 on wide screens.
+        let art = art_rect(width, height);
+        let span = [
+            0.5 - art[0] / art[2],
+            0.5 + (width.max(1) as f32 - art[0]) / art[2],
+        ];
         let mut sprites = super::habitat::sprites(
             self.time,
             self.wind[0],
             self.reduced_motion,
             self.wildlife.phases(self.time),
+            span,
         );
         // Plants, the waterfall and visiting animals ride on the floating island.
         let island = super::habitat::island_offset(self.time, self.reduced_motion);
@@ -229,7 +236,7 @@ impl Scene {
             sprite.bounds[1] += island[1];
         }
         self.game
-            .apply(&mut sprites, self.time, self.reduced_motion);
+            .apply(&mut sprites, self.time, self.reduced_motion, span);
         let animal_light = if self.reduced_motion {
             0.
         } else {
@@ -256,11 +263,6 @@ impl Scene {
                 if p.leaf { -5.5 } else { 3.0 },
             ];
         }
-        let art = art_rect(width, height);
-        let span = [
-            0.5 - art[0] / art[2],
-            0.5 + (width.max(1) as f32 - art[0]) / art[2],
-        ];
         let (meteor, comet, comet_progress) = self.events.uniform(self.time);
         SceneUniform {
             canvas: [

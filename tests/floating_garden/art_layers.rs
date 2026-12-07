@@ -37,7 +37,7 @@ fn waterfall_begins_at_visible_pond_outlet_and_plants_stay_on_the_bank() {
         habitat::{FLORA_COUNT, sprites},
     };
     let ground = image::load_from_memory(TEXTURES[1]).unwrap().into_rgba8();
-    let data = sprites(0., 0., false, [-1.; 3]);
+    let data = sprites(0., 0., false, [-1.; 3], [0., 1.]);
     let source = data[15].bounds;
     let x = (source[0] * ground.width() as f32).round() as i32;
     let y = (source[1] * ground.height() as f32).round() as i32;

@@ -292,6 +292,7 @@ impl Game {
         sprites: &mut [SpriteUniform; habitat::SPRITE_COUNT],
         time: f32,
         reduced: bool,
+        span: [f32; 2],
     ) {
         if let Some(item) = self.item {
             sprites[16] = SpriteUniform {
@@ -312,7 +313,11 @@ impl Game {
         }
         if let Some(escape) = self.bird {
             let progress = (escape.age / 2.5).clamp(0., 1.);
-            let destination = if escape.from[0] >= 0.5 { 1.12 } else { -0.12 };
+            let destination = if escape.from[0] >= 0.5 {
+                span[1] + 0.12
+            } else {
+                span[0] - 0.12
+            };
             let bird = &mut sprites[12];
             *bird = SpriteUniform {
                 bounds: [0., 0., 0.065, 0.116],

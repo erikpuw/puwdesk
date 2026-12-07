@@ -119,6 +119,7 @@ pub fn sprites(
     pointer_wind: f32,
     reduced_motion: bool,
     phases: [f32; 3],
+    span: [f32; 2],
 ) -> [SpriteUniform; SPRITE_COUNT] {
     let mut data = [SpriteUniform::default(); SPRITE_COUNT];
     // Each bounds origin is a physical attachment point, not the texture centre.
@@ -154,10 +155,15 @@ pub fn sprites(
     if reduced_motion {
         return data;
     }
+    // The bird crosses the whole visible sky, so it enters and leaves past the screen edges
+    // (`span` is the visible range in painting widths; wide screens show sky beyond 0..1).
     let bird_phase = phases[0];
-    if let Some((point, perched, opacity)) =
-        visit(bird_phase, [-0.08, 0.28], [0.56, 0.565], [1.08, 0.26])
-    {
+    if let Some((point, perched, opacity)) = visit(
+        bird_phase,
+        [span[0] - 0.08, 0.28],
+        [0.56, 0.565],
+        [span[1] + 0.08, 0.26],
+    ) {
         let tile = if perched {
             10
         } else {

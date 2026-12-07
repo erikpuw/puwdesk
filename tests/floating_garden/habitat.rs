@@ -4,7 +4,13 @@ use puwdesk::themes::floating_garden::habitat::{
 
 // Fixed arrival times are a test fixture; production uses the randomized Wildlife schedule.
 fn sprites(time: f32, wind: f32, reduced: bool) -> [SpriteUniform; SPRITE_COUNT] {
-    habitat::sprites(time, wind, reduced, [time - 6., time - 2., time - 5.])
+    habitat::sprites(
+        time,
+        wind,
+        reduced,
+        [time - 6., time - 2., time - 5.],
+        [0., 1.],
+    )
 }
 
 #[test]
@@ -112,4 +118,21 @@ fn reduced_motion_stops_flexing_and_wildlife_and_all_frames_remain_finite() {
                 .all(|s| s.atlas[2] == 0.)
         );
     }
+}
+
+#[test]
+fn bird_enters_and_leaves_beyond_the_visible_sky_on_wide_screens() {
+    let wide = [-0.6, 1.6];
+    let arriving = habitat::sprites(0., 0., false, [0., -1., -1.], wide)[12];
+    assert!(
+        arriving.bounds[0] < wide[0],
+        "Bird pops in mid-sky: {}",
+        arriving.bounds[0]
+    );
+    let leaving = habitat::sprites(0., 0., false, [13.99, -1., -1.], wide)[12];
+    assert!(
+        leaving.bounds[0] > wide[1],
+        "Bird vanishes mid-sky: {}",
+        leaving.bounds[0]
+    );
 }

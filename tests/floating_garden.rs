@@ -10,7 +10,7 @@ mod habitat;
 mod loot;
 #[path = "floating_garden/scene.rs"]
 mod scene;
-#[path = "floating_garden/sky.rs"]
-mod sky;
 #[path = "floating_garden/shader.rs"]
 mod shader;
+#[path = "floating_garden/sky.rs"]
+mod sky;

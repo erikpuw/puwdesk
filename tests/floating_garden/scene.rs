@@ -140,9 +140,19 @@ fn pointer_wind_decays_without_new_input() {
 
 #[test]
 fn art_rests_on_the_bottom_edge_and_never_crops_the_island() {
-    for (w, h) in [(1920, 1080), (2560, 1440), (3840, 2160), (2568, 768), (1920, 1200), (1080, 1920)] {
+    for (w, h) in [
+        (1920, 1080),
+        (2560, 1440),
+        (3840, 2160),
+        (2568, 768),
+        (1920, 1200),
+        (1080, 1920),
+    ] {
         let art = art_rect(w, h);
-        assert!((art[1] + art[3] * 0.5 - h as f32).abs() < 0.01, "{w}x{h} floats off the bottom");
+        assert!(
+            (art[1] + art[3] * 0.5 - h as f32).abs() < 0.01,
+            "{w}x{h} floats off the bottom"
+        );
         assert!(art[3] <= h as f32 + 0.01);
         // The island spans painting u 0.31..0.85; it must stay on screen.
         let [left, _] = scene_uv(w, h, [0., h as f32 - 1.]).unwrap();
