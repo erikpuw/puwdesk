@@ -33,6 +33,10 @@ Bấm vào chim để làm nó bay đi, chọc ong nhiều lần để gọi c�
 
 Cây nhún lò xo khi rung, kèm vài chiếc lá rơi nhẹ. Gốc hoa, cụm lá và hai đầu dòng nước được làm mềm để hòa vào cảnh.
 
+Hòn đảo bồng bềnh lên xuống; cây, hoa, đom đóm và đồ rơi đi theo đảo. Mây cắt từ tranh gốc trôi thành hai lớp xa gần, kèm hai hòn đảo nhỏ phía xa. Ban đêm có sao lấp lánh, dải ngân hà, thỉnh thoảng sao băng, hiếm hơn là sao chổi. Hồ nước phản chiếu trăng và gợn sóng.
+
+Tranh luôn vừa chiều cao màn hình và bám đáy, nên đảo không bị cắt ở 1080p, 2K, 4K hay màn siêu rộng. Màn rộng có thêm mây, trời trải ngang mà không kéo giãn mây. Khi bật giảm chuyển động trong Windows, mây và đảo đứng yên, không có sao băng.
+
 ## Build
 
 Cần Windows x64, Rust MSVC và bộ công cụ C++/Windows SDK. Thư mục theme được giữ riêng; cần bổ sung `assets/themes/` trước khi build từ source.

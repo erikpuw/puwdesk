@@ -1,6 +1,10 @@
 use std::time::Duration;
 
 pub const FIREFLY_COUNT: u32 = 12;
+/// Narrowest slice of the painting a screen may show, so the island is never cut off.
+const MIN_ART_WIDTH: f32 = 1100. / 1672.;
+/// Horizontal centre of the island in the painting; narrow screens slide toward it.
+const ISLAND_CENTRE: f32 = 0.578;
 
 #[derive(Clone, Copy)]
 pub struct PointerInput {
@@ -17,6 +21,14 @@ pub struct SceneUniform {
     pub sprites: [super::habitat::SpriteUniform; super::habitat::SPRITE_COUNT],
     pub lighting: [f32; 4],
     pub effects: [f32; 4],
+    /// Painting centre xy and size zw in pixels, from `art_rect`.
+    pub art: [f32; 4],
+    /// Island drift xy (art uv), comet progress, unused.
+    pub island: [f32; 4],
+    pub meteor: [f32; 4],
+    pub comet: [f32; 4],
+    pub sun: [f32; 4],
+    pub clouds: [[f32; 4]; super::sky::SLOTS * 2],
 }
 
 impl SceneUniform {
@@ -55,6 +67,7 @@ pub struct Scene {
     clock: super::daylight::LightingClock,
     firefly_visibility: [f32; 3],
     game: super::game::Game,
+    events: super::sky::Events,
 }
 impl Default for Scene {
     fn default() -> Self {
@@ -79,6 +92,7 @@ impl Scene {
             clock: super::daylight::LightingClock::default(),
             firefly_visibility: [1.; 3],
             game: super::game::Game::default(),
+            events: super::sky::Events::new(seed.rotate_left(7)),
         }
     }
     pub fn update(&mut self, dt: Duration, pointer: Option<PointerInput>) {
@@ -86,6 +100,12 @@ impl Scene {
         self.time += dt;
         self.clock.refresh();
         self.wildlife.update(self.time);
+        self.events
+            .update(self.time, self.clock.light[2], self.reduced_motion);
+        self.game.set_island(super::habitat::island_offset(
+            self.time,
+            self.reduced_motion,
+        ));
         self.game
             .update(dt, pointer.map(|p| p.position), self.reduced_motion);
         super::daylight::fade_firefly_groups(
@@ -202,6 +222,12 @@ impl Scene {
             self.reduced_motion,
             self.wildlife.phases(self.time),
         );
+        // Plants, the waterfall and visiting animals ride on the floating island.
+        let island = super::habitat::island_offset(self.time, self.reduced_motion);
+        for sprite in &mut sprites[..16] {
+            sprite.bounds[0] += island[0];
+            sprite.bounds[1] += island[1];
+        }
         self.game
             .apply(&mut sprites, self.time, self.reduced_motion);
         let animal_light = if self.reduced_motion {
@@ -230,6 +256,12 @@ impl Scene {
                 if p.leaf { -5.5 } else { 3.0 },
             ];
         }
+        let art = art_rect(width, height);
+        let span = [
+            0.5 - art[0] / art[2],
+            0.5 + (width.max(1) as f32 - art[0]) / art[2],
+        ];
+        let (meteor, comet, comet_progress) = self.events.uniform(self.time);
         SceneUniform {
             canvas: [
                 width.max(1) as f32,
@@ -247,8 +279,30 @@ impl Scene {
                 self.firefly_visibility[1],
                 self.firefly_visibility[2],
             ],
+            art,
+            island: [island[0], island[1], comet_progress, 0.],
+            meteor,
+            comet,
+            sun: super::sky::sun_rect(),
+            clouds: super::sky::layers(self.time, span, self.reduced_motion),
         }
     }
+}
+/// Where the painting sits on screen: centre x, centre y, width, height in pixels.
+/// It fits the screen height (never narrower than `MIN_ART_WIDTH` of the painting) and rests on
+/// the bottom edge, so wide screens widen the sky sideways and tall screens extend it upward.
+/// Screens narrower than 16:9 slide toward the island so it is never cut off.
+pub fn art_rect(width: u32, height: u32) -> [f32; 4] {
+    let (width, height) = (width.max(1) as f32, height.max(1) as f32);
+    let art_height = height.min(width * 9. / 16. / MIN_ART_WIDTH);
+    let art_width = art_height * 16. / 9.;
+    let narrowing = ((1. - width / art_width) / (1. - MIN_ART_WIDTH)).clamp(0., 1.);
+    [
+        width * 0.5 - (ISLAND_CENTRE - 0.5) * narrowing * art_width,
+        height - art_height * 0.5,
+        art_width,
+        art_height,
+    ]
 }
 pub fn scene_uv(width: u32, height: u32, point: [f32; 2]) -> Option<[f32; 2]> {
     if width == 0
@@ -261,12 +315,9 @@ pub fn scene_uv(width: u32, height: u32, point: [f32; 2]) -> Option<[f32; 2]> {
     {
         return None;
     }
-    let size = [
-        (height as f32 * 16. / 9.).min(width as f32),
-        (width as f32 * 9. / 16.).min(height as f32),
-    ];
+    let art = art_rect(width, height);
     Some([
-        (point[0] - width as f32 * 0.5) / size[0] + 0.5,
-        (point[1] - height as f32 * 0.5) / size[1] + 0.5,
+        (point[0] - art[0]) / art[2] + 0.5,
+        (point[1] - art[1]) / art[3] + 0.5,
     ])
 }

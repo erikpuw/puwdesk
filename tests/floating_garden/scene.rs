@@ -1,4 +1,6 @@
-use puwdesk::themes::floating_garden::scene::{PointerInput, Scene, SceneUniform, scene_uv};
+use puwdesk::themes::floating_garden::scene::{
+    PointerInput, Scene, SceneUniform, art_rect, scene_uv,
+};
 use std::time::Duration;
 
 #[test]
@@ -137,13 +139,27 @@ fn pointer_wind_decays_without_new_input() {
 }
 
 #[test]
-fn aspect_mapping_keeps_art_center_and_rejects_invalid_viewport() {
-    for (w, h) in [(1920, 1080), (2560, 1080), (1080, 1920)] {
-        assert_eq!(
-            scene_uv(w, h, [w as f32 / 2., h as f32 / 2.]),
-            Some([0.5, 0.5])
-        );
+fn art_rests_on_the_bottom_edge_and_never_crops_the_island() {
+    for (w, h) in [(1920, 1080), (2560, 1440), (3840, 2160), (2568, 768), (1920, 1200), (1080, 1920)] {
+        let art = art_rect(w, h);
+        assert!((art[1] + art[3] * 0.5 - h as f32).abs() < 0.01, "{w}x{h} floats off the bottom");
+        assert!(art[3] <= h as f32 + 0.01);
+        // The island spans painting u 0.31..0.85; it must stay on screen.
+        let [left, _] = scene_uv(w, h, [0., h as f32 - 1.]).unwrap();
+        let [right, _] = scene_uv(w, h, [w as f32 - 1., h as f32 - 1.]).unwrap();
+        assert!(left <= 0.31 && right >= 0.85, "{w}x{h} crops the island");
     }
+    // 16:9 shows exactly the painting.
+    assert_eq!(scene_uv(1920, 1080, [960., 540.]), Some([0.5, 0.5]));
+    // Wide screens show sky beyond the painting's sides; tall screens show sky above it.
+    let [left, _] = scene_uv(2568, 768, [0., 384.]).unwrap();
+    assert!(left < -0.3);
+    let [_, top] = scene_uv(1080, 1920, [540., 0.]).unwrap();
+    assert!(top < -0.5);
+}
+
+#[test]
+fn invalid_viewport_and_points_are_rejected() {
     assert!(scene_uv(0, 1080, [0., 0.]).is_none());
     assert!(scene_uv(1920, 1080, [-1., 20.]).is_none());
     assert!(scene_uv(1920, 1080, [f32::NAN, 20.]).is_none());

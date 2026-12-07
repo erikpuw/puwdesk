@@ -47,6 +47,7 @@ pub struct Game {
     swarm: f32,
     swarm_from: [f32; 2],
     pointer: [f32; 2],
+    island: [f32; 2],
 }
 
 impl Default for Game {
@@ -62,6 +63,7 @@ impl Default for Game {
             swarm: 0.,
             swarm_from: [0.; 2],
             pointer: [0.5, 0.5],
+            island: [0., 0.],
         }
     }
 }
@@ -73,7 +75,8 @@ fn hit_animal(sprite: &SpriteUniform, point: [f32; 2], tolerance: f32) -> bool {
             < sprite.bounds[3] * 0.45 + tolerance
 }
 
-fn surface(x: f32) -> Option<f32> {
+fn surface(x: f32, island: [f32; 2]) -> Option<f32> {
+    let x = x - island[0];
     let edge = [
         [0.32, 0.63],
         [0.45, 0.59],
@@ -84,7 +87,7 @@ fn surface(x: f32) -> Option<f32> {
     ];
     edge.windows(2)
         .find(|p| x >= p[0][0] && x <= p[1][0])
-        .map(|p| p[0][1] + (p[1][1] - p[0][1]) * (x - p[0][0]) / (p[1][0] - p[0][0]))
+        .map(|p| p[0][1] + (p[1][1] - p[0][1]) * (x - p[0][0]) / (p[1][0] - p[0][0]) + island[1])
 }
 
 impl Game {
@@ -96,6 +99,10 @@ impl Game {
     }
     pub fn shake(&self) -> f32 {
         self.shake
+    }
+    /// The floating island's current drift, so the ground and the tree follow it.
+    pub fn set_island(&mut self, offset: [f32; 2]) {
+        self.island = offset;
     }
 
     pub fn press(
@@ -145,7 +152,7 @@ impl Game {
             }
             return Action::Bee;
         }
-        if !loot::tree_hit(point) {
+        if !loot::tree_hit([point[0] - self.island[0], point[1] - self.island[1]]) {
             return Action::None;
         }
         if self.item.is_some() {
@@ -236,7 +243,7 @@ impl Game {
                 item.position[0] += item.velocity[0] * step;
                 item.position[1] += item.velocity[1] * step;
                 item.angle += item.spin * step;
-                if let Some(ground) = surface(item.position[0])
+                if let Some(ground) = surface(item.position[0], self.island)
                     && item.position[1] + ITEM_SIZE[1] * 0.44 >= ground
                     && previous_foot <= ground + 0.02
                     && item.velocity[1] >= 0.

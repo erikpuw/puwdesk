@@ -57,6 +57,19 @@ fn sprite(tile: u32, point: [f32; 2], size: [f32; 2], anchor_y: f32) -> SpriteUn
     }
 }
 
+/// Gentle float of the whole island in art uv: two slow swells so it never looks like a loop.
+/// Everything attached to the island (terrain, tree, plants, pond, loot ground) moves by this.
+pub fn island_offset(time: f32, reduced_motion: bool) -> [f32; 2] {
+    if reduced_motion {
+        return [0., 0.];
+    }
+    let tau = std::f32::consts::TAU;
+    [
+        (time * tau / 11.).sin() / 1672.,
+        ((time * tau / 7.5).sin() * 3.2 + (time * tau / 13.).sin() * 1.1) / 941.,
+    ]
+}
+
 pub fn sprite_point(sprite: &SpriteUniform, local: [f32; 2]) -> [f32; 2] {
     let anchor = sprite.pivot[1];
     let freedom = if anchor < 0.5 {
@@ -136,7 +149,8 @@ pub fn sprites(
         data[index] = plant;
     }
     // Match the painted pond's overflow at pixel (864.5, 774), not the grass above it.
-    data[15] = sprite(16, [864.5 / 1671., 774. / 941.], [0.020, 0.20], 0.0);
+    // Wide enough for the mist and spray around the base of the drop.
+    data[15] = sprite(16, [864.5 / 1671., 774. / 941.], [0.060, 0.20], 0.0);
     if reduced_motion {
         return data;
     }

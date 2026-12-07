@@ -33,6 +33,10 @@ Click birds to send them away, or poke a bee repeatedly to summon a swarm. Shaki
 
 The tree compresses and springs back when shaken, shedding a few gently falling leaves. Flower and foliage bases, plus both ends of the waterfall, fade into the scene.
 
+The island bobs slowly, and the tree, flowers, fireflies and dropped items move with it. Clouds cut from the painting drift in a far and a near layer, past two small distant islands. Night brings twinkling stars, the Milky Way, an occasional meteor and, more rarely, a comet. The pond reflects the moon and ripples.
+
+The painting always fits the screen height and sits on the bottom edge, so the island stays whole at 1080p, 2K, 4K and on ultrawide monitors. Wider screens get extra clouds, and the sky widens without stretching them. With Windows reduced motion on, clouds and the island hold still and meteors are skipped.
+
 ## Build
 
 Building requires Windows x64, Rust MSVC and the C++ build tools with Windows SDK. Theme files are private; restore `assets/themes/` before building from source.

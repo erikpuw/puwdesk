@@ -93,7 +93,7 @@ struct Gpu {
     particles: Program,
     sprites: Program,
     textures: Vec<Option<ID3D11ShaderResourceView>>,
-    sampler: ID3D11SamplerState,
+    samplers: [Option<ID3D11SamplerState>; 2],
     blend: ID3D11BlendState,
     raster: ID3D11RasterizerState,
     name: String,
@@ -170,20 +170,28 @@ impl Gpu {
                 device.CreateShaderResourceView(&texture, None, Some(&mut view))?;
                 textures.push(Some(required(view, "art view")?));
             }
-            let mut sampler = None;
-            device.CreateSamplerState(
-                &D3D11_SAMPLER_DESC {
-                    Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
-                    AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
-                    AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
-                    AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
-                    MaxAnisotropy: 1,
-                    ComparisonFunc: D3D11_COMPARISON_NEVER,
-                    MaxLOD: f32::MAX,
-                    ..Default::default()
-                },
-                Some(&mut sampler),
-            )?;
+            // s0 clamps the painted layers; s1 mirrors horizontally so the cloud bank tiles endlessly.
+            let mut samplers = [None, None];
+            for (slot, address_u) in samplers
+                .iter_mut()
+                .zip([D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE_ADDRESS_MIRROR])
+            {
+                let mut sampler = None;
+                device.CreateSamplerState(
+                    &D3D11_SAMPLER_DESC {
+                        Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+                        AddressU: address_u,
+                        AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
+                        AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
+                        MaxAnisotropy: 1,
+                        ComparisonFunc: D3D11_COMPARISON_NEVER,
+                        MaxLOD: f32::MAX,
+                        ..Default::default()
+                    },
+                    Some(&mut sampler),
+                )?;
+                *slot = Some(required(sampler, "sampler")?);
+            }
             let mut blend_desc = D3D11_BLEND_DESC::default();
             blend_desc.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
                 BlendEnable: true.into(),
@@ -218,7 +226,7 @@ impl Gpu {
                 particles,
                 sprites,
                 textures,
-                sampler: required(sampler, "sampler")?,
+                samplers,
                 blend: required(blend, "particle blending")?,
                 raster: required(raster, "rasterizer")?,
                 name,
@@ -403,7 +411,7 @@ impl Renderer {
             ctx.VSSetConstantBuffers(0, Some(&buffers));
             ctx.PSSetConstantBuffers(0, Some(&buffers));
             ctx.PSSetShaderResources(0, Some(&self.gpu.textures));
-            ctx.PSSetSamplers(0, Some(&[Some(self.gpu.sampler.clone())]));
+            ctx.PSSetSamplers(0, Some(&self.gpu.samplers));
             ctx.VSSetShader(&self.gpu.scene.vertex, None);
             ctx.PSSetShader(&self.gpu.scene.pixel, None);
             ctx.Draw(3, 0);
