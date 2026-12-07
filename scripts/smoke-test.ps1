@@ -1,10 +1,23 @@
-param([string]$Binary = 'target/x86_64-pc-windows-msvc/release/puwdesk.exe', [ValidateRange(2, 600)][int]$Seconds = 5)
+param([string]$Binary = '', [ValidateRange(2, 600)][int]$Seconds = 5)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$binaryPath = (Resolve-Path -LiteralPath (Join-Path $root $Binary)).Path
+Push-Location $root
+try {
+    $targetRoot = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).target_directory
+    if ([string]::IsNullOrWhiteSpace($targetRoot)) { $targetRoot = Join-Path $root 'target' }
+} finally { Pop-Location }
+$candidateBinary = if ([string]::IsNullOrWhiteSpace($Binary)) {
+    Join-Path $targetRoot 'x86_64-pc-windows-msvc\release\puwdesk.exe'
+} elseif ([IO.Path]::IsPathRooted($Binary)) {
+    $Binary
+} else {
+    Join-Path $root $Binary
+}
+$binaryPath = (Resolve-Path -LiteralPath $candidateBinary).Path
+New-Item -ItemType Directory -Force -Path $targetRoot | Out-Null
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
-$log = Join-Path $root "target/smoke-$stamp.log"
-$out = Join-Path $root "target/smoke-$stamp.out"
+$log = Join-Path $targetRoot "smoke-$stamp.log"
+$out = Join-Path $targetRoot "smoke-$stamp.out"
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $process = New-Object Diagnostics.Process
 $process.StartInfo.FileName = $binaryPath
