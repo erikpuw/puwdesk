@@ -19,7 +19,20 @@ try {
     $exeOut = Join-Path $output "puwdesk-v$pkgVersion-x64.exe"
     Copy-Item -LiteralPath $binary -Destination $exeOut -Force
     if ((Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $exeOut -Algorithm SHA256).Hash) { throw 'Packaged executable differs from verified executable' }
-    Get-FileHash -LiteralPath $exeOut -Algorithm SHA256
+    $env:PUWDESK_PAYLOAD = $binary
+    try {
+        & rtk cargo test --locked -p puwdesk_setup --target x86_64-pc-windows-msvc
+        if ($LASTEXITCODE -ne 0) { throw 'Installer tests failed' }
+        & rtk cargo build --release --locked -p puwdesk_setup --target x86_64-pc-windows-msvc
+        if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
+    } finally { Remove-Item Env:PUWDESK_PAYLOAD }
+    $setup = Join-Path $targetRoot 'x86_64-pc-windows-msvc\release\puwdesk_setup.exe'
+    & rtk proxy (Join-Path $targetRoot 'x86_64-pc-windows-msvc\release\portable-check.exe') $setup
+    if ($LASTEXITCODE -ne 0) { throw 'Installer import verification failed' }
+    $setupOut = Join-Path $output "puwdesk-setup-v$pkgVersion-x64.exe"
+    Copy-Item -LiteralPath $setup -Destination $setupOut -Force
+    Get-FileHash -LiteralPath $exeOut, $setupOut -Algorithm SHA256
     Write-Output "Package: $exeOut"
+    Write-Output "Installer: $setupOut"
     Write-Output 'Static imports verified. Clean-Windows runtime smoke test is a separate release gate.'
 } finally { Pop-Location }

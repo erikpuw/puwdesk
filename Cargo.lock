@@ -240,6 +240,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "puwdesk_setup"
+version = "1.0.1"
+dependencies = [
+ "flate2",
+ "ico",
+ "image",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "winresource",
+]
+
+[[package]]
 name = "pxfm"
 version = "0.1.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"

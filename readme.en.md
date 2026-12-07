@@ -13,7 +13,9 @@
 
 ## Use
 
-Extract the portable package and open `puwdesk.exe`. Right-click its system tray icon to open settings or quit. Settings support English and Vietnamese. Start with Windows is optional and off by default.
+Run `puwdesk-setup-v<version>-x64.exe` to install. The installer lets you pick a folder, add Start Menu and Desktop shortcuts, optionally start with Windows, and registers an uninstall entry in Settings → Apps. Installing into Program Files asks for UAC; other folders do not. Uninstalling keeps your settings in `%LOCALAPPDATA%\PuwDesk`. If you would rather not install, the portable `puwdesk-v<version>-x64.exe` runs as is.
+
+Once `puwdesk.exe` is running, right-click its system tray icon to open settings or quit. Settings support English and Vietnamese. Start with Windows is optional and off by default.
 
 In settings, choose the Floating Garden theme or a local `.mp4` wallpaper. Videos loop without sound and crop from the center to fill the screen without stretching. The app saves the path rather than copying the video, so keep the file in place. MP4/H.264 is recommended. Windows must support the codec; Windows N requires the Media Feature Pack.
 
@@ -48,5 +50,7 @@ cargo build --release --locked
 ```
 
 The executable is at `target/x86_64-pc-windows-msvc/release/puwdesk.exe`. Builds use the static CRT so users do not need to install the Visual C++ Redistributable. A runtime check on a clean Windows installation is still pending.
+
+Run `scripts/package.ps1` to produce both the portable executable and the installer in `dist/`.
 
 See the [GitHub content policy](docs/github-content.md) and [dependency licenses](THIRD_PARTY_NOTICES.md).

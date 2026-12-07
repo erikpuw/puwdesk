@@ -13,7 +13,9 @@
 
 ## Sử dụng
 
-Giải nén bản portable rồi mở `puwdesk.exe`. Nhấp phải icon ở khay hệ thống để mở cài đặt hoặc thoát. Có tiếng Việt, tiếng Anh và lựa chọn chạy cùng Windows, mặc định tắt.
+Chạy `puwdesk-setup-v<phiên bản>-x64.exe` để cài. Trình cài cho chọn thư mục, tạo lối tắt Start Menu và Desktop, bật chạy cùng Windows nếu muốn, và thêm mục gỡ cài đặt trong Settings → Apps. Cài vào Program Files sẽ hỏi quyền UAC; cài vào thư mục khác thì không. Khi gỡ, cài đặt người dùng ở `%LOCALAPPDATA%\PuwDesk` vẫn được giữ. Không muốn cài thì dùng bản portable `puwdesk-v<phiên bản>-x64.exe`, chạy thẳng.
+
+Sau khi mở `puwdesk.exe`, nhấp phải icon ở khay hệ thống để mở cài đặt hoặc thoát. Có tiếng Việt, tiếng Anh và lựa chọn chạy cùng Windows, mặc định tắt.
 
 Trong cài đặt, chọn theme Floating Garden hoặc chọn file `.mp4` làm hình nền. Video phát lặp, không tiếng, cắt giữa để vừa màn hình và giữ đúng tỷ lệ. App lưu đường dẫn, không sao chép video; hãy giữ file ở vị trí đã chọn. Nên dùng MP4/H.264. Codec phải được Windows hỗ trợ; Windows N cần Media Feature Pack.
 
@@ -48,5 +50,7 @@ cargo build --release --locked
 ```
 
 File chạy nằm tại `target/x86_64-pc-windows-msvc/release/puwdesk.exe`. Bản build liên kết CRT tĩnh để người dùng không phải cài Visual C++ Redistributable. Việc chạy trên Windows sạch vẫn cần xác minh.
+
+Để tạo cả bản portable và trình cài đặt trong `dist/`, chạy `scripts/package.ps1`.
 
 Xem [phạm vi đưa lên GitHub](docs/github-content.md) và [giấy phép thư viện](THIRD_PARTY_NOTICES.md).
