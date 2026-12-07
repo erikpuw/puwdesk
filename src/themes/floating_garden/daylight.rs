@@ -30,6 +30,13 @@ pub fn lighting_at(local_seconds: u32) -> [f32; 4] {
     [day, twilight, (1. - day).powi(2), fraction]
 }
 
+/// Animals visit only in daylight. Scaling them by the light itself left half-transparent
+/// ghosts through the long dusk, so they switch over a narrow band of a few minutes instead.
+pub fn animal_visibility(day: f32) -> f32 {
+    let t = ((day - 0.5) / 0.05).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
 #[derive(Clone)]
 pub struct LightingClock {
     sampled_at: Instant,

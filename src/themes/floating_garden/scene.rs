@@ -240,7 +240,7 @@ impl Scene {
         let animal_light = if self.reduced_motion {
             0.
         } else {
-            self.clock.light[0]
+            super::daylight::animal_visibility(self.clock.light[0])
         };
         for animal in &mut sprites[super::habitat::FLORA_COUNT..super::habitat::FLORA_COUNT + 3] {
             animal.atlas[2] *= animal_light;

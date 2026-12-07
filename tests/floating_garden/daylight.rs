@@ -63,3 +63,21 @@ fn approaching_fireflies_hides_only_the_nearby_group_and_leaving_restores_it() {
     }
     assert!(visibility.iter().all(|v| *v > 0.99));
 }
+
+#[test]
+fn animals_are_either_visible_or_gone_through_most_of_dusk() {
+    use puwdesk::themes::floating_garden::daylight::{animal_visibility, lighting_at};
+    assert_eq!(animal_visibility(0.), 0.);
+    assert_eq!(animal_visibility(1.), 1.);
+    // Walk the evening minute by minute: half-transparent animals last only a few minutes.
+    let ghost_minutes = (17 * 60..21 * 60)
+        .filter(|minute| {
+            let visible = animal_visibility(lighting_at(minute * 60)[0]);
+            visible > 0.05 && visible < 0.95
+        })
+        .count();
+    assert!(
+        ghost_minutes <= 6,
+        "Ghost birds for {ghost_minutes} minutes"
+    );
+}
