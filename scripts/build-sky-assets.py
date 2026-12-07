@@ -120,7 +120,7 @@ items = {}
 # Clouds keep their painted origin so the first frame matches the original art.
 for name, (x, y), edge in [
     ("cloud-0", (832, 0), True),
-    ("cloud-1", (1396, 240), False),
+    ("cloud-1", (1396, 240), True),
     ("cloud-2", (1051, 349), True),
     ("cloud-3", (479, 391), False),
     ("cloud-4", (399, 572), False),

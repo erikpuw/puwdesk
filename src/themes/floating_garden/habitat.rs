@@ -150,8 +150,10 @@ pub fn sprites(
         data[index] = plant;
     }
     // Match the painted pond's overflow at pixel (864.5, 774), not the grass above it.
+    // The sprite starts at the pond's mouth (16 px above the lip) so the water is seen leaving
+    // the pond and running over the edge, not starting on a hard line at the lip.
     // Wide enough for the mist and spray around the base of the drop.
-    data[15] = sprite(16, [864.5 / 1671., 774. / 941.], [0.060, 0.20], 0.0);
+    data[15] = sprite(16, [864.5 / 1671., 758. / 941.], [0.060, 0.20], 0.0);
     if reduced_motion {
         return data;
     }
