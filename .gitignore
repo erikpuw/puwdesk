@@ -5,6 +5,7 @@
 /docs/releases/
 /docs/superpowers/
 /.agents/
+/.claude/
 /.codex/
 /.env
 /.env.*

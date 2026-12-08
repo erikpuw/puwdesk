@@ -3,6 +3,8 @@
 # Direct crates: bytemuck, image (PNG only), serde, serde_json,
 # windows-sys and windows (Win32, Direct3D11/DirectComposition, native UI Automation).
 # Win32 feature bindings also cover mouse capture and the current-user startup registry entry.
+# Installer crate (installer/): flate2 gzips the release exe into puwdesk_setup.exe;
+# it reuses windows/windows-core and adds windows-numerics for Direct2D drawing.
 # Build-only: image, ico and winresource generate the multi-size Windows icon and resources.
 # Developer machine: Rust stable MSVC x64 and Microsoft C++ Build Tools / Windows SDK.
 # End user: Windows 10/11 x64 with a Direct3D 11-capable graphics driver. No runtime installer.
