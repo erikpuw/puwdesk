@@ -13,6 +13,17 @@ fn alpha_dust_is_removed_while_soft_and_solid_edges_keep_their_order() {
 }
 
 #[test]
+fn transparent_pixels_take_neighbour_colour_but_stay_transparent() {
+    let mut image = image::RgbaImage::from_pixel(4, 1, image::Rgba([0, 0, 0, 0]));
+    image.put_pixel(0, 0, image::Rgba([200, 220, 240, 255]));
+    puwdesk_pack::bleed_into_transparent(&mut image, 2);
+    assert_eq!(image.get_pixel(1, 0).0, [200, 220, 240, 0]);
+    assert_eq!(image.get_pixel(2, 0).0, [200, 220, 240, 0]);
+    // Beyond the bleed distance nothing is touched.
+    assert_eq!(image.get_pixel(3, 0).0, [0, 0, 0, 0]);
+}
+
+#[test]
 fn unaligned_art_is_scaled_to_whole_blocks_with_a_full_mip_chain() {
     let image = image::RgbaImage::from_fn(10, 6, |x, y| {
         image::Rgba([x as u8 * 20, y as u8 * 30, 90, 255])

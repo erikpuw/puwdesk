@@ -111,7 +111,8 @@ pub fn bc7_texture(name: &str, image: &RgbaImage) -> Texture {
     let settings = intel_tex_2::bc7::alpha_basic_settings();
     let mut mips = Vec::new();
     loop {
-        let padded = pad_to_blocks(&level);
+        let mut padded = pad_to_blocks(&level);
+        bleed_into_transparent(&mut padded, BLEED_PASSES);
         mips.push(intel_tex_2::bc7::compress_blocks(
             &settings,
             &intel_tex_2::RgbaSurface {
@@ -157,6 +158,51 @@ fn resize(image: &RgbaImage, width: u32, height: u32, filter: imageops::FilterTy
         }
     }
     out
+}
+
+/// How far, in pixels of each mip level, colour is carried into the transparent surround.
+/// Bilinear filtering reaches one pixel out; the rest covers BC7 blocks that straddle the edge.
+const BLEED_PASSES: usize = 4;
+
+/// The art stores black in fully transparent pixels. The shaders blend straight alpha, so
+/// filtering pulled that black into every soft edge as a dark seam around clouds and leaves.
+/// Each pass gives transparent pixels the mean colour of their already coloured neighbours;
+/// alpha stays zero, so nothing new becomes visible.
+pub fn bleed_into_transparent(image: &mut RgbaImage, passes: usize) {
+    let (w, h) = (image.width() as usize, image.height() as usize);
+    let mut coloured: Vec<bool> = image.pixels().map(|p| p[3] > 0).collect();
+    for _ in 0..passes {
+        let source = image.clone();
+        let mut next = coloured.clone();
+        for y in 0..h {
+            for x in 0..w {
+                if coloured[y * w + x] {
+                    continue;
+                }
+                let mut sum = [0u32; 3];
+                let mut count = 0;
+                for ny in y.saturating_sub(1)..(y + 2).min(h) {
+                    for nx in x.saturating_sub(1)..(x + 2).min(w) {
+                        if coloured[ny * w + nx] {
+                            let p = source.get_pixel(nx as u32, ny as u32);
+                            for (s, c) in sum.iter_mut().zip(p.0) {
+                                *s += c as u32;
+                            }
+                            count += 1;
+                        }
+                    }
+                }
+                if count > 0 {
+                    let pixel = image.get_pixel_mut(x as u32, y as u32);
+                    for (c, s) in pixel.0.iter_mut().zip(sum) {
+                        *c = (s / count) as u8;
+                    }
+                    next[y * w + x] = true;
+                }
+            }
+        }
+        coloured = next;
+    }
 }
 
 /// Small mips (2x2, 1x1) still fill whole 4x4 blocks; repeat the edge pixels.
