@@ -4,6 +4,7 @@ pub mod habitat;
 pub mod loot;
 pub mod scene;
 pub mod sky;
+pub mod weather;
 
 /// File stem of this theme's pack in the `themes` folder next to puwdesk.exe.
 pub const PACK: &str = "floating-garden";

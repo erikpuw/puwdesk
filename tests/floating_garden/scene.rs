@@ -1,11 +1,14 @@
 use puwdesk::themes::floating_garden::scene::{
     PointerInput, Scene, SceneUniform, art_rect, scene_uv,
 };
+use puwdesk::themes::floating_garden::weather::{Kind, Weather};
 use std::time::Duration;
 
 #[test]
 fn tree_releases_a_few_falling_leaves_and_reduced_motion_hides_them() {
     let mut scene = Scene::new();
+    // No wind, so only the clicked leaves fall.
+    scene.set_weather(Weather::starting(1, Kind::Clear));
     scene.click([0.63, 0.30]);
     // A repeated press during cooldown or while loot exists must not emit more leaves.
     scene.click([0.63, 0.30]);

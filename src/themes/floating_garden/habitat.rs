@@ -1,5 +1,15 @@
 pub const FLORA_COUNT: usize = 12;
 pub const SPRITE_COUNT: usize = 25;
+/// Seconds one visit of the bird, butterfly and bee lasts.
+pub const VISITS: [f32; 3] = [BIRD_ARRIVE + BIRD_GROUND + 4., 14., 14.];
+/// The bird flies in for this long, then forages on the grass for `BIRD_GROUND` seconds.
+const BIRD_ARRIVE: f32 = 4.;
+const BIRD_GROUND: f32 = 12.;
+/// Where the bird lands, and how far along the grass it may hop either side.
+const BIRD_LANDING: [f32; 2] = [0.56, 0.565];
+const BIRD_HOP_RANGE: [f32; 2] = [0.535, 0.59];
+/// Each foraging beat lasts this long: a hop or a couple of pecks, then a look round.
+const BIRD_BEAT: f32 = 1.5;
 
 pub(super) fn random_unit(seed: &mut u32) -> f32 {
     *seed ^= *seed << 13;
@@ -12,18 +22,25 @@ pub(super) fn random_unit(seed: &mut u32) -> f32 {
 pub struct Wildlife {
     starts: [f32; 3],
     seed: u32,
+    /// Drawn afresh for each bird visit, so its foraging differs from the last one.
+    bird_seed: u32,
 }
 
 impl Wildlife {
     pub fn new(seed: u32) -> Self {
         let mut seed = seed.max(1);
         let starts = std::array::from_fn(|_| 4. + random_unit(&mut seed) * 26.);
-        Self { starts, seed }
+        let bird_seed = (random_unit(&mut seed) * u32::MAX as f32) as u32;
+        Self {
+            starts,
+            seed,
+            bird_seed,
+        }
     }
 
     pub fn update(&mut self, time: f32) {
-        for index in 0..self.starts.len() {
-            if time >= self.starts[index] + 14. {
+        for (index, visit) in VISITS.iter().enumerate() {
+            if time >= self.starts[index] + visit {
                 self.postpone(index, time);
             }
         }
@@ -34,10 +51,17 @@ impl Wildlife {
             let (minimum, range) = [(25., 65.), (12., 38.), (10., 35.)][index];
             *start = time + minimum + random_unit(&mut self.seed) * range;
         }
+        if index == 0 {
+            self.bird_seed = (random_unit(&mut self.seed) * u32::MAX as f32) as u32;
+        }
     }
 
     pub fn phases(&self, time: f32) -> [f32; 3] {
         self.starts.map(|start| time - start)
+    }
+
+    pub fn bird_seed(&self) -> u32 {
+        self.bird_seed
     }
 }
 
@@ -114,11 +138,58 @@ fn visit(
     }
 }
 
+/// The bird on the ground: x, lift above the grass, facing (1 = right) and forward tilt (radians,
+/// positive pecks toward where it faces). Beats are drawn from the visit's own seed, so every
+/// visit forages differently but a frame is a pure function of time.
+fn forage(local: f32, seed: u32) -> ([f32; 2], f32, f32) {
+    let mut x = BIRD_LANDING[0];
+    let mut facing = 1.;
+    let beat = (local / BIRD_BEAT).floor().max(0.) as u32;
+    let mut state = seed.max(1);
+    for index in 0..=beat {
+        let roll = random_unit(&mut state);
+        let at = local - index as f32 * BIRD_BEAT;
+        // The first beat is always a peck: it lands, then looks for food.
+        let hop = index > 0 && roll < 0.55;
+        if hop {
+            if roll < 0.18 {
+                facing = -facing;
+            }
+            let step = (0.008 + random_unit(&mut state) * 0.008) * facing;
+            let target = x + step;
+            let (target, turned) = if (BIRD_HOP_RANGE[0]..=BIRD_HOP_RANGE[1]).contains(&target) {
+                (target, false)
+            } else {
+                (x - step, true)
+            };
+            if turned {
+                facing = -facing;
+            }
+            if index == beat {
+                // A quick hop over the first third of the beat.
+                let t = (at / 0.35).clamp(0., 1.);
+                let lift = (t * std::f32::consts::PI).sin() * 0.012;
+                return ([x + (target - x) * t, lift], facing, 0.);
+            }
+            x = target;
+        } else if index == beat {
+            let peck = |start: f32| {
+                let u = ((at - start) / 0.25).clamp(0., 1.);
+                (u * std::f32::consts::PI).sin().max(0.)
+            };
+            let tilt = (peck(0.2) + peck(0.7)).min(1.) * 0.55;
+            return ([x, 0.], facing, tilt);
+        }
+    }
+    ([x, 0.], facing, 0.)
+}
+
 pub fn sprites(
     time: f32,
     pointer_wind: f32,
     reduced_motion: bool,
     phases: [f32; 3],
+    bird_seed: u32,
     span: [f32; 2],
 ) -> [SpriteUniform; SPRITE_COUNT] {
     let mut data = [SpriteUniform::default(); SPRITE_COUNT];
@@ -160,19 +231,30 @@ pub fn sprites(
     // The bird crosses the whole visible sky, so it enters and leaves past the screen edges
     // (`span` is the visible range in painting widths; wide screens show sky beyond 0..1).
     let bird_phase = phases[0];
-    if let Some((point, perched, opacity)) = visit(
-        bird_phase,
-        [span[0] - 0.08, 0.28],
-        [0.56, 0.565],
-        [span[1] + 0.08, 0.26],
-    ) {
-        let tile = if perched {
-            10
+    let ground_end = BIRD_ARRIVE + BIRD_GROUND;
+    let departure = forage(BIRD_GROUND - 0.001, bird_seed).0;
+    let perch = [departure[0], BIRD_LANDING[1]];
+    if (0. ..VISITS[0]).contains(&bird_phase) {
+        let flap = 8 + ((time * 8.) as u32 & 1);
+        let (point, tile, facing, tilt, opacity) = if bird_phase < BIRD_ARRIVE {
+            let point = flight(
+                [span[0] - 0.08, 0.28],
+                BIRD_LANDING,
+                bird_phase / BIRD_ARRIVE,
+            );
+            (point, flap, 1., 0., (bird_phase * 3.).min(1.))
+        } else if bird_phase < ground_end {
+            let ([x, lift], facing, tilt) = forage(bird_phase - BIRD_ARRIVE, bird_seed);
+            ([x, BIRD_LANDING[1] - lift], 10, facing, tilt, 1.)
         } else {
-            8 + ((time * 8.) as u32 & 1)
+            let progress = (bird_phase - ground_end) / (VISITS[0] - ground_end);
+            let point = flight(perch, [span[1] + 0.08, 0.26], progress);
+            (point, flap, 1., 0., ((VISITS[0] - bird_phase) * 3.).min(1.))
         };
         data[12] = sprite(tile, point, [0.065, 0.116], 0.73);
+        data[12].atlas[1] = facing;
         data[12].atlas[2] = opacity;
+        data[12].pivot[2] = tilt * facing;
     }
     let butterfly_perch = sprite_point(&data[4], [0.46, 0.37]);
     if let Some((point, perched, opacity)) =

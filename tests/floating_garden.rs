@@ -10,3 +10,5 @@ mod loot;
 mod scene;
 #[path = "floating_garden/sky.rs"]
 mod sky;
+#[path = "floating_garden/weather.rs"]
+mod weather;

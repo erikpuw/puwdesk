@@ -34,7 +34,7 @@ Animation chạy tối đa 60 FPS. Nhịp khung hình vẫn đều khi timer tr�
 
 ## Theme Floating Garden
 
-Vườn nổi trên mây có ngày và đêm theo giờ Windows, mây trôi, thác nước và cây lá lay động. Chim, bướm và ong xuất hiện ngẫu nhiên. Ban đêm có đom đóm bay theo cụm và mờ đi khi chuột đến gần.
+Vườn nổi trên mây có ngày và đêm theo giờ Windows, mây trôi, thác nước và cây lá lay động. Chim, bướm và ong xuất hiện ngẫu nhiên. Chim đáp xuống cỏ, nhảy vài bước và mổ đất tìm sâu rồi mới bay đi. Ban đêm có đom đóm bay theo cụm và mờ đi khi chuột đến gần.
 
 Bấm vào chim để nó bay đi. Chọc ong nhiều lần sẽ gọi cả bầy. Rung cây có cơ hội làm rơi một trong 100 món đồ, trong đó có vài món đùa dành cho người lớn. Đồ rơi kéo và ném được, để yên thì tự biến mất. Cây chỉ rung được tiếp khi món đồ trước đã mất.
 
@@ -42,7 +42,9 @@ Khi rung, cây nhún như lò xo và rụng vài chiếc lá. Gốc hoa, cụm l
 
 Hòn đảo bồng bềnh lên xuống, cây, hoa, đom đóm và đồ rơi đi theo đảo. Mây cắt từ tranh gốc trôi thành hai lớp xa và gần, phía xa có hai hòn đảo nhỏ. Ban đêm có sao lấp lánh, dải ngân hà, thỉnh thoảng có sao băng, hiếm hơn nữa là sao chổi. Mặt hồ phản chiếu trăng và gợn sóng.
 
-Tranh luôn vừa chiều cao màn hình và bám đáy, nên đảo không bị cắt ở 1080p, 2K, 4K hay màn siêu rộng. Màn rộng có thêm mây, trời trải ngang mà mây không bị kéo giãn. Khi bật Giảm chuyển động trong cài đặt của app, mây và đảo đứng yên, không có sao băng.
+Thời tiết tự đổi theo chu kỳ trên máy, không lấy dữ liệu qua mạng. Mỗi đợt quang, gió, mưa hay giông kéo dài 8 đến 20 phút rồi chuyển dần trong khoảng một phút. Gió làm cây cỏ nghiêng, lá bay và mây trôi nhanh hơn. Mưa làm trời xám lại, có vệt mưa và vòng gợn trên hồ, chim, bướm, ong và đom đóm đi trú. Giông có thêm tia chớp ở xa, trời chỉ sáng lên nhẹ và hai lần chớp cách nhau ít nhất 25 giây.
+
+Tranh luôn vừa chiều cao màn hình và bám đáy, nên đảo không bị cắt ở 1080p, 2K, 4K hay màn siêu rộng. Màn rộng có thêm mây, trời trải ngang mà mây không bị kéo giãn. Khi bật Giảm chuyển động trong cài đặt của app, mây và đảo đứng yên, không có sao băng, không có mưa rơi hay chớp, trời chỉ tối đi khi mưa.
 
 ## Build
 

@@ -29,6 +29,10 @@ pub struct SceneUniform {
     pub comet: [f32; 4],
     pub sun: [f32; 4],
     pub clouds: [[f32; 4]; super::sky::SLOTS * 2],
+    /// Weather gust (tree lean, art uv), rain, storm, lightning flash.
+    pub weather: [f32; 4],
+    /// Lightning bolt x (art uv), shape seed, strike progress (<0 = none), unused.
+    pub bolt: [f32; 4],
 }
 
 impl SceneUniform {
@@ -68,6 +72,11 @@ pub struct Scene {
     firefly_visibility: [f32; 3],
     game: super::game::Game,
     events: super::sky::Events,
+    weather: super::weather::Weather,
+    /// Cloud drift clock: runs faster while the wind blows.
+    cloud_time: f32,
+    /// Seconds until the wind tears the next leaf off the canopy.
+    next_leaf: f32,
 }
 impl Default for Scene {
     fn default() -> Self {
@@ -93,12 +102,26 @@ impl Scene {
             firefly_visibility: [1.; 3],
             game: super::game::Game::default(),
             events: super::sky::Events::new(seed.rotate_left(7)),
+            weather: super::weather::Weather::new(seed.rotate_left(21)),
+            cloud_time: 0.,
+            next_leaf: 3.,
         }
     }
     pub fn update(&mut self, dt: Duration, pointer: Option<PointerInput>) {
         let dt = dt.as_secs_f32().min(0.1);
         self.time += dt;
         self.clock.refresh();
+        self.weather.update(self.time, self.reduced_motion);
+        let [wind, ..] = self.weather.levels(self.time);
+        self.cloud_time += dt * (1. + 2.5 * wind);
+        self.next_leaf -= dt;
+        if self.next_leaf <= 0. {
+            let random = super::habitat::random_unit(&mut self.seed);
+            self.next_leaf = 2. + random * 3.;
+            if wind > 0.4 && !self.reduced_motion {
+                self.wind_leaf(wind);
+            }
+        }
         self.wildlife.update(self.time);
         self.events
             .update(self.time, self.clock.light[2], self.reduced_motion);
@@ -129,6 +152,7 @@ impl Scene {
         for (wind, target) in self.wind.iter_mut().zip(target) {
             *wind += (target - *wind) * blend;
         }
+        let breeze = self.wind[0] + self.gust() * 3.;
         for (index, p) in self.particles.iter_mut().enumerate() {
             if p.leaf && self.reduced_motion {
                 p.life = 0.;
@@ -143,7 +167,7 @@ impl Scene {
                 } else {
                     0.
                 };
-                p.position[0] += (p.velocity[0] + self.wind[0] * 0.7 + flutter) * dt;
+                p.position[0] += (p.velocity[0] + breeze * 0.7 + flutter) * dt;
                 p.position[1] += p.velocity[1] * dt;
                 p.velocity[0] *= (-dt * 0.8).exp();
                 p.velocity[1] += dt * if p.leaf { 0.004 } else { -0.008 };
@@ -187,6 +211,31 @@ impl Scene {
         }
         false
     }
+    /// How far the weather leans the tree and plants right now, in art uv; gusts come and go.
+    fn gust(&self) -> f32 {
+        if self.reduced_motion {
+            return 0.;
+        }
+        let [wind, ..] = self.weather.levels(self.time);
+        let t = self.time;
+        wind * (0.006 + 0.004 * (t * 0.9).sin() + 0.0025 * (t * 2.3 + 1.).sin())
+    }
+    /// One leaf torn from a random spot of the canopy and carried off downwind.
+    fn wind_leaf(&mut self, wind: f32) {
+        let canopy = [[0.48, 0.38], [0.56, 0.34], [0.65, 0.24], [0.73, 0.31]];
+        let random = super::habitat::random_unit(&mut self.seed);
+        let origin = canopy[(random * 4.) as usize % 4];
+        if let Some(p) = self.particles.iter_mut().find(|p| p.life <= 0.) {
+            let duration = 4. + random * 2.;
+            *p = Particle {
+                position: [origin[0] + (random - 0.5) * 0.04, origin[1]],
+                velocity: [0.03 + wind * 0.05, 0.018 + random * 0.012],
+                life: duration,
+                duration,
+                leaf: true,
+            };
+        }
+    }
     fn falling_leaves(&mut self) {
         let canopy = [[0.48, 0.38], [0.56, 0.34], [0.65, 0.24], [0.73, 0.31]];
         for (p, origin) in self
@@ -206,6 +255,10 @@ impl Scene {
             };
         }
     }
+    /// Replaces the weather cycle, for a scene that must open on a chosen spell.
+    pub fn set_weather(&mut self, weather: super::weather::Weather) {
+        self.weather = weather;
+    }
     pub fn release(&mut self, position: Option<[f32; 2]>) {
         self.game.release(position);
     }
@@ -222,11 +275,13 @@ impl Scene {
             0.5 - art[0] / art[2],
             0.5 + (width.max(1) as f32 - art[0]) / art[2],
         ];
+        let gust = self.gust();
         let mut sprites = super::habitat::sprites(
             self.time,
-            self.wind[0],
+            self.wind[0] + gust,
             self.reduced_motion,
             self.wildlife.phases(self.time),
+            self.wildlife.bird_seed(),
             span,
         );
         // Plants, the waterfall and visiting animals ride on the floating island.
@@ -237,10 +292,12 @@ impl Scene {
         }
         self.game
             .apply(&mut sprites, self.time, self.reduced_motion, span);
+        let [_, rain, storm] = self.weather.levels(self.time);
+        // Animals shelter from the rain.
         let animal_light = if self.reduced_motion {
             0.
         } else {
-            super::daylight::animal_visibility(self.clock.light[0])
+            super::daylight::animal_visibility(self.clock.light[0]) * (1. - rain)
         };
         for animal in &mut sprites[super::habitat::FLORA_COUNT..super::habitat::FLORA_COUNT + 3] {
             animal.atlas[2] *= animal_light;
@@ -277,16 +334,24 @@ impl Scene {
             lighting: self.clock.light,
             effects: [
                 self.game.shake() * if self.reduced_motion { 0.2 } else { 1. },
-                self.firefly_visibility[0],
-                self.firefly_visibility[1],
-                self.firefly_visibility[2],
+                // Fireflies shelter from the rain like the other animals.
+                self.firefly_visibility[0] * (1. - rain),
+                self.firefly_visibility[1] * (1. - rain),
+                self.firefly_visibility[2] * (1. - rain),
             ],
             art,
             island: [island[0], island[1], comet_progress, 0.],
             meteor,
             comet,
             sun: super::sky::sun_rect(),
-            clouds: super::sky::layers(self.time, span, self.reduced_motion),
+            clouds: super::sky::layers(self.cloud_time, span, self.reduced_motion),
+            weather: [
+                gust,
+                rain,
+                storm,
+                self.weather.flash(self.time, self.reduced_motion),
+            ],
+            bolt: self.weather.bolt(self.time, self.reduced_motion),
         }
     }
 }

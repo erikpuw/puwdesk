@@ -9,6 +9,7 @@ fn sprites(time: f32, wind: f32, reduced: bool) -> [SpriteUniform; SPRITE_COUNT]
         wind,
         reduced,
         [time - 6., time - 2., time - 5.],
+        7,
         [0., 1.],
     )
 }
@@ -24,13 +25,13 @@ fn wildlife_reschedules_independently_with_varying_gaps_and_orders() {
         order.sort_by(|a, b| initial[*b].partial_cmp(&initial[*a]).unwrap());
         orders.insert(order);
         let mut intervals = Vec::new();
-        let mut time = -initial[0] + 14.01;
+        let mut time = -initial[0] + habitat::VISITS[0] + 0.01;
         for _ in 0..8 {
             wildlife.update(time);
             let wait = -wildlife.phases(time)[0];
             assert!((25. ..=90.).contains(&wait));
             intervals.push(wait.to_bits());
-            time += wait + 14.01;
+            time += wait + habitat::VISITS[0] + 0.01;
         }
         assert!(intervals.windows(2).any(|v| v[0] != v[1]));
     }
@@ -123,16 +124,66 @@ fn reduced_motion_stops_flexing_and_wildlife_and_all_frames_remain_finite() {
 #[test]
 fn bird_enters_and_leaves_beyond_the_visible_sky_on_wide_screens() {
     let wide = [-0.6, 1.6];
-    let arriving = habitat::sprites(0., 0., false, [0., -1., -1.], wide)[12];
+    let arriving = habitat::sprites(0., 0., false, [0., -1., -1.], 7, wide)[12];
     assert!(
         arriving.bounds[0] < wide[0],
         "Bird pops in mid-sky: {}",
         arriving.bounds[0]
     );
-    let leaving = habitat::sprites(0., 0., false, [13.99, -1., -1.], wide)[12];
+    let leaving = habitat::sprites(
+        0.,
+        0.,
+        false,
+        [habitat::VISITS[0] - 0.01, -1., -1.],
+        7,
+        wide,
+    )[12];
     assert!(
         leaving.bounds[0] > wide[1],
         "Bird vanishes mid-sky: {}",
         leaving.bounds[0]
     );
+}
+
+#[test]
+fn bird_hops_and_pecks_on_the_grass_and_never_jumps_between_frames() {
+    for seed in [1u32, 7, 99, 12345, 0xdead_beef] {
+        let mut hopped = false;
+        let mut pecked = false;
+        let mut last: Option<SpriteUniform> = None;
+        let mut tick = 0;
+        while tick as f32 / 60. < habitat::VISITS[0] {
+            let phase = tick as f32 / 60.;
+            let bird = habitat::sprites(100., 0., false, [phase, -1., -1.], seed, [0., 1.])[12];
+            if bird.atlas[0] == 10. {
+                assert!(
+                    (0.53..=0.595).contains(&bird.bounds[0]),
+                    "{seed}: off the grass"
+                );
+                assert!(
+                    (0.55..=0.566).contains(&bird.bounds[1]),
+                    "{seed}: floats away"
+                );
+                assert!(
+                    bird.pivot[2] * bird.atlas[1] >= 0.,
+                    "{seed}: pecks backwards"
+                );
+                pecked |= bird.pivot[2].abs() > 0.4;
+            }
+            if let Some(before) = last {
+                let step = (bird.bounds[0] - before.bounds[0]).abs()
+                    + (bird.bounds[1] - before.bounds[1]).abs();
+                assert!(step < 0.02, "{seed}: jump of {step} at {phase}s");
+                if before.atlas[0] == 10. && bird.atlas[0] == 10. {
+                    let moved = bird.bounds[0] - before.bounds[0];
+                    hopped |= moved.abs() > 0.;
+                    assert!(moved * bird.atlas[1] >= 0., "{seed}: hops backwards");
+                }
+            }
+            last = Some(bird);
+            tick += 1;
+        }
+        assert!(pecked, "{seed}: never pecks");
+        assert!(hopped, "{seed}: never hops");
+    }
 }

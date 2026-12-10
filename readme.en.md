@@ -34,7 +34,7 @@ Animation is capped at 60 FPS. Frame timing keeps its cadence after small timer 
 
 ## Floating Garden theme
 
-The floating garden follows the Windows clock for day and night. Clouds drift past swaying foliage and a small waterfall. Birds, butterflies and bees appear at random. At night, groups of fireflies fade when the pointer comes near.
+The floating garden follows the Windows clock for day and night. Clouds drift past swaying foliage and a small waterfall. Birds, butterflies and bees appear at random. A bird lands on the grass, hops about and pecks for worms before it flies off. At night, groups of fireflies fade when the pointer comes near.
 
 Click a bird to send it away, or poke a bee repeatedly to summon a swarm. Shaking the tree has a chance to drop one of 100 items, some of them adult joke items. You can drag or throw an item, or leave it to disappear on its own. The tree can't be shaken again until the item is gone.
 
@@ -42,7 +42,9 @@ When shaken, the tree springs back and sheds a few leaves. The bases of flowers 
 
 The island bobs slowly, and the tree, flowers, fireflies and dropped items move with it. Clouds cut from the painting drift in a far and a near layer, past two small distant islands. Night brings twinkling stars, the Milky Way, an occasional meteor and, more rarely, a comet. The pond reflects the moon and ripples.
 
-The painting always fits the screen height and sits on the bottom edge, so the island stays whole at 1080p, 2K, 4K and on ultrawide monitors. Wider screens get extra clouds, and the sky widens without stretching them. With Reduce motion turned on in the app's settings, clouds and the island hold still and meteors are skipped.
+The weather changes on a cycle that runs on your computer; nothing is fetched online. Clear, windy, rainy and stormy spells each last 8 to 20 minutes and blend into the next over about a minute. Wind bends the tree and plants, blows leaves away and speeds up the clouds. Rain greys the sky, streaks down and rings the pond, and the birds, butterflies, bees and fireflies take shelter. Storms add distant lightning; the sky brightens only gently, and strikes are at least 25 seconds apart.
+
+The painting always fits the screen height and sits on the bottom edge, so the island stays whole at 1080p, 2K, 4K and on ultrawide monitors. Wider screens get extra clouds, and the sky widens without stretching them. With Reduce motion turned on in the app's settings, clouds and the island hold still, meteors are skipped, and rain and lightning are left out; rain only darkens the sky.
 
 ## Build
 
