@@ -1,0 +1,246 @@
+//! `.pdtheme` files: a theme's GPU-ready textures and compiled shaders, loaded at run time.
+//!
+//! Layout: `PDTHEME\0`, format version (u32 LE), then a gzip stream (its CRC guards the body)
+//! holding the theme id, textures with every mip level, and shader bytecode.
+//! Packs come from outside the executable, so `decode` checks every length and size.
+
+use flate2::{Compression, read::GzDecoder, write::GzEncoder};
+use std::io::{Read, Write};
+
+pub const MAGIC: &[u8; 8] = b"PDTHEME\0";
+pub const VERSION: u32 = 1;
+pub const EXTENSION: &str = "pdtheme";
+const MAX_BODY: u64 = 512 << 20;
+const MAX_SIDE: u32 = 16384;
+const MAX_NAME: usize = 64;
+const MAX_ITEMS: u32 = 64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Rgba8Srgb = 1,
+    Bc7Srgb = 2,
+}
+
+impl Format {
+    fn from_u32(value: u32) -> Option<Self> {
+        match value {
+            1 => Some(Self::Rgba8Srgb),
+            2 => Some(Self::Bc7Srgb),
+            _ => None,
+        }
+    }
+    /// Bytes per row of a level `width` pixels wide (BC7 rows are rows of 4x4 blocks).
+    pub fn row_pitch(self, width: u32) -> usize {
+        match self {
+            Self::Rgba8Srgb => width as usize * 4,
+            Self::Bc7Srgb => width.div_ceil(4) as usize * 16,
+        }
+    }
+    pub fn level_size(self, width: u32, height: u32) -> usize {
+        let rows = match self {
+            Self::Rgba8Srgb => height,
+            Self::Bc7Srgb => height.div_ceil(4),
+        };
+        self.row_pitch(width) * rows as usize
+    }
+}
+
+pub fn level_extent(size: u32, level: usize) -> u32 {
+    (size >> level).max(1)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Texture {
+    pub name: String,
+    pub format: Format,
+    pub width: u32,
+    pub height: u32,
+    /// Level 0 first; each level halves the previous one.
+    pub mips: Vec<Vec<u8>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shader {
+    pub name: String,
+    pub bytecode: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pack {
+    pub theme: String,
+    pub textures: Vec<Texture>,
+    pub shaders: Vec<Shader>,
+}
+
+impl Pack {
+    pub fn texture(&self, name: &str) -> Option<&Texture> {
+        self.textures.iter().find(|t| t.name == name)
+    }
+    pub fn shader(&self, name: &str) -> Option<&[u8]> {
+        self.shaders
+            .iter()
+            .find(|s| s.name == name)
+            .map(|s| s.bytecode.as_slice())
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>, String> {
+        let mut body = Vec::new();
+        put_name(&mut body, &self.theme)?;
+        body.extend((self.textures.len() as u32).to_le_bytes());
+        for texture in &self.textures {
+            check_texture(texture)?;
+            put_name(&mut body, &texture.name)?;
+            for value in [
+                texture.format as u32,
+                texture.width,
+                texture.height,
+                texture.mips.len() as u32,
+            ] {
+                body.extend(value.to_le_bytes());
+            }
+            for level in &texture.mips {
+                body.extend(level);
+            }
+        }
+        body.extend((self.shaders.len() as u32).to_le_bytes());
+        for shader in &self.shaders {
+            put_name(&mut body, &shader.name)?;
+            body.extend((shader.bytecode.len() as u32).to_le_bytes());
+            body.extend(&shader.bytecode);
+        }
+        let mut out = Vec::from(&MAGIC[..]);
+        out.extend(VERSION.to_le_bytes());
+        let mut encoder = GzEncoder::new(out, Compression::best());
+        encoder.write_all(&body).map_err(|e| e.to_string())?;
+        encoder.finish().map_err(|e| e.to_string())
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, String> {
+        let header = bytes.get(..12).ok_or("Not a puwdesk theme file")?;
+        if &header[..8] != MAGIC {
+            return Err("Not a puwdesk theme file".into());
+        }
+        let version = u32::from_le_bytes(header[8..12].try_into().unwrap());
+        if version != VERSION {
+            return Err(format!(
+                "Theme file version {version} is not supported (this puwdesk reads version {VERSION})"
+            ));
+        }
+        let mut body = Vec::new();
+        GzDecoder::new(&bytes[12..])
+            .take(MAX_BODY + 1)
+            .read_to_end(&mut body)
+            .map_err(|e| format!("Theme file is damaged: {e}"))?;
+        if body.len() as u64 > MAX_BODY {
+            return Err("Theme file is too large".into());
+        }
+        let mut r = Reader(&body);
+        let theme = r.name()?;
+        let mut textures = Vec::new();
+        for _ in 0..r.count()? {
+            let name = r.name()?;
+            let format = Format::from_u32(r.u32()?).ok_or("Unknown texture format")?;
+            let (width, height) = (r.u32()?, r.u32()?);
+            let levels = r.u32()? as usize;
+            if levels == 0 || levels > 15 {
+                return Err(format!("Texture {name} has an invalid mip count"));
+            }
+            let mut mips = Vec::with_capacity(levels);
+            for level in 0..levels {
+                let size = format.level_size(
+                    level_extent(width.min(MAX_SIDE), level),
+                    level_extent(height.min(MAX_SIDE), level),
+                );
+                mips.push(r.bytes(size)?.to_vec());
+            }
+            let texture = Texture {
+                name,
+                format,
+                width,
+                height,
+                mips,
+            };
+            check_texture(&texture)?;
+            textures.push(texture);
+        }
+        let mut shaders = Vec::new();
+        for _ in 0..r.count()? {
+            let name = r.name()?;
+            let size = r.u32()? as usize;
+            shaders.push(Shader {
+                name,
+                bytecode: r.bytes(size)?.to_vec(),
+            });
+        }
+        if !r.0.is_empty() {
+            return Err("Theme file has trailing data".into());
+        }
+        Ok(Self {
+            theme,
+            textures,
+            shaders,
+        })
+    }
+}
+
+fn check_texture(t: &Texture) -> Result<(), String> {
+    let bad = |what: &str| Err(format!("Texture {} {what}", t.name));
+    if t.width == 0 || t.height == 0 || t.width > MAX_SIDE || t.height > MAX_SIDE {
+        return bad("has an invalid size");
+    }
+    if t.format == Format::Bc7Srgb && (!t.width.is_multiple_of(4) || !t.height.is_multiple_of(4)) {
+        return bad("must be a multiple of 4 pixels for BC7");
+    }
+    let full = 1 + t.width.max(t.height).ilog2() as usize;
+    if t.mips.is_empty() || t.mips.len() > full {
+        return bad("has an invalid mip count");
+    }
+    for (level, data) in t.mips.iter().enumerate() {
+        let expected = t
+            .format
+            .level_size(level_extent(t.width, level), level_extent(t.height, level));
+        if data.len() != expected {
+            return bad("has a mip level of the wrong size");
+        }
+    }
+    Ok(())
+}
+
+fn put_name(out: &mut Vec<u8>, name: &str) -> Result<(), String> {
+    if name.is_empty() || name.len() > MAX_NAME {
+        return Err(format!("Invalid name {name:?}"));
+    }
+    out.extend((name.len() as u16).to_le_bytes());
+    out.extend(name.as_bytes());
+    Ok(())
+}
+
+struct Reader<'a>(&'a [u8]);
+impl<'a> Reader<'a> {
+    fn bytes(&mut self, len: usize) -> Result<&'a [u8], String> {
+        if len > self.0.len() {
+            return Err("Theme file is truncated".into());
+        }
+        let (head, tail) = self.0.split_at(len);
+        self.0 = tail;
+        Ok(head)
+    }
+    fn u32(&mut self) -> Result<u32, String> {
+        Ok(u32::from_le_bytes(self.bytes(4)?.try_into().unwrap()))
+    }
+    fn count(&mut self) -> Result<u32, String> {
+        let count = self.u32()?;
+        if count > MAX_ITEMS {
+            return Err("Theme file lists too many items".into());
+        }
+        Ok(count)
+    }
+    fn name(&mut self) -> Result<String, String> {
+        let len = u16::from_le_bytes(self.bytes(2)?.try_into().unwrap()) as usize;
+        if len == 0 || len > MAX_NAME {
+            return Err("Theme file has an invalid name".into());
+        }
+        String::from_utf8(self.bytes(len)?.to_vec())
+            .map_err(|_| "Theme file has an invalid name".into())
+    }
+}

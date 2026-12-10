@@ -29,6 +29,7 @@ pub enum TextKey {
     BrowseVideo,
     NoVideo,
     VideoFailed,
+    ThemeMissing,
 }
 
 pub fn text(key: TextKey, language: Language) -> &'static str {
@@ -42,6 +43,10 @@ pub fn text(key: TextKey, language: Language) -> &'static str {
         TextKey::NoVideo => (
             "Video phát lặp, không tiếng. Chưa chọn file.",
             "Videos loop without sound. No file selected.",
+        ),
+        TextKey::ThemeMissing => (
+            "Không nạp được theme. Cài lại puwdesk, hoặc giữ thư mục themes cạnh puwdesk.exe. Vẫn dùng được hình nền video.",
+            "Could not load the theme. Reinstall puwdesk, or keep the themes folder next to puwdesk.exe. Video wallpapers still work.",
         ),
         TextKey::VideoFailed => (
             "Không mở được video. Dùng file MP4/H.264 mà Windows hỗ trợ; kiểm tra file và codec hệ thống.",

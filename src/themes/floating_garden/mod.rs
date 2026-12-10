@@ -5,14 +5,25 @@ pub mod loot;
 pub mod scene;
 pub mod sky;
 
-pub const SHADER: &[u8] = include_bytes!("../../../assets/themes/floating-garden/scene.hlsl");
-pub const TEXTURES: [&[u8]; 8] = [
-    include_bytes!("../../../assets/themes/floating-garden/sky-day.png"),
-    include_bytes!("../../../assets/themes/floating-garden/ground.png"),
-    include_bytes!("../../../assets/themes/floating-garden/tree.png"),
-    include_bytes!("../../../assets/themes/floating-garden/clouds.png"),
-    include_bytes!("../../../assets/themes/floating-garden/garden-atlas.png"),
-    include_bytes!("../../../assets/themes/floating-garden/sky-night.png"),
-    loot::ATLAS,
-    include_bytes!("../../../assets/themes/floating-garden/sky-atlas.png"),
+/// File stem of this theme's pack in the `themes` folder next to puwdesk.exe.
+pub const PACK: &str = "floating-garden";
+/// Textures in shader register order (t0..t7); the pack stores them under these names.
+pub const TEXTURES: [&str; 8] = [
+    "sky-day",
+    "ground",
+    "tree",
+    "clouds",
+    "garden-atlas",
+    "sky-night",
+    "loot",
+    "sky-atlas",
+];
+/// Shader entry points and their targets, compiled into the pack.
+pub const SHADERS: [(&str, &str); 6] = [
+    ("vs_main", "vs_5_0"),
+    ("fs_main", "ps_5_0"),
+    ("vs_sprite", "vs_5_0"),
+    ("fs_sprite", "ps_5_0"),
+    ("vs_particle", "vs_5_0"),
+    ("fs_particle", "ps_5_0"),
 ];

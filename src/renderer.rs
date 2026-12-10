@@ -1,56 +1,20 @@
+use puwdesk::theme_pack::{self, Format, Pack, Texture};
 use puwdesk::themes::floating_garden::{
     self as theme,
     scene::{Scene, SceneUniform},
 };
 use puwdesk::{settings::Wallpaper, video::VideoPlayer};
-use std::{cell::RefCell, mem::size_of, rc::Rc};
+use std::{cell::RefCell, mem::size_of, path::PathBuf, rc::Rc};
 use windows::{
     Win32::{
         Foundation::{DXGI_STATUS_OCCLUDED, E_FAIL, E_INVALIDARG, HMODULE, HWND},
-        Graphics::{
-            Direct3D::Fxc::*, Direct3D::*, Direct3D11::*, DirectComposition::*, Dxgi::Common::*,
-            Dxgi::*,
-        },
+        Graphics::{Direct3D::*, Direct3D11::*, DirectComposition::*, Dxgi::Common::*, Dxgi::*},
     },
-    core::{Error, Interface, PCSTR, Result},
+    core::{Error, Interface, Result},
 };
 
 fn required<T>(value: Option<T>, name: &str) -> Result<T> {
     value.ok_or_else(|| Error::new(E_FAIL, format!("Direct3D did not return {name}")))
-}
-
-fn compile(entry: &[u8], target: &[u8]) -> Result<ID3DBlob> {
-    unsafe {
-        let source = theme::SHADER;
-        let mut code = None;
-        let mut errors = None;
-        if let Err(error) = D3DCompile(
-            source.as_ptr().cast(),
-            source.len(),
-            windows::core::s!("puwdesk"),
-            None,
-            None,
-            PCSTR(entry.as_ptr()),
-            PCSTR(target.as_ptr()),
-            D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3,
-            0,
-            &mut code,
-            Some(&mut errors),
-        ) {
-            let detail = errors
-                .map(|blob| {
-                    String::from_utf8_lossy(std::slice::from_raw_parts(
-                        blob.GetBufferPointer().cast(),
-                        blob.GetBufferSize().min(4096),
-                    ))
-                    .trim_end_matches('\0')
-                    .to_owned()
-                })
-                .unwrap_or_else(|| error.to_string());
-            return Err(Error::new(error.code(), detail));
-        }
-        required(code, "shader bytecode")
-    }
 }
 
 struct Program {
@@ -58,27 +22,128 @@ struct Program {
     pixel: ID3D11PixelShader,
 }
 impl Program {
-    fn new(device: &ID3D11Device, vertex: &[u8], pixel: &[u8]) -> Result<Self> {
+    fn new(device: &ID3D11Device, pack: &Pack, vertex: &str, pixel: &str) -> Result<Self> {
+        let code = |name: &str| {
+            pack.shader(name)
+                .ok_or_else(|| Error::new(E_INVALIDARG, format!("Theme pack has no shader {name}")))
+        };
         unsafe {
-            let vs = compile(vertex, b"vs_5_0\0")?;
-            let ps = compile(pixel, b"ps_5_0\0")?;
-            let mut vertex = None;
-            let mut pixel = None;
-            device.CreateVertexShader(
-                std::slice::from_raw_parts(vs.GetBufferPointer().cast(), vs.GetBufferSize()),
-                None,
-                Some(&mut vertex),
-            )?;
-            device.CreatePixelShader(
-                std::slice::from_raw_parts(ps.GetBufferPointer().cast(), ps.GetBufferSize()),
-                None,
-                Some(&mut pixel),
-            )?;
+            let mut vs = None;
+            let mut ps = None;
+            device.CreateVertexShader(code(vertex)?, None, Some(&mut vs))?;
+            device.CreatePixelShader(code(pixel)?, None, Some(&mut ps))?;
             Ok(Self {
-                vertex: required(vertex, "vertex shader")?,
-                pixel: required(pixel, "pixel shader")?,
+                vertex: required(vs, "vertex shader")?,
+                pixel: required(ps, "pixel shader")?,
             })
         }
+    }
+}
+
+/// The Floating Garden pack on the GPU: its shaders and textures in register order.
+struct ThemeGpu {
+    scene: Program,
+    particles: Program,
+    sprites: Program,
+    textures: Vec<Option<ID3D11ShaderResourceView>>,
+}
+impl ThemeGpu {
+    fn path() -> std::result::Result<PathBuf, String> {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        Ok(exe
+            .parent()
+            .ok_or("Cannot locate the puwdesk folder")?
+            .join("themes")
+            .join(format!("{}.{}", theme::PACK, theme_pack::EXTENSION)))
+    }
+    fn load(device: &ID3D11Device) -> std::result::Result<Self, String> {
+        let path = Self::path()?;
+        let bytes = std::fs::read(&path).map_err(|e| {
+            format!(
+                "{}
+{e}",
+                path.display()
+            )
+        })?;
+        let pack = Pack::decode(&bytes).map_err(|e| {
+            format!(
+                "{}
+{e}",
+                path.display()
+            )
+        })?;
+        if pack.theme != theme::PACK {
+            return Err(format!(
+                "{}
+This file holds the {} theme",
+                path.display(),
+                pack.theme
+            ));
+        }
+        Self::create(device, &pack).map_err(|e| {
+            format!(
+                "{}
+{}",
+                path.display(),
+                e.message()
+            )
+        })
+    }
+    fn create(device: &ID3D11Device, pack: &Pack) -> Result<Self> {
+        let mut textures = Vec::with_capacity(theme::TEXTURES.len());
+        for name in theme::TEXTURES {
+            let texture = pack.texture(name).ok_or_else(|| {
+                Error::new(E_INVALIDARG, format!("Theme pack has no texture {name}"))
+            })?;
+            textures.push(Some(upload(device, texture)?));
+        }
+        Ok(Self {
+            scene: Program::new(device, pack, "vs_main", "fs_main")?,
+            particles: Program::new(device, pack, "vs_particle", "fs_particle")?,
+            sprites: Program::new(device, pack, "vs_sprite", "fs_sprite")?,
+            textures,
+        })
+    }
+}
+
+fn upload(device: &ID3D11Device, texture: &Texture) -> Result<ID3D11ShaderResourceView> {
+    let initial: Vec<D3D11_SUBRESOURCE_DATA> = texture
+        .mips
+        .iter()
+        .enumerate()
+        .map(|(level, data)| D3D11_SUBRESOURCE_DATA {
+            pSysMem: data.as_ptr().cast(),
+            SysMemPitch: texture
+                .format
+                .row_pitch(theme_pack::level_extent(texture.width, level))
+                as u32,
+            SysMemSlicePitch: 0,
+        })
+        .collect();
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: texture.width,
+        Height: texture.height,
+        MipLevels: texture.mips.len() as u32,
+        ArraySize: 1,
+        Format: match texture.format {
+            Format::Rgba8Srgb => DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+            Format::Bc7Srgb => DXGI_FORMAT_BC7_UNORM_SRGB,
+        },
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: D3D11_USAGE_IMMUTABLE,
+        BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+        ..Default::default()
+    };
+    unsafe {
+        let mut resource = None;
+        device.CreateTexture2D(&desc, Some(initial.as_ptr()), Some(&mut resource))?;
+        let resource: ID3D11Texture2D = required(resource, "art texture")?;
+        let mut view = None;
+        device.CreateShaderResourceView(&resource, None, Some(&mut view))?;
+        required(view, "art view")
     }
 }
 
@@ -89,10 +154,8 @@ struct Gpu {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     composition: IDCompositionDevice,
-    scene: Program,
-    particles: Program,
-    sprites: Program,
-    textures: Vec<Option<ID3D11ShaderResourceView>>,
+    /// The theme pack, or why it could not be loaded; video wallpapers work either way.
+    theme: std::result::Result<ThemeGpu, String>,
     samplers: [Option<ID3D11SamplerState>; 2],
     blend: ID3D11BlendState,
     raster: ID3D11RasterizerState,
@@ -136,40 +199,7 @@ impl Gpu {
             let _ = multithread.SetMultithreadProtected(true);
             let dxgi: IDXGIDevice = device.cast()?;
             let composition: IDCompositionDevice = DCompositionCreateDevice(&dxgi)?;
-            let scene = Program::new(&device, b"vs_main\0", b"fs_main\0")?;
-            let particles = Program::new(&device, b"vs_particle\0", b"fs_particle\0")?;
-            let sprites = Program::new(&device, b"vs_sprite\0", b"fs_sprite\0")?;
-            let mut textures = Vec::with_capacity(theme::TEXTURES.len());
-            for bytes in theme::TEXTURES {
-                let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
-                    .map_err(|e| Error::new(E_INVALIDARG, e.to_string()))?
-                    .into_rgba8();
-                let desc = D3D11_TEXTURE2D_DESC {
-                    Width: image.width(),
-                    Height: image.height(),
-                    MipLevels: 1,
-                    ArraySize: 1,
-                    Format: DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
-                    SampleDesc: DXGI_SAMPLE_DESC {
-                        Count: 1,
-                        Quality: 0,
-                    },
-                    Usage: D3D11_USAGE_IMMUTABLE,
-                    BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
-                    ..Default::default()
-                };
-                let initial = D3D11_SUBRESOURCE_DATA {
-                    pSysMem: image.as_raw().as_ptr().cast(),
-                    SysMemPitch: image.width() * 4,
-                    SysMemSlicePitch: 0,
-                };
-                let mut texture = None;
-                device.CreateTexture2D(&desc, Some(&initial), Some(&mut texture))?;
-                let texture: ID3D11Texture2D = required(texture, "art texture")?;
-                let mut view = None;
-                device.CreateShaderResourceView(&texture, None, Some(&mut view))?;
-                textures.push(Some(required(view, "art view")?));
-            }
+            let theme = ThemeGpu::load(&device);
             // s0 clamps the painted layers; s1 mirrors horizontally so the cloud bank tiles endlessly.
             let mut samplers = [None, None];
             for (slot, address_u) in samplers
@@ -222,10 +252,7 @@ impl Gpu {
                 device,
                 context,
                 composition,
-                scene,
-                particles,
-                sprites,
-                textures,
+                theme,
                 samplers,
                 blend: required(blend, "particle blending")?,
                 raster: required(raster, "rasterizer")?,
@@ -376,8 +403,17 @@ impl Renderer {
                 }
                 return Ok(());
             }
-            let data = scene.uniform(self.width, self.height);
             let ctx = &self.gpu.context;
+            let Ok(art) = &self.gpu.theme else {
+                // Without the theme pack there is nothing to paint; keep the desktop black.
+                if let Some(target) = &self.target {
+                    ctx.ClearRenderTargetView(target, &[0., 0., 0., 1.]);
+                }
+                let status = self.swapchain.Present(1, DXGI_PRESENT(0));
+                status.ok()?;
+                return Ok(());
+            };
+            let data = scene.uniform(self.width, self.height);
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
             ctx.Map(
                 &self.uniform,
@@ -410,20 +446,20 @@ impl Renderer {
             let buffers = [Some(self.uniform.clone())];
             ctx.VSSetConstantBuffers(0, Some(&buffers));
             ctx.PSSetConstantBuffers(0, Some(&buffers));
-            ctx.PSSetShaderResources(0, Some(&self.gpu.textures));
+            ctx.PSSetShaderResources(0, Some(&art.textures));
             ctx.PSSetSamplers(0, Some(&self.gpu.samplers));
-            ctx.VSSetShader(&self.gpu.scene.vertex, None);
-            ctx.PSSetShader(&self.gpu.scene.pixel, None);
+            ctx.VSSetShader(&art.scene.vertex, None);
+            ctx.PSSetShader(&art.scene.pixel, None);
             ctx.Draw(3, 0);
             ctx.OMSetBlendState(&self.gpu.blend, None, u32::MAX);
-            ctx.VSSetShader(&self.gpu.sprites.vertex, None);
-            ctx.PSSetShader(&self.gpu.sprites.pixel, None);
+            ctx.VSSetShader(&art.sprites.vertex, None);
+            ctx.PSSetShader(&art.sprites.pixel, None);
             ctx.DrawInstanced(48, theme::habitat::SPRITE_COUNT as u32, 0, 0);
             let particle_instances = data.particle_instances();
             if particle_instances > 0 {
                 ctx.OMSetBlendState(&self.gpu.blend, None, u32::MAX);
-                ctx.VSSetShader(&self.gpu.particles.vertex, None);
-                ctx.PSSetShader(&self.gpu.particles.pixel, None);
+                ctx.VSSetShader(&art.particles.vertex, None);
+                ctx.PSSetShader(&art.particles.pixel, None);
                 ctx.DrawInstanced(6, particle_instances, 0, 0);
             }
             let status = self.swapchain.Present(1, DXGI_PRESENT(0));
@@ -433,6 +469,10 @@ impl Renderer {
             }
             Ok(())
         }
+    }
+    /// Why the theme pack could not be loaded, shown once to the user.
+    pub fn theme_error(&self) -> Option<&str> {
+        self.gpu.theme.as_ref().err().map(String::as_str)
     }
     pub fn set_wallpaper(&mut self, source: &Wallpaper, running: bool) -> Result<()> {
         if &*self.gpu.wallpaper.borrow() != source {

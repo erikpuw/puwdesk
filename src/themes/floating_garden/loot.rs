@@ -101,9 +101,10 @@ pub const NAMES: [&str; 100] = [
     "gift",
 ];
 
-pub const ATLAS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/floating-garden-loot.png"));
-const MASKS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/floating-garden-loot-mask.bin"));
-const TREE_MASK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/floating-garden-tree-mask.bin"));
+// Hit masks derived from the art by `pack-theme`, which rewrites these files when the art changes:
+// 16x16 bits per loot item, and 256x144 bits for the tree.
+const MASKS: &[u8] = include_bytes!("loot-mask.bin");
+const TREE_MASK: &[u8] = include_bytes!("tree-mask.bin");
 
 pub fn hit(kind: usize, local: [f32; 2]) -> bool {
     if kind >= NAMES.len() || !local.iter().all(|v| v.is_finite() && (0. ..1.).contains(v)) {

@@ -1,7 +1,6 @@
 use puwdesk::themes::floating_garden::{
-    TEXTURES,
     scene::Scene,
-    sky::{ATLAS_SIZE, Events, SLOTS, layers, sun_rect},
+    sky::{Events, SLOTS, layers},
 };
 use std::time::Duration;
 
@@ -9,37 +8,6 @@ fn slots(data: &[[f32; 4]; SLOTS * 2]) -> impl Iterator<Item = ([f32; 4], [f32; 
     (0..SLOTS)
         .map(|i| (data[i * 2], data[i * 2 + 1]))
         .filter(|(rect, _)| rect[2] > 0.)
-}
-
-#[test]
-fn atlas_matches_the_packed_rectangles_and_every_slot_has_art() {
-    let atlas = image::load_from_memory(TEXTURES[7]).unwrap().into_rgba8();
-    assert_eq!([atlas.width() as f32, atlas.height() as f32], ATLAS_SIZE);
-    let mut rects: Vec<[f32; 4]> = slots(&layers(0., [0., 1.], false))
-        .map(|(_, a)| a)
-        .collect();
-    rects.push(sun_rect());
-    for rect in rects {
-        assert!(
-            rect[1] >= 0. && rect[3] <= 0.5,
-            "Day art must sit in the top half"
-        );
-        let solid = (0..64)
-            .filter(|i| {
-                let x = rect[0] + (rect[2] - rect[0]) * ((i % 8) as f32 + 0.5) / 8.;
-                let y = rect[1] + (rect[3] - rect[1]) * ((i / 8) as f32 + 0.5) / 8.;
-                let column = (x * atlas.width() as f32) as u32;
-                let day = atlas
-                    .get_pixel(column, (y * atlas.height() as f32) as u32)
-                    .0[3];
-                let night = atlas
-                    .get_pixel(column, ((y + 0.5) * atlas.height() as f32) as u32)
-                    .0[3];
-                day > 60 && night > 60
-            })
-            .count();
-        assert!(solid > 3, "Empty atlas rectangle {rect:?}");
-    }
 }
 
 #[test]

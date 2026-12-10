@@ -14,6 +14,6 @@ Các mục sau được `.gitignore` bỏ qua và giữ trên máy:
 
 Quy tắc `licenses/` hiện có ngăn thêm file chưa theo dõi trong thư mục đó. Các giấy phép đã được Git theo dõi vẫn nằm trong repo và cần cho bản đóng gói.
 
-Máy build cần có `assets/themes/`; clone source công khai chưa build độc lập được. Người chạy bản portable không cần thư mục này vì tài nguyên đã nhúng vào `.exe`. Có thể trích xuất tài nguyên từ file chạy.
+Clone source công khai build và test được app. Chỉ bước đóng gói theme (`tools/pack-theme`) mới cần `assets/themes/`. Người dùng nhận gói `.pdtheme` đã nén qua bản cài hoặc zip portable; dữ liệu trong gói vẫn trích xuất được. Mask va chạm ở `src/themes/floating_garden/*.bin` là dữ liệu suy ra từ tranh (bóng 16×16 của đồ rơi, 256×144 của cây), được đưa lên repo để app build không cần tranh.
 
 Lịch sử Git của nhánh `master` đã được lọc: không commit nào chứa `assets/themes/`, `docs/assets/`, `docs/releases/` hay `docs/superpowers/`. Nhánh `backup/before-cleanup` còn giữ lịch sử cũ có các file này, nên chỉ push `master` (không dùng `git push --all`).

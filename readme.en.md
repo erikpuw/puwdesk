@@ -16,7 +16,7 @@
 Download from [Releases](../../releases/latest). There are two files:
 
 - `puwdesk-setup-v<version>-x64.exe` is the installer. It lets you pick a folder, add Start Menu and Desktop shortcuts, optionally start with Windows, and registers an uninstall entry in Settings → Apps. Installing into Program Files asks for UAC; other folders do not. Uninstalling keeps your settings in `%LOCALAPPDATA%\PuwDesk`.
-- `puwdesk-v<version>-x64.exe` is the portable build. It runs without installing.
+- `puwdesk-v<version>-x64.zip` is the portable build. Unzip it and run `puwdesk.exe`; keep the `themes` folder next to it.
 
 Requires Windows 10/11 x64 and a graphics driver with Direct3D 11 support. The Visual C++ Redistributable is not needed.
 
@@ -48,18 +48,20 @@ The painting always fits the screen height and sits on the bottom edge, so the i
 
 Requires Windows x64, Rust MSVC and the Microsoft C++ Build Tools with the Windows SDK.
 
-Theme images and shaders in `assets/themes/` are not in this repository, so a fresh clone does not build on its own. Copy that folder in before building. Release users don't need it because the assets are embedded in the `.exe`.
+The app does not embed artwork. Each theme is a `.pdtheme` pack (BC7 textures with mipmaps and compiled shaders) that the app reads from the `themes` folder next to `puwdesk.exe`. If the pack is missing, the app says so and video wallpapers keep working.
+
+A fresh clone builds and tests the app as is. Only the theme packs need the original art and shaders in `assets/themes/`, which are not in this repository. `pack-theme` writes the pack into `themes` beside the build output, so `cargo run` finds it:
 
 ```powershell
 cargo test --locked
 cargo test --locked -p puwdesk_setup
-cargo run --locked -- --preview --seconds 15
-cargo build --release --locked
+cargo run --release --locked -p puwdesk_pack
+cargo run --release --locked -- --preview --seconds 15
 ```
 
 The executable is at `target/x86_64-pc-windows-msvc/release/puwdesk.exe`. Builds link the CRT statically. Running on a freshly installed Windows machine has not been tested yet.
 
-`scripts/package.ps1` runs the tests, builds the release, checks which DLLs the executables load, and puts the portable build and the installer in `dist/`. The installer source is in `installer/`.
+`scripts/package.ps1` packs the themes, runs the tests, builds the release, checks which DLLs the executables load, and puts the portable zip and the installer in `dist/`. The installer source is in `installer/`; the theme packer is in `tools/pack-theme/`.
 
 See also the [GitHub content policy](docs/github-content.md) (Vietnamese).
 

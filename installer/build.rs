@@ -10,18 +10,53 @@ fn main() {
     let root = manifest_dir.parent().unwrap();
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
 
-    // The packaging script points PUWDESK_PAYLOAD at the verified release puwdesk.exe.
+    // The packaging script points PUWDESK_PAYLOAD at the verified release puwdesk.exe and
+    // PUWDESK_THEMES at the folder of .pdtheme packs. The payload is a gzip of entries:
+    // u32 count, then per file u16 name length, UTF-8 name, u32 size, bytes.
     println!("cargo:rerun-if-env-changed=PUWDESK_PAYLOAD");
-    let payload = env::var_os("PUWDESK_PAYLOAD").map(PathBuf::from);
+    println!("cargo:rerun-if-env-changed=PUWDESK_THEMES");
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    if let Some(exe) = env::var_os("PUWDESK_PAYLOAD").map(PathBuf::from) {
+        println!("cargo:rerun-if-changed={}", exe.display());
+        files.push((
+            "puwdesk.exe".into(),
+            fs::read(&exe).expect("read PUWDESK_PAYLOAD"),
+        ));
+    }
+    if let Some(dir) = env::var_os("PUWDESK_THEMES").map(PathBuf::from) {
+        println!("cargo:rerun-if-changed={}", dir.display());
+        let mut packs: Vec<_> = fs::read_dir(&dir)
+            .expect("read PUWDESK_THEMES")
+            .map(|entry| entry.expect("theme entry").path())
+            .filter(|path| path.extension().is_some_and(|e| e == "pdtheme"))
+            .collect();
+        packs.sort();
+        for pack in packs {
+            println!("cargo:rerun-if-changed={}", pack.display());
+            let name = pack
+                .file_name()
+                .unwrap()
+                .to_str()
+                .expect("theme file name")
+                .to_owned();
+            files.push((
+                format!("themes/{name}"),
+                fs::read(&pack).expect("read theme pack"),
+            ));
+        }
+    }
+    let mut archive = (files.len() as u32).to_le_bytes().to_vec();
+    for (name, data) in &files {
+        archive.extend((name.len() as u16).to_le_bytes());
+        archive.extend(name.as_bytes());
+        archive.extend((data.len() as u32).to_le_bytes());
+        archive.extend(data);
+    }
     let mut encoder = GzEncoder::new(
         File::create(out_dir.join("puwdesk_payload.gz")).expect("create payload file"),
         Compression::best(),
     );
-    if let Some(exe) = payload {
-        println!("cargo:rerun-if-changed={}", exe.display());
-        let bytes = fs::read(&exe).expect("read PUWDESK_PAYLOAD");
-        encoder.write_all(&bytes).expect("compress payload");
-    }
+    encoder.write_all(&archive).expect("compress payload");
     encoder.finish().expect("finalize payload");
 
     println!("cargo:rerun-if-changed=../assets/icon.png");

@@ -593,7 +593,7 @@ fn create_walls(
                 wall.renderer.as_ref().unwrap().frames
             );
             eprintln!(
-                "Surface {}x{}: {} (D3D11/DirectComposition, FXC)",
+                "Surface {}x{}: {} (D3D11/DirectComposition)",
                 client.right,
                 client.bottom,
                 wall.renderer.as_ref().unwrap().adapter_name
@@ -742,6 +742,7 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
         let mut previous_running = None;
         let mut previous_blocker: Option<String> = None;
         let mut total_frames = 0u64;
+        let mut theme_error_shown = false;
         loop {
             let mut msg: MSG = std::mem::zeroed();
             while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
@@ -869,6 +870,27 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                     video_error = Some(error.to_string());
                     break;
                 }
+            }
+            if !theme_error_shown
+                && matches!(current_settings.wallpaper, Wallpaper::Theme)
+                && let Some(error) = walls
+                    .first()
+                    .and_then(|w| w.renderer.as_ref())
+                    .and_then(|r| r.theme_error())
+            {
+                theme_error_shown = true;
+                MessageBoxW(
+                    controller.hwnd,
+                    wide(&format!(
+                        "{}
+
+{error}",
+                        text(TextKey::ThemeMissing, current_settings.language)
+                    ))
+                    .as_ptr(),
+                    wide("puwdesk").as_ptr(),
+                    MB_OK | MB_ICONERROR,
+                );
             }
             let interaction = current_settings.interaction
                 && matches!(current_settings.wallpaper, Wallpaper::Theme);

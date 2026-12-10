@@ -6,8 +6,6 @@ fn catalog_has_100_distinct_cutouts_and_safe_hit_masks() {
     let unique: std::collections::BTreeSet<_> = loot::NAMES.iter().collect();
     assert_eq!(unique.len(), 100);
     assert_eq!(loot::NAMES[35], "hao_hao");
-    let image = image::load_from_memory(loot::ATLAS).unwrap().into_rgba8();
-    assert_eq!(image.dimensions(), (1040, 1040));
     for kind in 0..100 {
         let mut opaque = 0;
         for y in 0..16 {

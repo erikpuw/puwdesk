@@ -1,14 +1,19 @@
 use image::{Rgba, RgbaImage, imageops};
 use std::{collections::VecDeque, path::Path};
 
+/// Loot atlas, per-item hit masks and the tree hit mask, all derived from the theme art.
+pub struct Loot {
+    pub atlas: RgbaImage,
+    pub masks: Vec<u8>,
+    pub tree_mask: Vec<u8>,
+}
+
 const CELL: u32 = 104;
 
-pub fn build(root: &Path, output: &Path) {
+pub fn build(art: &Path) -> Loot {
     let mut atlas = RgbaImage::new(CELL * 10, CELL * 10);
     for (sheet, name) in ["tech", "food", "daily", "toys"].iter().enumerate() {
-        let relative = format!("assets/themes/floating-garden/loot/{name}.png");
-        println!("cargo:rerun-if-changed={relative}");
-        let source = image::open(root.join(&relative))
+        let source = image::open(art.join(format!("loot/{name}.png")))
             .expect("Open loot sheet")
             .into_rgba8();
         for row in 0..5 {
@@ -52,9 +57,6 @@ pub fn build(root: &Path, output: &Path) {
             }
         }
     }
-    atlas
-        .save(output.join("floating-garden-loot.png"))
-        .expect("Write packed loot atlas");
     let mut masks = Vec::with_capacity(100 * 32);
     for kind in 0..100u32 {
         let sheet = kind / 25;
@@ -77,11 +79,7 @@ pub fn build(root: &Path, output: &Path) {
         assert!(mask.iter().any(|b| *b != 0), "Empty loot item {kind}");
         masks.extend_from_slice(&mask);
     }
-    std::fs::write(output.join("floating-garden-loot-mask.bin"), masks)
-        .expect("Write loot hit masks");
-    let relative = "assets/themes/floating-garden/tree.png";
-    println!("cargo:rerun-if-changed={relative}");
-    let tree = image::open(root.join(relative))
+    let tree = image::open(art.join("tree.png"))
         .expect("Open tree hit mask source")
         .into_rgba8();
     let tree = imageops::resize(&tree, 256, 144, imageops::FilterType::Triangle);
@@ -91,8 +89,11 @@ pub fn build(root: &Path, output: &Path) {
             mask[index / 8] |= 1 << (index % 8);
         }
     }
-    std::fs::write(output.join("floating-garden-tree-mask.bin"), mask)
-        .expect("Write tree hit mask");
+    Loot {
+        atlas,
+        masks,
+        tree_mask: mask,
+    }
 }
 
 fn trim(source: &RgbaImage) -> RgbaImage {

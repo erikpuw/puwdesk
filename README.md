@@ -16,7 +16,7 @@
 Tải ở [Releases](../../releases/latest). Có hai file:
 
 - `puwdesk-setup-v<phiên bản>-x64.exe`: trình cài đặt. Chọn được thư mục, tạo lối tắt Start Menu và Desktop, bật chạy cùng Windows nếu muốn, và thêm mục gỡ cài đặt trong Settings → Apps. Cài vào Program Files sẽ hỏi quyền UAC, cài vào thư mục khác thì không. Khi gỡ, cài đặt người dùng ở `%LOCALAPPDATA%\PuwDesk` được giữ lại.
-- `puwdesk-v<phiên bản>-x64.exe`: bản portable, chạy thẳng không cần cài.
+- `puwdesk-v<phiên bản>-x64.zip`: bản portable. Giải nén rồi chạy `puwdesk.exe`; giữ thư mục `themes` cạnh file exe.
 
 Cần Windows 10/11 x64 và card đồ họa hỗ trợ Direct3D 11. Không phải cài thêm Visual C++ Redistributable.
 
@@ -48,18 +48,20 @@ Tranh luôn vừa chiều cao màn hình và bám đáy, nên đảo không bị
 
 Cần Windows x64, Rust MSVC và Microsoft C++ Build Tools có Windows SDK.
 
-Hình và shader của theme trong `assets/themes/` không có trong repo, nên bản clone từ GitHub chưa tự build được. Cần chép thư mục này vào trước khi build. Người dùng bản phát hành không cần nó vì tài nguyên đã được nhúng vào file `.exe`.
+App không nhúng tranh. Mỗi theme là một gói `.pdtheme` (texture nén BC7 kèm mipmap và shader đã biên dịch), app đọc từ thư mục `themes` cạnh `puwdesk.exe`. Thiếu gói thì app báo lỗi, hình nền video vẫn chạy.
+
+Bản clone từ GitHub build và test được app ngay. Riêng gói theme cần tranh và shader gốc trong `assets/themes/`, phần này không có trong repo. `pack-theme` ghi gói vào `themes` cạnh file chạy nên `cargo run` thấy được luôn:
 
 ```powershell
 cargo test --locked
 cargo test --locked -p puwdesk_setup
-cargo run --locked -- --preview --seconds 15
-cargo build --release --locked
+cargo run --release --locked -p puwdesk_pack
+cargo run --release --locked -- --preview --seconds 15
 ```
 
 File chạy nằm ở `target/x86_64-pc-windows-msvc/release/puwdesk.exe`. Bản build liên kết CRT tĩnh. Chưa kiểm tra chạy trên một máy Windows cài mới hoàn toàn.
 
-`scripts/package.ps1` chạy test, build bản release, kiểm tra DLL mà file chạy cần, rồi đặt bản portable và trình cài đặt vào `dist/`. Mã nguồn trình cài đặt nằm trong `installer/`.
+`scripts/package.ps1` đóng gói theme, chạy test, build bản release, kiểm tra DLL mà file chạy cần, rồi đặt bản portable (zip) và trình cài đặt vào `dist/`. Mã nguồn trình cài đặt nằm trong `installer/`, công cụ đóng gói theme nằm trong `tools/pack-theme/`.
 
 Xem thêm [phạm vi đưa lên GitHub](docs/github-content.md).
 

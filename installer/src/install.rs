@@ -28,6 +28,7 @@ pub const APP_PUBLISHER: &str = "erikpuw";
 pub const APP_URL: &str = "https://github.com/erikpuw/puwdesk";
 pub const EXE_NAME: &str = "puwdesk.exe";
 pub const UNINSTALLER_NAME: &str = "puwdesk_uninstall.exe";
+const THEMES_DIR: &str = "themes";
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const PAYLOAD_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/puwdesk_payload.gz"));
@@ -79,7 +80,12 @@ pub fn is_elevated() -> bool {
 
 pub fn path_needs_admin(dir: &Path) -> bool {
     let lower = dir.display().to_string().to_ascii_lowercase();
-    for env_key in ["ProgramFiles", "ProgramFiles(x86)", "SystemRoot", "ProgramData"] {
+    for env_key in [
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "SystemRoot",
+        "ProgramData",
+    ] {
         if let Ok(root) = std::env::var(env_key) {
             let root_l = root.to_ascii_lowercase();
             if !root_l.is_empty() && (lower == root_l || lower.starts_with(&(root_l + "\\"))) {
@@ -132,16 +138,60 @@ pub fn desktop_shortcut_path() -> Option<PathBuf> {
         .map(|home| PathBuf::from(home).join("Desktop").join(SHORTCUT_NAME))
 }
 
-pub fn decompress_payload() -> Result<Vec<u8>, String> {
-    let mut decoder = GzDecoder::new(PAYLOAD_GZ);
-    let mut out = Vec::new();
-    decoder
-        .read_to_end(&mut out)
+/// Files carried in the installer: `puwdesk.exe` and `themes/<name>.pdtheme`, in that layout.
+pub struct PayloadFile {
+    pub path: String,
+    pub data: Vec<u8>,
+}
+
+pub fn decompress_payload() -> Result<Vec<PayloadFile>, String> {
+    let mut bytes = Vec::new();
+    GzDecoder::new(PAYLOAD_GZ)
+        .read_to_end(&mut bytes)
         .map_err(|e| format!("Decompress payload failed: {e}"))?;
-    if out.is_empty() {
-        return Err("Installer payload is empty. Build it with scripts/package.ps1.".into());
+    let files = parse_payload(&bytes)?;
+    if !files.iter().any(|f| f.path == EXE_NAME)
+        || !files.iter().any(|f| f.path.starts_with("themes/"))
+    {
+        return Err("Installer payload is incomplete. Build it with scripts/package.ps1.".into());
     }
-    Ok(out)
+    Ok(files)
+}
+
+pub fn parse_payload(mut bytes: &[u8]) -> Result<Vec<PayloadFile>, String> {
+    let mut take = |len: usize| -> Result<&[u8], String> {
+        if len > bytes.len() {
+            return Err("Installer payload is damaged".into());
+        }
+        let (head, tail) = bytes.split_at(len);
+        bytes = tail;
+        Ok(head)
+    };
+    let count = u32::from_le_bytes(take(4)?.try_into().unwrap());
+    let mut files = Vec::new();
+    for _ in 0..count {
+        let name_len = u16::from_le_bytes(take(2)?.try_into().unwrap()) as usize;
+        let path = String::from_utf8(take(name_len)?.to_vec())
+            .map_err(|_| "Installer payload is damaged".to_string())?;
+        let valid = path == EXE_NAME
+            || path.strip_prefix("themes/").is_some_and(|name| {
+                name.ends_with(".pdtheme")
+                    && !name.contains(['/', '\\', ':'])
+                    && !name.starts_with('.')
+            });
+        if !valid {
+            return Err(format!("Installer payload has an unexpected file {path}"));
+        }
+        let size = u32::from_le_bytes(take(4)?.try_into().unwrap()) as usize;
+        files.push(PayloadFile {
+            path,
+            data: take(size)?.to_vec(),
+        });
+    }
+    if !bytes.is_empty() {
+        return Err("Installer payload is damaged".into());
+    }
+    Ok(files)
 }
 
 pub fn stop_running_app() {
@@ -218,7 +268,7 @@ fn remove_startup() {
 }
 
 pub fn perform_install(opts: &InstallOptions) -> Result<PathBuf, String> {
-    let exe_bytes = decompress_payload()?;
+    let files = decompress_payload()?;
     stop_running_app();
 
     fs::create_dir_all(&opts.install_dir)
@@ -227,8 +277,16 @@ pub fn perform_install(opts: &InstallOptions) -> Result<PathBuf, String> {
     let target_exe = opts.install_dir.join(EXE_NAME);
     let uninstaller_exe = opts.install_dir.join(UNINSTALLER_NAME);
 
-    fs::write(&target_exe, &exe_bytes)
-        .map_err(|e| format!("Cannot write {EXE_NAME} (close puwdesk first): {e}"))?;
+    // Packs from an older version are replaced wholesale, so none outlive the app they fit.
+    let _ = fs::remove_dir_all(opts.install_dir.join(THEMES_DIR));
+    for file in &files {
+        let target = opts.install_dir.join(&file.path);
+        if let Some(dir) = target.parent() {
+            fs::create_dir_all(dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
+        }
+        fs::write(&target, &file.data)
+            .map_err(|e| format!("Cannot write {} (close puwdesk first): {e}", file.path))?;
+    }
     let _ = fs::write(opts.install_dir.join("LICENSE.txt"), LICENSE_TXT);
 
     if let Ok(self_exe) = std::env::current_exe() {
@@ -239,7 +297,10 @@ pub fn perform_install(opts: &InstallOptions) -> Result<PathBuf, String> {
 
     let system_wide = is_elevated() && path_needs_admin(&opts.install_dir);
     let shortcuts = [
-        (opts.create_start_menu, start_menu_shortcut_path(system_wide)),
+        (
+            opts.create_start_menu,
+            start_menu_shortcut_path(system_wide),
+        ),
         (opts.create_desktop, desktop_shortcut_path()),
     ];
     for (wanted, lnk) in shortcuts {
@@ -248,9 +309,20 @@ pub fn perform_install(opts: &InstallOptions) -> Result<PathBuf, String> {
         }
     }
 
-    let estimated_kb = ((exe_bytes.len() as u64) / 1024).max(1) as u32;
-    let reg_root = if system_wide { HKEY_LOCAL_MACHINE } else { HKEY_CURRENT_USER };
-    register_uninstall_entry(reg_root, &opts.install_dir, &target_exe, &uninstaller_exe, estimated_kb)?;
+    let estimated_kb =
+        (files.iter().map(|f| f.data.len() as u64).sum::<u64>() / 1024).max(1) as u32;
+    let reg_root = if system_wide {
+        HKEY_LOCAL_MACHINE
+    } else {
+        HKEY_CURRENT_USER
+    };
+    register_uninstall_entry(
+        reg_root,
+        &opts.install_dir,
+        &target_exe,
+        &uninstaller_exe,
+        estimated_kb,
+    )?;
 
     if opts.enable_startup {
         set_startup(&target_exe)?;
@@ -276,6 +348,7 @@ pub fn perform_uninstall(install_dir: &Path) -> Result<(), String> {
     unregister_uninstall_entry();
 
     let _ = fs::remove_file(install_dir.join(EXE_NAME));
+    let _ = fs::remove_dir_all(install_dir.join(THEMES_DIR));
     let _ = fs::remove_file(install_dir.join("LICENSE.txt"));
 
     // Remove the running uninstaller and the then-empty folder after this process exits.
@@ -395,6 +468,35 @@ mod tests {
             startup_command(Path::new(r"C:\Program Files\puwdesk\puwdesk.exe")),
             r#""C:\Program Files\puwdesk\puwdesk.exe""#
         );
+    }
+
+    fn entry(name: &str, data: &[u8]) -> Vec<u8> {
+        let mut out = (name.len() as u16).to_le_bytes().to_vec();
+        out.extend(name.as_bytes());
+        out.extend((data.len() as u32).to_le_bytes());
+        out.extend(data);
+        out
+    }
+
+    #[test]
+    fn payload_parses_exe_and_theme_packs_and_rejects_escaping_paths() {
+        let mut ok = 2u32.to_le_bytes().to_vec();
+        ok.extend(entry("puwdesk.exe", b"MZ"));
+        ok.extend(entry("themes/floating-garden.pdtheme", b"PD"));
+        let files = parse_payload(&ok).unwrap();
+        assert_eq!(files[1].path, "themes/floating-garden.pdtheme");
+        assert_eq!(files[1].data, b"PD");
+        for bad in [
+            "themes/../evil.pdtheme",
+            "themes/a\\b.pdtheme",
+            "other.exe",
+            "themes/x.dll",
+        ] {
+            let mut data = 1u32.to_le_bytes().to_vec();
+            data.extend(entry(bad, b"x"));
+            assert!(parse_payload(&data).is_err(), "{bad}");
+        }
+        assert!(parse_payload(&ok[..ok.len() - 1]).is_err());
     }
 
     #[test]

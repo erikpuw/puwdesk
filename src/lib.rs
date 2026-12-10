@@ -4,6 +4,7 @@ pub mod i18n;
 pub mod portable;
 pub mod run_state;
 pub mod settings;
+pub mod theme_pack;
 pub mod themes;
 pub mod tray_event;
 pub mod video;
