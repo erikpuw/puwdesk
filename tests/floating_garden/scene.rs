@@ -77,6 +77,8 @@ fn ambient_clock_advances_without_pointer_input() {
 #[test]
 fn click_uses_bounded_reusable_particles_and_expired_particles_disappear() {
     let mut scene = Scene::new();
+    // No wind, so no leaves appear after the click particles expire.
+    scene.set_weather(Weather::starting(1, Kind::Clear));
     for _ in 0..100 {
         scene.click([0.5, 0.5]);
     }

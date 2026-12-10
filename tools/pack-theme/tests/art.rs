@@ -78,7 +78,7 @@ fn generated_layers_have_transparent_background_and_all_atlas_cells_have_art() {
 fn waterfall_begins_at_visible_pond_outlet_and_plants_stay_on_the_bank() {
     use puwdesk::themes::floating_garden::habitat::{FLORA_COUNT, sprites};
     let ground = art("ground");
-    let data = sprites(0., 0., false, [-1.; 3], [0., 1.]);
+    let data = sprites(0., 0., false, [-1.; 3], 1, [0., 1.]);
     let source = data[15].bounds;
     let x = (source[0] * ground.width() as f32).round() as i32;
     let y = (source[1] * ground.height() as f32).round() as i32;
