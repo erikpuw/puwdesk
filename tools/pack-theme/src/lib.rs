@@ -16,6 +16,22 @@ use windows::{
 /// Smooth gradients band under BC7; these small plates stay RGBA.
 const UNCOMPRESSED: [&str; 2] = ["sky-day", "sky-night"];
 
+/// Painted layers whose cut-outs carry scattered near-transparent specks. The garden and loot
+/// atlases are skipped: the shader already thresholds their alpha.
+const DUSTY: [&str; 4] = ["ground", "tree", "clouds", "sky-atlas"];
+
+/// Alpha at or below this is cut-out dust, not part of the painting.
+const DUST: u32 = 16;
+
+/// Removes speck dust left around the cut-out edges, which shows as dotted fringes once filtered
+/// and block-compressed. Alpha is remapped rather than thresholded so soft cloud edges stay smooth.
+pub fn drop_alpha_dust(image: &mut RgbaImage) {
+    for pixel in image.pixels_mut() {
+        let alpha = pixel[3] as u32;
+        pixel[3] = (alpha.saturating_sub(DUST) * 255 / (255 - DUST)) as u8;
+    }
+}
+
 pub fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -60,6 +76,10 @@ pub fn build(art: &Path) -> Result<Built, String> {
                 mips: vec![image.into_raw()],
             }
         } else {
+            let mut image = image;
+            if DUSTY.contains(&name) {
+                drop_alpha_dust(&mut image);
+            }
             bc7_texture(name, &image)
         });
     }
