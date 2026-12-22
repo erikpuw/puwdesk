@@ -25,14 +25,40 @@ use std::{
 };
 use windows::{
     Win32::{
+        Foundation::RECT as WinRect,
+        Graphics::{
+            Direct2D::{
+                Common::{
+                    D2D_RECT_F, D2D1_ALPHA_MODE_IGNORE, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
+                },
+                D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_CAP_STYLE_ROUND,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+                D2D1_LINE_JOIN_ROUND, D2D1_RENDER_TARGET_PROPERTIES,
+                D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
+                D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory, ID2D1DCRenderTarget,
+                ID2D1Factory, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+            },
+            DirectWrite::{
+                DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+                DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER,
+                DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TRIMMING,
+                DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+                DWRITE_WORD_WRAPPING_WRAP, DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat,
+            },
+            Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+            Gdi::HDC as WinHdc,
+        },
         System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree},
         UI::Shell::{
             FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog,
             SIGDN_FILESYSPATH,
         },
     },
-    core::{HRESULT, HSTRING},
+    core::{HRESULT, HSTRING, w},
 };
+use windows_numerics::Vector2;
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::{
@@ -84,9 +110,7 @@ const PICKER_DONE: u32 = WM_APP + 40;
 const PREVIEW_READY: u32 = WM_APP + 41;
 
 // Static control styles, which windows-sys does not carry.
-const SS_CENTER: u32 = 0x1;
-const SS_RIGHT: u32 = 0x2;
-const SS_CENTERIMAGE: u32 = 0x200;
+const SS_OWNERDRAW: u32 = 0xD;
 const STYLE: u32 = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
 // Layout in pixels at 96 DPI.
 const CLIENT: (i32, i32) = (660, 440);
@@ -248,7 +272,7 @@ impl Fonts {
                 DEFAULT_CHARSET as u32,
                 OUT_DEFAULT_PRECIS as u32,
                 CLIP_DEFAULT_PRECIS as u32,
-                CLEARTYPE_QUALITY as u32,
+                ANTIALIASED_QUALITY as u32,
                 DEFAULT_PITCH as u32,
                 wide("Segoe UI").as_ptr(),
             )
@@ -274,54 +298,278 @@ unsafe fn fill(dc: HDC, rect: &RECT, color: COLORREF) {
         FillRect(dc, rect, GetStockObject(DC_BRUSH) as HBRUSH);
     }
 }
-unsafe fn frame(dc: HDC, rect: RECT, width: i32, color: COLORREF) {
-    let RECT {
-        left,
-        top,
-        right,
-        bottom,
-    } = rect;
-    for side in [
-        (left, top, right, top + width),
-        (left, bottom - width, right, bottom),
-        (left, top, left + width, bottom),
-        (right - width, top, right, bottom),
-    ] {
-        let (left, top, right, bottom) = side;
+
+fn d2d_color(color: COLORREF) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        r: (color & 0xff) as f32 / 255.0,
+        g: ((color >> 8) & 0xff) as f32 / 255.0,
+        b: ((color >> 16) & 0xff) as f32 / 255.0,
+        a: 1.0,
+    }
+}
+
+fn make_text_format(
+    dwrite: &IDWriteFactory,
+    size: f32,
+    weight: windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT,
+    wrap: bool,
+) -> windows::core::Result<IDWriteTextFormat> {
+    unsafe {
+        let format = dwrite.CreateTextFormat(
+            w!("Segoe UI"),
+            None,
+            weight,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            size,
+            w!(""),
+        )?;
+        format.SetWordWrapping(if wrap {
+            DWRITE_WORD_WRAPPING_WRAP
+        } else {
+            DWRITE_WORD_WRAPPING_NO_WRAP
+        })?;
+        format.SetParagraphAlignment(if wrap {
+            DWRITE_PARAGRAPH_ALIGNMENT_NEAR
+        } else {
+            DWRITE_PARAGRAPH_ALIGNMENT_CENTER
+        })?;
+        if !wrap {
+            let trimming = DWRITE_TRIMMING {
+                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                delimiter: 0,
+                delimiterCount: 0,
+            };
+            let _ = format.SetTrimming(&trimming, None);
+        }
+        Ok(format)
+    }
+}
+
+struct D2dUi {
+    dwrite: IDWriteFactory,
+    target: ID2D1DCRenderTarget,
+    brush: ID2D1SolidColorBrush,
+    round_stroke: ID2D1StrokeStyle,
+    body: IDWriteTextFormat,
+    small: IDWriteTextFormat,
+    small_wrap: IDWriteTextFormat,
+    heading: IDWriteTextFormat,
+    dpi: i32,
+}
+impl D2dUi {
+    fn new(dpi: i32) -> windows::core::Result<Self> {
         unsafe {
-            fill(
-                dc,
-                &RECT {
-                    left,
-                    top,
-                    right,
-                    bottom,
+            let factory: ID2D1Factory =
+                D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let props = D2D1_RENDER_TARGET_PROPERTIES {
+                r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_IGNORE,
                 },
-                color,
+                dpiX: 96.0,
+                dpiY: 96.0,
+                ..Default::default()
+            };
+            let target = factory.CreateDCRenderTarget(&props)?;
+            target.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            let brush = target.CreateSolidColorBrush(&d2d_color(TEXT), None)?;
+            let stroke_props = D2D1_STROKE_STYLE_PROPERTIES {
+                startCap: D2D1_CAP_STYLE_ROUND,
+                endCap: D2D1_CAP_STYLE_ROUND,
+                dashCap: D2D1_CAP_STYLE_ROUND,
+                lineJoin: D2D1_LINE_JOIN_ROUND,
+                miterLimit: 10.0,
+                ..Default::default()
+            };
+            let round_stroke = factory.CreateStrokeStyle(&stroke_props, None)?;
+            let scale = dpi.max(96) as f32 / 96.0;
+            let body = make_text_format(&dwrite, 14.0 * scale, DWRITE_FONT_WEIGHT_NORMAL, false)?;
+            let small = make_text_format(&dwrite, 12.0 * scale, DWRITE_FONT_WEIGHT_NORMAL, false)?;
+            let small_wrap =
+                make_text_format(&dwrite, 12.0 * scale, DWRITE_FONT_WEIGHT_NORMAL, true)?;
+            let heading =
+                make_text_format(&dwrite, 18.0 * scale, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)?;
+            Ok(Self {
+                dwrite,
+                target,
+                brush,
+                round_stroke,
+                body,
+                small,
+                small_wrap,
+                heading,
+                dpi: dpi.max(96),
+            })
+        }
+    }
+    fn set_dpi(&mut self, dpi: i32) {
+        let dpi = dpi.max(96);
+        if self.dpi == dpi {
+            return;
+        }
+        let scale = dpi as f32 / 96.0;
+        if let (Ok(body), Ok(small), Ok(small_wrap), Ok(heading)) = (
+            make_text_format(&self.dwrite, 14.0 * scale, DWRITE_FONT_WEIGHT_NORMAL, false),
+            make_text_format(&self.dwrite, 12.0 * scale, DWRITE_FONT_WEIGHT_NORMAL, false),
+            make_text_format(&self.dwrite, 12.0 * scale, DWRITE_FONT_WEIGHT_NORMAL, true),
+            make_text_format(
+                &self.dwrite,
+                18.0 * scale,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                false,
+            ),
+        ) {
+            self.body = body;
+            self.small = small;
+            self.small_wrap = small_wrap;
+            self.heading = heading;
+            self.dpi = dpi;
+        }
+    }
+    fn bind(&self, dc: HDC, rect: RECT) -> bool {
+        if rect.right <= rect.left || rect.bottom <= rect.top {
+            return false;
+        }
+        unsafe {
+            let win_rect = WinRect {
+                left: rect.left,
+                top: rect.top,
+                right: rect.right,
+                bottom: rect.bottom,
+            };
+            if self.target.BindDC(WinHdc(dc), &win_rect).is_err() {
+                return false;
+            }
+            self.target.BeginDraw();
+            true
+        }
+    }
+    fn end(&self) {
+        unsafe {
+            let _ = self.target.EndDraw(None, None);
+        }
+    }
+    fn fill_rect(&self, rect: D2D_RECT_F, color: COLORREF) {
+        unsafe {
+            self.brush.SetColor(&d2d_color(color));
+            self.target.FillRectangle(&rect, &self.brush);
+        }
+    }
+    fn fill_rounded(&self, rect: D2D_RECT_F, radius: f32, color: COLORREF) {
+        unsafe {
+            self.brush.SetColor(&d2d_color(color));
+            self.target.FillRoundedRectangle(
+                &D2D1_ROUNDED_RECT {
+                    rect,
+                    radiusX: radius,
+                    radiusY: radius,
+                },
+                &self.brush,
             );
         }
     }
+    fn stroke_rounded(&self, rect: D2D_RECT_F, radius: f32, width: f32, color: COLORREF) {
+        unsafe {
+            self.brush.SetColor(&d2d_color(color));
+            self.target.DrawRoundedRectangle(
+                &D2D1_ROUNDED_RECT {
+                    rect,
+                    radiusX: radius,
+                    radiusY: radius,
+                },
+                &self.brush,
+                width,
+                Some(&self.round_stroke),
+            );
+        }
+    }
+    fn draw_checkmark(&self, left: f32, top: f32, scale: f32, color: COLORREF) {
+        unsafe {
+            self.brush.SetColor(&d2d_color(color));
+            let p0 = Vector2 {
+                X: left + 4.5 * scale,
+                Y: top + 9.2 * scale,
+            };
+            let p1 = Vector2 {
+                X: left + 7.8 * scale,
+                Y: top + 12.6 * scale,
+            };
+            let p2 = Vector2 {
+                X: left + 13.5 * scale,
+                Y: top + 5.4 * scale,
+            };
+            let stroke = 2.0 * scale;
+            self.target
+                .DrawLine(p0, p1, &self.brush, stroke, Some(&self.round_stroke));
+            self.target
+                .DrawLine(p1, p2, &self.brush, stroke, Some(&self.round_stroke));
+        }
+    }
+    fn draw_text(
+        &self,
+        text: &[u16],
+        rect: D2D_RECT_F,
+        format: &IDWriteTextFormat,
+        align: DWRITE_TEXT_ALIGNMENT,
+        color: COLORREF,
+    ) {
+        let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+        let slice = &text[..end];
+        if slice.is_empty() {
+            return;
+        }
+        unsafe {
+            let _ = format.SetTextAlignment(align);
+            self.brush.SetColor(&d2d_color(color));
+            self.target.DrawText(
+                slice,
+                format,
+                &rect,
+                &self.brush,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL,
+            );
+        }
+    }
+    fn measure_text_width(&self, text: &[u16], format: &IDWriteTextFormat) -> f32 {
+        let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+        let slice = &text[..end];
+        if slice.is_empty() {
+            return 0.0;
+        }
+        unsafe {
+            let Ok(layout) = self.dwrite.CreateTextLayout(slice, format, 1000.0, 100.0) else {
+                return 0.0;
+            };
+            let mut metrics = std::mem::zeroed();
+            if layout.GetMetrics(&mut metrics).is_ok() {
+                metrics.width
+            } else {
+                0.0
+            }
+        }
+    }
 }
-unsafe fn label(
-    dc: HDC,
-    text: &[u16],
-    mut rect: RECT,
-    font: HFONT,
-    color: COLORREF,
-    align: DRAW_TEXT_FORMAT,
-) {
-    unsafe {
-        let old = SelectObject(dc, font);
-        SetBkMode(dc, TRANSPARENT as _);
-        SetTextColor(dc, color);
-        DrawTextW(
-            dc,
-            text.as_ptr(),
-            -1,
-            &mut rect,
-            align | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
-        );
-        SelectObject(dc, old);
+
+fn d2d_rect(r: RECT) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: r.left as f32,
+        top: r.top as f32,
+        right: r.right as f32,
+        bottom: r.bottom as f32,
+    }
+}
+
+fn inset_rect(r: D2D_RECT_F, amount: f32) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: r.left + amount,
+        top: r.top + amount,
+        right: r.right - amount,
+        bottom: r.bottom - amount,
     }
 }
 unsafe fn window_text(hwnd: HWND) -> Vec<u16> {
@@ -342,6 +590,7 @@ struct UiState {
     path: PathBuf,
     controller: HWND,
     fonts: Cell<Option<Fonts>>,
+    d2d: RefCell<Option<D2dUi>>,
     dpi: Cell<i32>,
     page: Cell<usize>,
     startup: Cell<bool>,
@@ -370,6 +619,7 @@ impl UiState {
             path,
             controller,
             fonts: Cell::new(None),
+            d2d: RefCell::new(None),
             dpi: Cell::new(96),
             page: Cell::new(VIDEO_PAGE),
             startup: Cell::new(startup),
@@ -610,7 +860,15 @@ impl UiState {
     fn layout(&self, hwnd: HWND) {
         unsafe {
             self.dpi.set(GetDpiForWindow(hwnd).max(96) as i32);
-            let fonts = Fonts::new(self.dpi.get());
+            let dpi = self.dpi.get();
+            {
+                let mut d2d = self.d2d.borrow_mut();
+                match d2d.as_mut() {
+                    Some(ui) => ui.set_dpi(dpi),
+                    None => *d2d = D2dUi::new(dpi).ok(),
+                }
+            }
+            let fonts = Fonts::new(dpi);
             let left = NAV_WIDTH + 20;
             let width = CLIENT.0 - left - 20;
             let tile = |(w, h): (i32, i32)| (w + 2 * TILE_BORDER, h + 2 * TILE_BORDER + CAPTION);
@@ -705,9 +963,6 @@ impl UiState {
         }
     }
     fn draw(&self, info: &NMCUSTOMDRAW) -> LRESULT {
-        let Some(fonts) = self.fonts.get() else {
-            return CDRF_DODEFAULT as isize;
-        };
         if info.hdr.idFrom as i32 == FILES {
             return match info.dwDrawStage {
                 CDDS_PREPAINT => {
@@ -720,7 +975,7 @@ impl UiState {
                     CDRF_NOTIFYITEMDRAW as isize
                 }
                 CDDS_ITEMPREPAINT => {
-                    self.draw_file(info, fonts);
+                    self.draw_file(info);
                     CDRF_SKIPDEFAULT as isize
                 }
                 _ => CDRF_DODEFAULT as isize,
@@ -743,15 +998,14 @@ impl UiState {
                     theme,
                     info.uItemState & CDIS_HOT != 0,
                     shows_focus(info.hdr.hwndFrom),
-                    fonts,
                 );
             }
         } else {
-            unsafe { self.draw_button(id, info, fonts) }
+            unsafe { self.draw_button(id, info) }
         }
         CDRF_SKIPDEFAULT as isize
     }
-    unsafe fn draw_button(&self, id: i32, info: &NMCUSTOMDRAW, fonts: Fonts) {
+    unsafe fn draw_button(&self, id: i32, info: &NMCUSTOMDRAW) {
         unsafe {
             let (dc, rect) = (info.hdc, info.rc);
             let control = info.hdr.hwndFrom;
@@ -759,30 +1013,53 @@ impl UiState {
             let hot = is(CDIS_HOT) || is(CDIS_SELECTED);
             let checked = SendMessageW(control, BM_GETCHECK, 0, 0) == BST_CHECKED as isize;
             let words = window_text(control);
-            let one = self.scale(1).max(1);
+            let scale = self.dpi.get() as f32 / 96.0;
+            let d2d_ref = self.d2d.borrow();
+            let Some(d2d) = d2d_ref.as_ref() else {
+                return;
+            };
+            if !d2d.bind(dc, rect) {
+                return;
+            }
+            let r = D2D_RECT_F {
+                left: 0.0,
+                top: 0.0,
+                right: (rect.right - rect.left) as f32,
+                bottom: (rect.bottom - rect.top) as f32,
+            };
             if NAV.iter().any(|(nav, _)| *nav == id) {
-                let (back, ink) = match (checked, hot) {
-                    (true, _) => (NAV_SELECTED, ACCENT_LIGHT),
-                    (false, true) => (SURFACE, TEXT),
-                    _ => (NAV_BACKGROUND, TEXT),
+                d2d.fill_rect(r, NAV_BACKGROUND);
+                let (pill, ink) = match (checked, hot) {
+                    (true, _) => (Some(NAV_SELECTED), ACCENT_LIGHT),
+                    (false, true) => (Some(SURFACE), TEXT),
+                    _ => (None, TEXT),
                 };
-                fill(dc, &rect, back);
-                let inner = RECT {
-                    left: rect.left + self.scale(12),
-                    ..rect
+                if let Some(back) = pill {
+                    let pr = D2D_RECT_F {
+                        left: 6.0 * scale,
+                        top: 2.0 * scale,
+                        right: r.right - 6.0 * scale,
+                        bottom: r.bottom - 2.0 * scale,
+                    };
+                    d2d.fill_rounded(pr, 6.0 * scale, back);
+                }
+                let inner = D2D_RECT_F {
+                    left: 12.0 * scale,
+                    right: r.right - 8.0 * scale,
+                    ..r
                 };
-                label(dc, &words, inner, fonts.body, ink, DT_LEFT);
+                d2d.draw_text(&words, inner, &d2d.body, DWRITE_TEXT_ALIGNMENT_LEADING, ink);
             } else if matches!(id, INTERACTION | REDUCED | STARTUP) {
-                fill(dc, &rect, BACKGROUND);
-                let side = self.scale(18);
+                d2d.fill_rect(r, BACKGROUND);
+                let side = 18.0 * scale;
                 let right = id == STARTUP;
                 let left = if right {
-                    rect.right - side - 2 * one
+                    r.right - side - 2.0 * scale
                 } else {
-                    rect.left + 2 * one
+                    2.0 * scale
                 };
-                let top = (rect.top + rect.bottom - side) / 2;
-                let square = RECT {
+                let top = (r.bottom - side) * 0.5;
+                let square = D2D_RECT_F {
                     left,
                     top,
                     right: left + side,
@@ -794,32 +1071,29 @@ impl UiState {
                     (false, true) => HOVER,
                     _ => SURFACE,
                 };
-                fill(dc, &square, back);
-                frame(dc, square, one, if checked { ACCENT_LIGHT } else { MUTED });
+                d2d.fill_rounded(square, 4.0 * scale, back);
+                d2d.stroke_rounded(
+                    inset_rect(square, 0.5 * scale),
+                    4.0 * scale,
+                    1.0 * scale,
+                    if checked { ACCENT_LIGHT } else { MUTED },
+                );
                 if checked {
-                    let pen = CreatePen(PS_SOLID, self.scale(2), WHITE);
-                    let old = SelectObject(dc, pen);
-                    let points = [(4, 9), (8, 13), (14, 5)].map(|(x, y)| POINT {
-                        x: left + self.scale(x),
-                        y: top + self.scale(y),
-                    });
-                    Polyline(dc, points.as_ptr(), points.len() as i32);
-                    SelectObject(dc, old);
-                    DeleteObject(pen);
+                    d2d.draw_checkmark(left, top, scale, WHITE);
                 }
                 let inner = if right {
-                    RECT {
-                        right: left - self.scale(10),
-                        ..rect
+                    D2D_RECT_F {
+                        right: left - 10.0 * scale,
+                        ..r
                     }
                 } else {
-                    RECT {
-                        left: left + side + self.scale(10),
-                        ..rect
+                    D2D_RECT_F {
+                        left: left + side + 10.0 * scale,
+                        ..r
                     }
                 };
                 let ink = if is(CDIS_DISABLED) { MUTED } else { TEXT };
-                label(dc, &words, inner, fonts.body, ink, DT_LEFT);
+                d2d.draw_text(&words, inner, &d2d.body, DWRITE_TEXT_ALIGNMENT_LEADING, ink);
             } else {
                 let disabled = is(CDIS_DISABLED);
                 let (back, ink, edge) = match (id == ADD && !disabled, hot) {
@@ -829,16 +1103,55 @@ impl UiState {
                     (false, true) => (HOVER, TEXT, LINE),
                     _ => (SURFACE, TEXT, LINE),
                 };
-                fill(dc, &rect, back);
-                frame(dc, rect, one, edge);
-                label(dc, &words, rect, fonts.body, ink, DT_CENTER);
+                d2d.fill_rect(r, BACKGROUND);
+                let btn = inset_rect(r, 0.5 * scale);
+                d2d.fill_rounded(btn, 6.0 * scale, back);
+                d2d.stroke_rounded(btn, 6.0 * scale, 1.0 * scale, edge);
+                d2d.draw_text(&words, r, &d2d.body, DWRITE_TEXT_ALIGNMENT_CENTER, ink);
             }
             if shows_focus(control) {
-                frame(dc, rect, 2 * one, TEXT);
+                d2d.stroke_rounded(inset_rect(r, 1.0 * scale), 6.0 * scale, 1.5 * scale, TEXT);
             }
+            d2d.end();
         }
     }
-    fn draw_file(&self, info: &NMCUSTOMDRAW, fonts: Fonts) {
+    fn draw_static(&self, item: &DRAWITEMSTRUCT) {
+        let id = item.CtlID as i32;
+        let words = unsafe { window_text(item.hwndItem) };
+        let d2d_ref = self.d2d.borrow();
+        let Some(d2d) = d2d_ref.as_ref() else {
+            return;
+        };
+        if !d2d.bind(item.hDC, item.rcItem) {
+            return;
+        }
+        let r = D2D_RECT_F {
+            left: 0.0,
+            top: 0.0,
+            right: (item.rcItem.right - item.rcItem.left) as f32,
+            bottom: (item.rcItem.bottom - item.rcItem.top) as f32,
+        };
+        d2d.fill_rect(r, BACKGROUND);
+        match id {
+            HEADING => d2d.draw_text(&words, r, &d2d.heading, DWRITE_TEXT_ALIGNMENT_LEADING, TEXT),
+            LANG_LABEL => d2d.draw_text(&words, r, &d2d.body, DWRITE_TEXT_ALIGNMENT_LEADING, TEXT),
+            FIT_LABEL => d2d.draw_text(&words, r, &d2d.body, DWRITE_TEXT_ALIGNMENT_TRAILING, TEXT),
+            HINT => d2d.draw_text(
+                &words,
+                r,
+                &d2d.small_wrap,
+                DWRITE_TEXT_ALIGNMENT_LEADING,
+                MUTED,
+            ),
+            EMPTY => d2d.draw_text(&words, r, &d2d.body, DWRITE_TEXT_ALIGNMENT_CENTER, MUTED),
+            VERSION => {
+                d2d.draw_text(&words, r, &d2d.small, DWRITE_TEXT_ALIGNMENT_TRAILING, MUTED)
+            }
+            _ => {}
+        }
+        d2d.end();
+    }
+    fn draw_file(&self, info: &NMCUSTOMDRAW) {
         let list = info.hdr.hwndFrom;
         let index = info.dwItemSpec;
         let Some(path) = self.listed.borrow().get(index).cloned() else {
@@ -873,7 +1186,6 @@ impl UiState {
                 in_use,
                 info.uItemState & CDIS_HOT != 0 || states & LVIS_SELECTED != 0,
                 states & LVIS_FOCUSED != 0 && shows_focus(list),
-                fonts,
             );
         }
     }
@@ -889,17 +1201,22 @@ impl UiState {
         in_use: bool,
         highlighted: bool,
         focused: bool,
-        fonts: Fonts,
     ) {
         unsafe {
             let (w, h) = self.scaled(size);
             let border = self.scale(TILE_BORDER);
-            let one = self.scale(1).max(1);
+            let scale = self.dpi.get() as f32 / 96.0;
             let outer = RECT {
                 left: x,
                 top: y,
                 right: x + w + 2 * border,
                 bottom: y + h + 2 * border,
+            };
+            let total = RECT {
+                left: x,
+                top: y,
+                right: outer.right,
+                bottom: outer.bottom + self.scale(CAPTION - 2),
             };
             let picture = RECT {
                 left: x + border,
@@ -907,68 +1224,92 @@ impl UiState {
                 right: x + border + w,
                 bottom: y + border + h,
             };
+            fill(dc, &total, BACKGROUND);
             let language = self.settings.borrow().language;
             let previews = self.previews.borrow();
-            match preview.and_then(|path| previews.get(path)) {
-                Some(Preview::Image(bitmap)) => {
-                    let memory = CreateCompatibleDC(dc);
-                    let old = SelectObject(memory, bitmap.handle());
-                    BitBlt(dc, picture.left, picture.top, w, h, memory, 0, 0, SRCCOPY);
-                    SelectObject(memory, old);
-                    DeleteDC(memory);
-                }
-                state => {
-                    fill(dc, &picture, SURFACE);
-                    let key = match state {
-                        Some(Preview::Missing) if size == FILE_TILE => Some(TextKey::FileMissing),
-                        Some(_) => Some(TextKey::NoPreview),
-                        None => None,
-                    };
-                    if let Some(key) = key {
-                        let words = wide(text(key, language));
-                        label(dc, &words, picture, fonts.small, MUTED, DT_CENTER);
-                    }
+            let state = preview.and_then(|path| previews.get(path));
+            let has_image = matches!(state, Some(Preview::Image(_)));
+            if let Some(Preview::Image(bitmap)) = state {
+                let memory = CreateCompatibleDC(dc);
+                let old = SelectObject(memory, bitmap.handle());
+                BitBlt(dc, picture.left, picture.top, w, h, memory, 0, 0, SRCCOPY);
+                SelectObject(memory, old);
+                DeleteDC(memory);
+            }
+            let d2d_ref = self.d2d.borrow();
+            let Some(d2d) = d2d_ref.as_ref() else {
+                return;
+            };
+            if !d2d.bind(dc, total) {
+                return;
+            }
+            let pic_r = D2D_RECT_F {
+                left: (picture.left - total.left) as f32,
+                top: (picture.top - total.top) as f32,
+                right: (picture.right - total.left) as f32,
+                bottom: (picture.bottom - total.top) as f32,
+            };
+            let outer_r = D2D_RECT_F {
+                left: 0.0,
+                top: 0.0,
+                right: (outer.right - total.left) as f32,
+                bottom: (outer.bottom - total.top) as f32,
+            };
+            if !has_image {
+                d2d.fill_rounded(pic_r, 4.0 * scale, SURFACE);
+                let key = match state {
+                    Some(Preview::Missing) if size == FILE_TILE => Some(TextKey::FileMissing),
+                    Some(_) => Some(TextKey::NoPreview),
+                    None => None,
+                };
+                if let Some(key) = key {
+                    let words = wide(text(key, language));
+                    d2d.draw_text(&words, pic_r, &d2d.small, DWRITE_TEXT_ALIGNMENT_CENTER, MUTED);
                 }
             }
             if in_use {
-                frame(dc, outer, border, ACCENT_LIGHT);
+                let bw = border as f32;
+                d2d.stroke_rounded(inset_rect(outer_r, bw * 0.5), 6.0 * scale, bw, ACCENT_LIGHT);
                 let words = wide(text(TextKey::InUse, language));
-                let mut tag = RECT {
-                    left: 0,
-                    top: 0,
-                    right: 0,
-                    bottom: 0,
+                let tw = d2d.measure_text_width(&words, &d2d.small);
+                let tag = D2D_RECT_F {
+                    left: pic_r.left + 4.0 * scale,
+                    top: pic_r.bottom - (4.0 + 18.0) * scale,
+                    right: pic_r.left + (4.0 + 12.0) * scale + tw,
+                    bottom: pic_r.bottom - 4.0 * scale,
                 };
-                let old = SelectObject(dc, fonts.small);
-                DrawTextW(
-                    dc,
-                    words.as_ptr(),
-                    -1,
-                    &mut tag,
-                    DT_CALCRECT | DT_SINGLELINE,
-                );
-                SelectObject(dc, old);
-                let tag = RECT {
-                    left: picture.left + self.scale(4),
-                    top: picture.bottom - self.scale(4 + 18),
-                    right: picture.left + self.scale(4 + 12) + tag.right,
-                    bottom: picture.bottom - self.scale(4),
-                };
-                fill(dc, &tag, ACCENT);
-                label(dc, &words, tag, fonts.small, WHITE, DT_CENTER);
+                d2d.fill_rounded(tag, 4.0 * scale, ACCENT);
+                d2d.draw_text(&words, tag, &d2d.small, DWRITE_TEXT_ALIGNMENT_CENTER, WHITE);
             } else if highlighted {
-                frame(dc, outer, 2 * one, MUTED);
+                d2d.stroke_rounded(
+                    inset_rect(outer_r, 1.0 * scale),
+                    6.0 * scale,
+                    2.0 * scale,
+                    MUTED,
+                );
             }
             if focused {
-                frame(dc, picture, 2 * one, WHITE);
+                d2d.stroke_rounded(
+                    inset_rect(pic_r, 1.0 * scale),
+                    4.0 * scale,
+                    2.0 * scale,
+                    WHITE,
+                );
             }
-            let caption = RECT {
-                left: picture.left,
-                top: outer.bottom,
-                right: picture.right,
-                bottom: outer.bottom + self.scale(CAPTION - 2),
+            let caption = D2D_RECT_F {
+                left: pic_r.left,
+                top: outer_r.bottom,
+                right: pic_r.right,
+                bottom: (total.bottom - total.top) as f32,
             };
-            label(dc, &wide(name), caption, fonts.small, TEXT, DT_LEFT);
+            d2d.draw_text(
+                &wide(name),
+                caption,
+                &d2d.small,
+                DWRITE_TEXT_ALIGNMENT_LEADING,
+                TEXT,
+            );
+            d2d.end();
         }
     }
     fn changed(&self, hwnd: HWND, id: i32) {
@@ -1316,17 +1657,47 @@ unsafe extern "system" fn scroll_procedure(hwnd: HWND, msg: u32, w: WPARAM, l: L
                 let dc = BeginPaint(hwnd, &mut paint);
                 let mut rect: RECT = std::mem::zeroed();
                 GetClientRect(hwnd, &mut rect);
-                fill(dc, &rect, BACKGROUND);
-                if let Some((thumb, _)) = list_thumb(hwnd) {
-                    let inset = rect.right / 5;
-                    let bar = RECT {
-                        left: inset,
-                        top: thumb.top,
-                        right: rect.right - inset,
-                        bottom: thumb.top + thumb.height,
-                    };
-                    let dragging = GetCapture() == hwnd;
-                    fill(dc, &bar, if dragging { MUTED } else { LINE });
+                let thumb = list_thumb(hwnd);
+                let data = GetWindowLongPtrW(GetParent(hwnd), GWLP_USERDATA) as *const UiState;
+                let drew_d2d = if !data.is_null() {
+                    let d2d_ref = (*data).d2d.borrow();
+                    if let Some(d2d) = d2d_ref.as_ref()
+                        && d2d.bind(dc, rect)
+                    {
+                        d2d.fill_rect(d2d_rect(rect), BACKGROUND);
+                        if let Some((thumb, _)) = thumb {
+                            let inset = rect.right as f32 / 5.0;
+                            let bar = D2D_RECT_F {
+                                left: inset,
+                                top: thumb.top as f32,
+                                right: rect.right as f32 - inset,
+                                bottom: (thumb.top + thumb.height) as f32,
+                            };
+                            let radius = (bar.right - bar.left) * 0.5;
+                            let dragging = GetCapture() == hwnd;
+                            d2d.fill_rounded(bar, radius, if dragging { MUTED } else { LINE });
+                        }
+                        d2d.end();
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                if !drew_d2d {
+                    fill(dc, &rect, BACKGROUND);
+                    if let Some((thumb, _)) = thumb {
+                        let inset = rect.right / 5;
+                        let bar = RECT {
+                            left: inset,
+                            top: thumb.top,
+                            right: rect.right - inset,
+                            bottom: thumb.top + thumb.height,
+                        };
+                        let dragging = GetCapture() == hwnd;
+                        fill(dc, &bar, if dragging { MUTED } else { LINE });
+                    }
                 }
                 EndPaint(hwnd, &paint);
                 return 0;
@@ -1472,6 +1843,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
             0
         }
         WM_NOTIFY if !data.is_null() => unsafe { (*data).notify(hwnd, l) },
+        WM_DRAWITEM if !data.is_null() => {
+            unsafe {
+                let item = &*(l as *const DRAWITEMSTRUCT);
+                (*data).draw_static(item);
+            }
+            1
+        }
         WM_ERASEBKGND if !data.is_null() => {
             unsafe {
                 (*data).erase(hwnd, w as HDC);
@@ -1595,14 +1973,33 @@ impl SettingsWindow {
                 bottom: CLIENT.1 * dpi as i32 / 96,
             };
             AdjustWindowRectExForDpi(&mut bounds, STYLE, 0, WS_EX_CONTROLPARENT, dpi);
+            let ww = bounds.right - bounds.left;
+            let wh = bounds.bottom - bounds.top;
+            let mut cursor = POINT { x: 0, y: 0 };
+            let monitor = if GetCursorPos(&mut cursor) != 0 {
+                MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY)
+            } else {
+                MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY)
+            };
+            let mut info: MONITORINFO = std::mem::zeroed();
+            info.cbSize = size_of::<MONITORINFO>() as u32;
+            let (x, y) = if GetMonitorInfoW(monitor, &mut info) != 0 {
+                let w = info.rcWork;
+                (
+                    w.left + ((w.right - w.left) - ww) / 2,
+                    w.top + ((w.bottom - w.top) - wh) / 2,
+                )
+            } else {
+                (0, 0)
+            };
             SetWindowPos(
                 hwnd,
                 null_mut(),
-                0,
-                0,
-                bounds.right - bounds.left,
-                bounds.bottom - bounds.top,
-                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+                x,
+                y,
+                ww,
+                wh,
+                SWP_NOZORDER | SWP_NOACTIVATE,
             );
             let startup = puwdesk::autostart::enabled();
             let enabled = startup.as_ref().copied().unwrap_or(false);
@@ -1623,8 +2020,8 @@ impl SettingsWindow {
                 (NAV[1].0, "BUTTON", nav),
                 (NAV[2].0, "BUTTON", nav),
                 (NAV[3].0, "BUTTON", nav),
-                (HEADING, "STATIC", WS_GROUP),
-                (FIT_LABEL, "STATIC", SS_RIGHT | SS_CENTERIMAGE),
+                (HEADING, "STATIC", WS_GROUP | SS_OWNERDRAW),
+                (FIT_LABEL, "STATIC", SS_OWNERDRAW),
                 (
                     FIT,
                     "COMBOBOX",
@@ -1641,23 +2038,23 @@ impl SettingsWindow {
                         | WS_CLIPSIBLINGS,
                 ),
                 (SCROLL, "PuwDesk.Scroll", 0),
-                (EMPTY, "STATIC", SS_CENTER | SS_CENTERIMAGE),
+                (EMPTY, "STATIC", SS_OWNERDRAW),
                 (ADD, "BUTTON", push),
                 (ADD_FOLDER, "BUTTON", push),
                 (REMOVE, "BUTTON", push),
                 (THEME, "BUTTON", push),
                 (INTERACTION, "BUTTON", check),
                 (REDUCED, "BUTTON", check),
-                (LANG_LABEL, "STATIC", 0),
+                (LANG_LABEL, "STATIC", SS_OWNERDRAW),
                 (
                     LANG,
                     "COMBOBOX",
                     CBS_DROPDOWNLIST as u32 | WS_TABSTOP | WS_VSCROLL,
                 ),
                 (STARTUP, "BUTTON", check),
-                (HINT, "STATIC", 0),
+                (HINT, "STATIC", SS_OWNERDRAW),
                 (EXIT, "BUTTON", push),
-                (VERSION, "STATIC", SS_RIGHT),
+                (VERSION, "STATIC", SS_OWNERDRAW),
             ] {
                 if CreateWindowExW(
                     0,

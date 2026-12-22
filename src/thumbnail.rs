@@ -119,6 +119,7 @@ fn shell_image(path: &std::path::Path, (width, height): (i32, i32)) -> Option<Bi
         let target = Bitmap(CreateCompatibleBitmap(screen, width, height));
         let (old_from, old_to) = (SelectObject(from, source.0), SelectObject(to, target.0));
         SetStretchBltMode(to, HALFTONE);
+        SetBrushOrgEx(to, 0, 0, null_mut());
         let drawn = StretchBlt(to, 0, 0, width, height, from, x, y, w, h, SRCCOPY);
         SelectObject(from, old_from);
         SelectObject(to, old_to);
