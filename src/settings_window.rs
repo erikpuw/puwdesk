@@ -483,7 +483,7 @@ impl UiState {
                 (NAV[1].0, 8, 52, NAV_WIDTH - 16, 36),
                 (NAV[2].0, 8, 92, NAV_WIDTH - 16, 36),
                 (HEADING, left, 14, width, 26),
-                (VIDEOS, left - 8, 50, CLIENT.0 - left + 4, 326),
+                (VIDEOS, left - 8, 46, CLIENT.0 - left + 4, 338),
                 (EMPTY, left, 50, width, 326),
                 (ADD, left, 392, 130, 32),
                 (REMOVE, left + 138, 392, 160, 32),
@@ -521,7 +521,8 @@ impl UiState {
             if old != 0 {
                 ImageList_Destroy(old as HIMAGELIST);
             }
-            let (cell_w, cell_h) = self.scaled((VIDEO_TILE.0 + 12, VIDEO_TILE.1 + CAPTION + 14));
+            // Three whole rows fit the list; more videos scroll vertically.
+            let (cell_w, cell_h) = self.scaled((VIDEO_TILE.0 + 12, VIDEO_TILE.1 + CAPTION + 7));
             SendMessageW(
                 list,
                 LVM_SETICONSPACING,
