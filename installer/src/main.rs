@@ -5,7 +5,7 @@ mod shortcut;
 
 use install::{
     default_install_dir, is_elevated, launch_installed_app, needs_elevation, perform_install,
-    perform_uninstall, relaunch_elevated, InstallOptions, APP_NAME, APP_VERSION,
+    perform_uninstall, relaunch_elevated, remove_uninstaller, InstallOptions, APP_NAME, APP_VERSION,
 };
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -1337,7 +1337,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         WM_DESTROY => {
             APP.with(|a| {
                 if let Ok(mut guard) = a.try_borrow_mut() {
-                    guard.take();
+                    if let Some(app) = guard.take() {
+                        if app.mode == Mode::Uninstall && app.status == Status::Done {
+                            remove_uninstaller(&app.install_dir);
+                        }
+                    }
                 }
             });
             unsafe { PostQuitMessage(0) };

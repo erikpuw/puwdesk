@@ -351,7 +351,12 @@ pub fn perform_uninstall(install_dir: &Path) -> Result<(), String> {
     let _ = fs::remove_dir_all(install_dir.join(THEMES_DIR));
     let _ = fs::remove_file(install_dir.join("LICENSE.txt"));
 
-    // Remove the running uninstaller and the then-empty folder after this process exits.
+    Ok(())
+}
+
+/// Deletes the uninstaller and the then-empty folder. Call right before this process exits, because Windows
+/// keeps a running program's file.
+pub fn remove_uninstaller(install_dir: &Path) {
     let uninstaller = install_dir.join(UNINSTALLER_NAME);
     if uninstaller.exists() {
         let cmd = format!(
@@ -360,13 +365,14 @@ pub fn perform_uninstall(install_dir: &Path) -> Result<(), String> {
             install_dir.display()
         );
         let _ = Command::new("cmd.exe")
-            .args(["/c", &cmd])
+            // `args` would escape the quotes around the paths in a way cmd.exe does not understand.
+            .raw_arg(format!("/c {cmd}"))
+            .current_dir(std::env::temp_dir())
             .creation_flags(CREATE_NO_WINDOW)
             .spawn();
     } else {
         let _ = fs::remove_dir(install_dir);
     }
-    Ok(())
 }
 
 pub fn launch_installed_app(exe_path: &Path) {
@@ -461,6 +467,22 @@ fn unregister_uninstall_entry() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removing_the_uninstaller_leaves_no_folder_behind() {
+        let dir = std::env::temp_dir().join(format!("puwdesk gỡ thử {}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(UNINSTALLER_NAME), b"test").unwrap();
+        remove_uninstaller(&dir);
+        for _ in 0..80 {
+            if !dir.exists() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        fs::remove_dir_all(&dir).unwrap();
+        panic!("The cleanup command did not delete the uninstaller");
+    }
 
     #[test]
     fn startup_command_is_quoted_like_the_app_writes_it() {
