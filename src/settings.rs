@@ -53,6 +53,14 @@ impl Media {
     }
 }
 
+impl Wallpaper {
+    /// The theme is a small game drawn by shaders, so it runs on the high-performance GPU (a discrete card when
+    /// there is one); a video is decoded by fixed-function hardware and stays on the power-saving GPU.
+    pub fn wants_fast_gpu(&self) -> bool {
+        matches!(self, Wallpaper::Theme)
+    }
+}
+
 pub fn validate_file(media: Media, path: &Path) -> Result<(), SettingsError> {
     if !path.is_absolute()
         || !path.extension().is_some_and(|e| {

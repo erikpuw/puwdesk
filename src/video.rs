@@ -66,6 +66,7 @@ pub struct VideoPlayer {
     error: Arc<AtomicI32>,
     timestamp: Option<i64>,
     running: bool,
+    pending_seek: Option<f64>,
     _foundation: Foundation,
 }
 impl VideoPlayer {
@@ -102,6 +103,7 @@ impl VideoPlayer {
                 error,
                 timestamp: None,
                 running: false,
+                pending_seek: None,
                 _foundation: foundation,
             };
             player.engine.SetMuted(true)?;
@@ -112,6 +114,15 @@ impl VideoPlayer {
             player.engine.SetSource(&BSTR::from_wide(&path))?;
             player.engine.Load()?;
             Ok(player)
+        }
+    }
+    pub fn position(&self) -> Option<f64> {
+        let t = unsafe { self.engine.GetCurrentTime() };
+        (t.is_finite() && t > 0.0).then_some(t)
+    }
+    pub fn seek_on_ready(&mut self, seconds: f64) {
+        if seconds.is_finite() && seconds > 0.0 {
+            self.pending_seek = Some(seconds);
         }
     }
     pub fn set_running(&mut self, running: bool) -> Result<()> {
@@ -136,6 +147,12 @@ impl VideoPlayer {
             ));
         }
         unsafe {
+            if let Some(target) = self.pending_seek
+                && self.engine.GetReadyState() >= MF_MEDIA_ENGINE_READY_HAVE_METADATA.0 as u16
+            {
+                let _ = self.engine.SetCurrentTime(target);
+                self.pending_seek = None;
+            }
             let mut timestamp = 0;
             // Preserve S_FALSE: the generated wrapper treats it as Ok(0), which is also a valid timestamp.
             let result = (Interface::vtable(&self.engine).OnVideoStreamTick)(

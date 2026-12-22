@@ -9,6 +9,20 @@ pub fn should_animate(inputs: RunInputs) -> bool {
     !inputs.visible_app && !inputs.session_locked && inputs.display_active
 }
 
+pub fn notification_blocks_desktop(state: i32) -> bool {
+    use windows_sys::Win32::UI::Shell::{
+        QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+    };
+    matches!(
+        state,
+        QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE
+    )
+}
+
+pub fn needs_live_renderer(running: bool, is_still_image: bool) -> bool {
+    running && !is_still_image
+}
+
 pub struct WindowState {
     pub visible: bool,
     pub minimized: bool,

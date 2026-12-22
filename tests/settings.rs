@@ -269,3 +269,14 @@ fn application_title_is_only_puwdesk_in_both_languages() {
     assert_eq!(text(TextKey::Title, Language::Vi), "puwdesk");
     assert_eq!(text(TextKey::Title, Language::En), "puwdesk");
 }
+
+#[test]
+fn the_theme_asks_for_the_fast_gpu_and_a_video_for_the_power_saving_one() {
+    assert!(Wallpaper::Theme.wants_fast_gpu());
+    assert!(
+        !Wallpaper::Video {
+            path: "clip.mp4".into()
+        }
+        .wants_fast_gpu()
+    );
+}

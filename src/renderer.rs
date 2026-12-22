@@ -1,13 +1,9 @@
-use crate::picture;
 use puwdesk::theme_pack::{self, Format, Pack, Texture};
 use puwdesk::themes::floating_garden::{
     self as theme,
     scene::{Scene, SceneUniform},
 };
-use puwdesk::{
-    settings::{PictureFit, Wallpaper},
-    video::VideoPlayer,
-};
+use puwdesk::{settings::Wallpaper, video::VideoPlayer};
 use std::{cell::RefCell, mem::size_of, rc::Rc};
 use windows::{
     Win32::{
@@ -16,6 +12,8 @@ use windows::{
     },
     core::{Error, Interface, Result},
 };
+
+const WALLPAPER_GPU_PRIORITY: i32 = -7;
 
 fn required<T>(value: Option<T>, name: &str) -> Result<T> {
     value.ok_or_else(|| Error::new(E_FAIL, format!("Direct3D did not return {name}")))
@@ -150,19 +148,26 @@ struct Gpu {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     composition: IDCompositionDevice,
-    /// The theme pack, or why it could not be loaded; video and picture wallpapers work either way.
-    theme: std::result::Result<ThemeGpu, String>,
+    /// The theme pack is loaded lazily only when Theme wallpaper is active.
+    theme: RefCell<Option<ThemeGpu>>,
+    theme_error: RefCell<Option<String>>,
     samplers: [Option<ID3D11SamplerState>; 2],
     blend: ID3D11BlendState,
     raster: ID3D11RasterizerState,
     name: String,
+    fast: bool,
 }
 impl Gpu {
-    fn new() -> Result<Self> {
+    fn new(fast: bool) -> Result<Self> {
         unsafe {
             let factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
+            let preference = if fast {
+                DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE
+            } else {
+                DXGI_GPU_PREFERENCE_MINIMUM_POWER
+            };
             let adapter: IDXGIAdapter1 = if let Ok(modern) = factory.cast::<IDXGIFactory6>() {
-                modern.EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_MINIMUM_POWER)?
+                modern.EnumAdapterByGpuPreference(0, preference)?
             } else {
                 factory.EnumAdapters1(0)?
             };
@@ -194,8 +199,9 @@ impl Gpu {
             let multithread: ID3D11Multithread = context.cast()?;
             let _ = multithread.SetMultithreadProtected(true);
             let dxgi: IDXGIDevice = device.cast()?;
+            // The wallpaper runs behind everything, so it yields the GPU to apps and overlays when they compete.
+            let _ = dxgi.SetGPUThreadPriority(WALLPAPER_GPU_PRIORITY);
             let composition: IDCompositionDevice = DCompositionCreateDevice(&dxgi)?;
-            let theme = ThemeGpu::load(&device);
             // s0 clamps the painted layers; s1 mirrors horizontally so the cloud bank tiles endlessly.
             let mut samplers = [None, None];
             for (slot, address_u) in samplers
@@ -248,13 +254,26 @@ impl Gpu {
                 device,
                 context,
                 composition,
-                theme,
+                theme: RefCell::new(None),
+                theme_error: RefCell::new(None),
                 samplers,
                 blend: required(blend, "particle blending")?,
                 raster: required(raster, "rasterizer")?,
                 name,
+                fast,
             })
         }
+    }
+    fn ensure_theme(&self) {
+        if self.theme.borrow().is_none() && self.theme_error.borrow().is_none() {
+            match ThemeGpu::load(&self.device) {
+                Ok(t) => *self.theme.borrow_mut() = Some(t),
+                Err(e) => *self.theme_error.borrow_mut() = Some(e),
+            }
+        }
+    }
+    fn unload_theme(&self) {
+        *self.theme.borrow_mut() = None;
     }
 }
 
@@ -280,9 +299,6 @@ fn render_target(
 pub struct Renderer {
     source: Wallpaper,
     video_timestamp: Option<i64>,
-    picture_fit: PictureFit,
-    /// A still picture is presented once and then stays on screen.
-    picture_shown: bool,
     gpu: Rc<Gpu>,
     swapchain: IDXGISwapChain1,
     target: Option<ID3D11RenderTargetView>,
@@ -297,15 +313,20 @@ pub struct Renderer {
 impl Renderer {
     /// # Safety
     /// HWND must stay valid on this event-loop thread until the renderer is dropped.
-    pub unsafe fn new(hwnd: isize, width: u32, height: u32, shared: Option<&Self>) -> Result<Self> {
+    pub unsafe fn new(
+        hwnd: isize,
+        width: u32,
+        height: u32,
+        shared: Option<&Self>,
+        fast: bool,
+    ) -> Result<Self> {
         unsafe {
             if hwnd == 0 {
                 return Err(Error::new(E_INVALIDARG, "Null wallpaper window"));
             }
-            let gpu = if let Some(r) = shared {
-                r.gpu.clone()
-            } else {
-                Rc::new(Gpu::new()?)
+            let gpu = match shared {
+                Some(r) if r.gpu.fast == fast => r.gpu.clone(),
+                _ => Rc::new(Gpu::new(fast)?),
             };
             let (width, height) = (width.max(1), height.max(1));
             let desc = DXGI_SWAP_CHAIN_DESC1 {
@@ -350,8 +371,6 @@ impl Renderer {
             Ok(Self {
                 source: Wallpaper::Theme,
                 video_timestamp: None,
-                picture_fit: PictureFit::Fill,
-                picture_shown: false,
                 gpu,
                 swapchain,
                 target,
@@ -368,7 +387,6 @@ impl Renderer {
 
     pub fn resize(&mut self, width: u32, height: u32) -> Result<()> {
         self.video_timestamp = None;
-        self.picture_shown = false;
         unsafe {
             self.gpu.context.OMSetRenderTargets(None, None);
             self.target.take();
@@ -406,23 +424,9 @@ impl Renderer {
                 return Ok(());
             }
             let ctx = &self.gpu.context;
-            if let Wallpaper::Image { path } = &self.source {
-                if self.picture_shown {
-                    return Ok(());
-                }
-                let pixels = picture::load(path, self.width, self.height, self.picture_fit)?;
-                ctx.OMSetRenderTargets(None, None);
-                let buffer: ID3D11Texture2D = self.swapchain.GetBuffer(0)?;
-                ctx.UpdateSubresource(&buffer, 0, None, pixels.as_ptr().cast(), self.width * 4, 0);
-                let status = self.swapchain.Present(1, DXGI_PRESENT(0));
-                status.ok()?;
-                self.picture_shown = true;
-                if status != DXGI_STATUS_OCCLUDED {
-                    self.frames += 1;
-                }
-                return Ok(());
-            }
-            let Ok(art) = &self.gpu.theme else {
+            self.gpu.ensure_theme();
+            let theme_guard = self.gpu.theme.borrow();
+            let Some(art) = theme_guard.as_ref() else {
                 // Without the theme pack there is nothing to paint; keep the desktop black.
                 if let Some(target) = &self.target {
                     ctx.ClearRenderTargetView(target, &[0., 0., 0., 1.]);
@@ -489,20 +493,99 @@ impl Renderer {
         }
     }
     /// Why the theme pack could not be loaded, shown once to the user.
-    pub fn theme_error(&self) -> Option<&str> {
-        self.gpu.theme.as_ref().err().map(String::as_str)
+    pub fn theme_error(&self) -> Option<String> {
+        self.gpu.theme_error.borrow().clone()
     }
-    pub fn set_picture_fit(&mut self, fit: PictureFit) {
-        if self.picture_fit != fit {
-            self.picture_fit = fit;
-            self.picture_shown = false;
+    /// True when this renderer sits on the GPU that `source` asks for.
+    pub fn suits(&self, source: &Wallpaper) -> bool {
+        self.gpu.fast == source.wants_fast_gpu()
+    }
+    pub fn video_position(&self) -> Option<f64> {
+        self.gpu.video.borrow().as_ref().and_then(VideoPlayer::position)
+    }
+    pub fn capture_still(&mut self, scene: &Scene) -> Result<Option<(u32, u32, Vec<u8>)>> {
+        unsafe {
+            match &self.source {
+                Wallpaper::Video { .. } => {
+                    if self.video_timestamp.is_none() {
+                        return Ok(None);
+                    }
+                    self.gpu.context.OMSetRenderTargets(None, None);
+                    let surface: IDXGISurface = self.swapchain.GetBuffer(0)?;
+                    if let Some(video) = self.gpu.video.borrow().as_ref() {
+                        video.transfer(&surface, self.width, self.height)?;
+                    }
+                }
+                Wallpaper::Theme => {
+                    if self.gpu.theme.borrow().is_none() {
+                        return Ok(None);
+                    }
+                    if self.frames < 2 {
+                        self.draw(scene)?;
+                    }
+                }
+                Wallpaper::Image { .. } => return Ok(None),
+            }
+            let buffer: ID3D11Texture2D = self.swapchain.GetBuffer(0)?;
+            let mut desc = D3D11_TEXTURE2D_DESC::default();
+            buffer.GetDesc(&mut desc);
+            desc.Usage = D3D11_USAGE_STAGING;
+            desc.BindFlags = 0;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+            desc.MiscFlags = 0;
+            let mut staging = None;
+            self.gpu
+                .device
+                .CreateTexture2D(&desc, None, Some(&mut staging))?;
+            let staging = required(staging, "staging texture")?;
+            self.gpu.context.CopyResource(&staging, &buffer);
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            self.gpu
+                .context
+                .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+            if mapped.pData.is_null() {
+                self.gpu.context.Unmap(&staging, 0);
+                return Err(Error::new(E_FAIL, "Cannot map captured frame"));
+            }
+            let row_bytes = self.width as usize * 4;
+            let pitch = mapped.RowPitch as usize;
+            let mut pixels = vec![0u8; row_bytes * self.height as usize];
+            for y in 0..self.height as usize {
+                let src = (mapped.pData as *const u8).add(y * pitch);
+                let dst = &mut pixels[y * row_bytes..(y + 1) * row_bytes];
+                std::ptr::copy_nonoverlapping(src, dst.as_mut_ptr(), row_bytes);
+                for pixel in dst.as_chunks_mut::<4>().0 {
+                    pixel[3] = 255;
+                }
+            }
+            self.gpu.context.Unmap(&staging, 0);
+            Ok(Some((self.width, self.height, pixels)))
         }
     }
-    pub fn set_wallpaper(&mut self, source: &Wallpaper, running: bool) -> Result<()> {
+    pub fn set_wallpaper(
+        &mut self,
+        source: &Wallpaper,
+        running: bool,
+        resume_at: Option<f64>,
+    ) -> Result<()> {
         if &*self.gpu.wallpaper.borrow() != source {
             let player = match source {
-                Wallpaper::Theme | Wallpaper::Image { .. } => None,
-                Wallpaper::Video { path } => Some(VideoPlayer::new(&self.gpu.device, path)?),
+                Wallpaper::Theme => {
+                    self.gpu.ensure_theme();
+                    None
+                }
+                Wallpaper::Image { .. } => {
+                    self.gpu.unload_theme();
+                    None
+                }
+                Wallpaper::Video { path } => {
+                    self.gpu.unload_theme();
+                    let mut p = VideoPlayer::new(&self.gpu.device, path)?;
+                    if let Some(t) = resume_at {
+                        p.seek_on_ready(t);
+                    }
+                    Some(p)
+                }
             };
             *self.gpu.video.borrow_mut() = player;
             *self.gpu.wallpaper.borrow_mut() = source.clone();
@@ -510,7 +593,6 @@ impl Renderer {
         if &self.source != source {
             self.source = source.clone();
             self.video_timestamp = None;
-            self.picture_shown = false;
         }
         if let Some(video) = self.gpu.video.borrow_mut().as_mut() {
             video.set_running(running)?;

@@ -120,3 +120,26 @@ fn full_screen_coverage_handles_negative_monitors_and_excludes_small_popups() {
     assert!(!covers_rect([0, 0, 1920, 1040], right));
     assert!(!covers_rect([0, 0, 0, 0], right));
 }
+
+#[test]
+fn notification_state_blocks_fullscreen_games_and_videos_only() {
+    use puwdesk::run_state::notification_blocks_desktop;
+    use windows_sys::Win32::UI::Shell::{
+        QUNS_ACCEPTS_NOTIFICATIONS, QUNS_BUSY, QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE,
+        QUNS_RUNNING_D3D_FULL_SCREEN,
+    };
+    assert!(notification_blocks_desktop(QUNS_BUSY));
+    assert!(notification_blocks_desktop(QUNS_RUNNING_D3D_FULL_SCREEN));
+    assert!(notification_blocks_desktop(QUNS_PRESENTATION_MODE));
+    assert!(!notification_blocks_desktop(QUNS_ACCEPTS_NOTIFICATIONS));
+    assert!(!notification_blocks_desktop(QUNS_NOT_PRESENT));
+}
+
+#[test]
+fn live_renderer_runs_only_when_visible_and_not_still_image() {
+    use puwdesk::run_state::needs_live_renderer;
+    assert!(needs_live_renderer(true, false));
+    assert!(!needs_live_renderer(true, true));
+    assert!(!needs_live_renderer(false, false));
+    assert!(!needs_live_renderer(false, true));
+}

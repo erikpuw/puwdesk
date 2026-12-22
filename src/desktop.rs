@@ -7,11 +7,14 @@ use crate::{
 use puwdesk::themes::floating_garden::scene::{PointerInput, Scene, scene_uv};
 use puwdesk::{
     frame_clock::FrameClock,
-    run_state::{RunInputs, WindowState, blocks_desktop, should_animate},
+    run_state::{
+        RunInputs, WindowState, blocks_desktop, needs_live_renderer, notification_blocks_desktop,
+        should_animate,
+    },
 };
 use puwdesk::{
     i18n::{Language, TextKey, text},
-    settings::{Settings, Wallpaper, load_settings},
+    settings::{PictureFit, Settings, Wallpaper, load_settings},
 };
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 use std::{
@@ -55,6 +58,55 @@ static SHELL_RESTART: AtomicU32 = AtomicU32::new(0);
 
 pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
+}
+
+fn clear_ram() {
+    unsafe {
+        use windows_sys::Win32::System::{
+            Memory::{GetProcessHeap, HeapCompact},
+            Threading::{GetCurrentProcess, SetProcessWorkingSetSize},
+        };
+        HeapCompact(GetProcessHeap(), 0);
+        SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
+}
+
+struct StillBitmap {
+    handle: HBITMAP,
+}
+impl StillBitmap {
+    fn from_bgra(width: u32, height: u32, bgra: &[u8]) -> Result<Self, String> {
+        let expected = width as usize * height as usize * 4;
+        if width == 0 || height == 0 || bgra.len() != expected {
+            return Err("Invalid bitmap dimensions".into());
+        }
+        unsafe {
+            let mut info: BITMAPINFO = std::mem::zeroed();
+            info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            info.bmiHeader.biWidth = width as i32;
+            info.bmiHeader.biHeight = -(height as i32);
+            info.bmiHeader.biPlanes = 1;
+            info.bmiHeader.biBitCount = 32;
+            info.bmiHeader.biCompression = BI_RGB;
+            let mut bits: *mut std::ffi::c_void = null_mut();
+            let handle = CreateDIBSection(null_mut(), &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            if handle.is_null() || bits.is_null() {
+                if !handle.is_null() {
+                    DeleteObject(handle);
+                }
+                return Err(format!("CreateDIBSection: {}", GetLastError()));
+            }
+            std::ptr::copy_nonoverlapping(bgra.as_ptr(), bits.cast::<u8>(), expected);
+            Ok(Self { handle })
+        }
+    }
+}
+impl Drop for StillBitmap {
+    fn drop(&mut self) {
+        unsafe {
+            DeleteObject(self.handle);
+        }
+    }
 }
 
 fn signal_state() {
@@ -130,6 +182,30 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             0
         }
         WM_ERASEBKGND => 1,
+        WM_PAINT => unsafe {
+            let mut ps: PAINTSTRUCT = std::mem::zeroed();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            let bmp = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as HBITMAP;
+            if !hdc.is_null() && !bmp.is_null() {
+                let mem = CreateCompatibleDC(hdc);
+                if !mem.is_null() {
+                    let prev = SelectObject(mem, bmp);
+                    let mut bm: BITMAP = std::mem::zeroed();
+                    if GetObjectW(
+                        bmp,
+                        std::mem::size_of::<BITMAP>() as i32,
+                        (&mut bm as *mut BITMAP).cast(),
+                    ) > 0
+                    {
+                        BitBlt(hdc, 0, 0, bm.bmWidth, bm.bmHeight, mem, 0, 0, SRCCOPY);
+                    }
+                    SelectObject(mem, prev);
+                    DeleteDC(mem);
+                }
+            }
+            EndPaint(hwnd, &ps);
+            0
+        },
         WM_NCHITTEST if unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32 & WS_CHILD != 0 => {
             HTTRANSPARENT as LRESULT
         }
@@ -292,6 +368,7 @@ impl Drop for Controller {
 #[derive(Clone, Copy)]
 struct Screen {
     rect: RECT,
+    work: RECT,
 }
 unsafe extern "system" fn collect_screen(
     monitor: HMONITOR,
@@ -305,6 +382,7 @@ unsafe extern "system" fn collect_screen(
         unsafe {
             (*(data as *mut Vec<Screen>)).push(Screen {
                 rect: info.rcMonitor,
+                work: info.rcWork,
             });
         }
     }
@@ -392,10 +470,12 @@ unsafe extern "system" fn scan_window(hwnd: HWND, data: LPARAM) -> BOOL {
         wallpaper,
         intersects_display: intersects,
         covers_display: scan.screens.iter().any(|s| {
-            puwdesk::run_state::covers_rect(
-                [r.left, r.top, r.right, r.bottom],
-                [s.rect.left, s.rect.top, s.rect.right, s.rect.bottom],
-            )
+            let win = [r.left, r.top, r.right, r.bottom];
+            puwdesk::run_state::covers_rect(win, [s.rect.left, s.rect.top, s.rect.right, s.rect.bottom])
+                || puwdesk::run_state::covers_rect(
+                    win,
+                    [s.work.left, s.work.top, s.work.right, s.work.bottom],
+                )
         }),
         style: unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32,
         extended_style: unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32,
@@ -410,6 +490,12 @@ unsafe extern "system" fn scan_window(hwnd: HWND, data: LPARAM) -> BOOL {
     if blocked { 0 } else { 1 }
 }
 fn visible_app(screens: &[Screen]) -> Option<String> {
+    let mut state = 0i32;
+    if unsafe { windows_sys::Win32::UI::Shell::SHQueryUserNotificationState(&mut state) } >= 0
+        && notification_blocks_desktop(state)
+    {
+        return Some(format!("notification-state({state})"));
+    }
     let mut scan = WindowScan {
         screens,
         blocker: None,
@@ -430,6 +516,8 @@ pub fn diagnose() -> Result<(), String> {
 
 struct Wall {
     renderer: Option<Renderer>,
+    still: Option<StillBitmap>,
+    shown_image: Option<(PathBuf, PictureFit, u32, u32)>,
     hwnd: HWND,
     rect: RECT,
     scene: Scene,
@@ -449,21 +537,38 @@ impl Wall {
                 && rect.right > 0
                 && rect.bottom > 0
             {
-                self.renderer
-                    .as_mut()
-                    .unwrap()
-                    .resize(rect.right as u32, rect.bottom as u32)
-                    .map_err(|e| e.to_string())?;
+                if let Some(renderer) = self.renderer.as_mut() {
+                    renderer
+                        .resize(rect.right as u32, rect.bottom as u32)
+                        .map_err(|e| e.to_string())?;
+                }
                 self.rect.right = self.rect.left + rect.right;
                 self.rect.bottom = self.rect.top + rect.bottom;
             }
             Ok(rect)
         }
     }
+    fn set_still(&mut self, bmp: Option<StillBitmap>) {
+        unsafe {
+            let raw = bmp.as_ref().map_or(0, |b| b.handle as isize);
+            SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, raw);
+            self.still = bmp;
+            if self.still.is_some() {
+                InvalidateRect(self.hwnd, null(), 0);
+                UpdateWindow(self.hwnd);
+            }
+        }
+    }
 }
 impl Drop for Wall {
     fn drop(&mut self) {
+        unsafe {
+            if IsWindow(self.hwnd) != 0 {
+                SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0);
+            }
+        }
         self.renderer.take();
+        self.still.take();
         if unsafe { IsWindow(self.hwnd) } != 0 {
             unsafe {
                 DestroyWindow(self.hwnd);
@@ -525,14 +630,13 @@ fn create_walls(
             desktop_parent()?
         };
         let bounds = if preview {
-            vec![Screen {
-                rect: RECT {
-                    left: 60,
-                    top: 60,
-                    right: 1160,
-                    bottom: 680,
-                },
-            }]
+            let rect = RECT {
+                left: 60,
+                top: 60,
+                right: 1160,
+                bottom: 680,
+            };
+            vec![Screen { rect, work: rect }]
         } else {
             screens.to_vec()
         };
@@ -576,8 +680,10 @@ fn create_walls(
             if hwnd.is_null() {
                 return Err(format!("Wallpaper window: {}", GetLastError()));
             }
-            let mut wall = Wall {
+            let wall = Wall {
                 renderer: None,
+                still: None,
+                shown_image: None,
                 hwnd,
                 rect: r,
                 scene: Scene::new(),
@@ -597,33 +703,6 @@ fn create_walls(
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
                 );
             }
-            let mut client: RECT = std::mem::zeroed();
-            GetClientRect(hwnd, &mut client);
-            wall.renderer = Some(
-                Renderer::new(
-                    hwnd as isize,
-                    client.right as u32,
-                    client.bottom as u32,
-                    walls.first().and_then(|w| w.renderer.as_ref()),
-                )
-                .map_err(|e| e.to_string())?,
-            );
-            // A paused wallpaper must still have an initial image behind visible applications.
-            wall.renderer
-                .as_mut()
-                .unwrap()
-                .draw(&wall.scene)
-                .map_err(|e| e.to_string())?;
-            eprintln!(
-                "Initial paint: {} frame(s)",
-                wall.renderer.as_ref().unwrap().frames
-            );
-            eprintln!(
-                "Surface {}x{}: {} (D3D11/DirectComposition)",
-                client.right,
-                client.bottom,
-                wall.renderer.as_ref().unwrap().adapter_name
-            );
             walls.push(wall);
         }
         Ok(walls)
@@ -769,6 +848,8 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
         let mut previous_blocker: Option<String> = None;
         let mut total_frames = 0u64;
         let mut theme_error_shown = false;
+        let mut video_resume_time: Option<f64> = None;
+        let mut last_video_path: Option<PathBuf> = None;
         loop {
             let mut msg: MSG = std::mem::zeroed();
             while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
@@ -811,6 +892,7 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
             if ui.as_ref().is_some_and(|window| IsWindow(window.hwnd) == 0) {
                 ui.take();
                 DIRTY.store(true, Ordering::Relaxed);
+                clear_ram();
             }
             if open_settings {
                 if let Some(window) = &ui {
@@ -889,30 +971,140 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
             }
             let current_settings = settings.borrow().clone();
             let mut file_error = None;
-            for wall in &mut walls {
-                if let Some(renderer) = &mut wall.renderer
-                    && let Err(error) = renderer.set_wallpaper(&current_settings.wallpaper, running)
-                {
-                    file_error = Some(error.to_string());
-                    break;
+            if let Wallpaper::Video { path } = &current_settings.wallpaper {
+                if last_video_path.as_deref() != Some(path.as_path()) {
+                    video_resume_time = None;
+                    last_video_path = Some(path.clone());
                 }
+            } else {
+                video_resume_time = None;
+                last_video_path = None;
             }
-            // A picture is drawn when it changes, even behind an application, and needs no frames after that.
             let still = matches!(current_settings.wallpaper, Wallpaper::Image { .. });
-            if still && file_error.is_none() {
-                for wall in &mut walls {
-                    wall.fit()?;
-                    let renderer = wall.renderer.as_mut().unwrap();
-                    renderer.set_picture_fit(current_settings.picture_fit);
-                    let before = renderer.frames;
-                    if let Err(error) = renderer.draw(&wall.scene) {
-                        file_error = Some(error.to_string());
-                        break;
+            let live = needs_live_renderer(running, still);
+            if still {
+                let mut cleared = false;
+                if walls.iter().any(|w| w.renderer.is_some()) {
+                    for wall in &mut walls {
+                        wall.renderer = None;
                     }
-                    total_frames += renderer.frames - before;
+                    input.release_uia();
+                    cleared = true;
+                }
+                if let Wallpaper::Image { path } = &current_settings.wallpaper {
+                    for wall in &mut walls {
+                        let client = wall.fit()?;
+                        let w = client.right.max(1) as u32;
+                        let h = client.bottom.max(1) as u32;
+                        let desired = Some((path.clone(), current_settings.picture_fit, w, h));
+                        if wall.shown_image != desired {
+                            match crate::picture::load(path, w, h, current_settings.picture_fit) {
+                                Ok(pixels) => {
+                                    let bmp = StillBitmap::from_bgra(w, h, &pixels)?;
+                                    drop(pixels);
+                                    wall.set_still(Some(bmp));
+                                    wall.shown_image = desired;
+                                    cleared = true;
+                                }
+                                Err(error) => {
+                                    file_error = Some(error.to_string());
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                if cleared && file_error.is_none() {
+                    clear_ram();
+                }
+            } else if !live {
+                if walls.iter().any(|w| w.renderer.is_some()) {
+                    if matches!(current_settings.wallpaper, Wallpaper::Video { .. }) {
+                        video_resume_time = walls
+                            .iter()
+                            .find_map(|w| w.renderer.as_ref().and_then(Renderer::video_position))
+                            .or(video_resume_time);
+                    }
+                    for wall in &mut walls {
+                        if let Some(renderer) = &mut wall.renderer
+                            && let Ok(Some((w, h, pixels))) = renderer.capture_still(&wall.scene)
+                            && let Ok(bmp) = StillBitmap::from_bgra(w, h, &pixels)
+                        {
+                            wall.set_still(Some(bmp));
+                        }
+                    }
+                    for wall in &mut walls {
+                        wall.renderer = None;
+                        wall.shown_image = None;
+                    }
+                    input.release_uia();
+                    clear_ram();
+                }
+            } else {
+                // A switch between the theme and a video moves the wallpaper to the GPU that suits it.
+                let wrong_gpu = walls.iter().any(|w| {
+                    w.renderer
+                        .as_ref()
+                        .is_some_and(|r| !r.suits(&current_settings.wallpaper))
+                });
+                if wrong_gpu {
+                    for wall in &mut walls {
+                        wall.renderer = None;
+                    }
+                }
+                if walls.iter().any(|w| w.renderer.is_none()) {
+                    let fast_gpu = current_settings.wallpaper.wants_fast_gpu();
+                    for i in 0..walls.len() {
+                        if walls[i].renderer.is_some() {
+                            continue;
+                        }
+                        let mut client: RECT = std::mem::zeroed();
+                        GetClientRect(walls[i].hwnd, &mut client);
+                        let (left, right) = walls.split_at_mut(i);
+                        let shared = left
+                            .iter()
+                            .find_map(|w| w.renderer.as_ref())
+                            .or_else(|| right[1..].iter().find_map(|w| w.renderer.as_ref()));
+                        let renderer = Renderer::new(
+                            right[0].hwnd as isize,
+                            client.right as u32,
+                            client.bottom as u32,
+                            shared,
+                            fast_gpu,
+                        )
+                        .map_err(|e| e.to_string())?;
+                        eprintln!(
+                            "Surface {}x{}: {} (D3D11/DirectComposition)",
+                            client.right, client.bottom, renderer.adapter_name
+                        );
+                        right[0].renderer = Some(renderer);
+                    }
+                }
+                let mut sent_resume = false;
+                for wall in &mut walls {
+                    if let Some(renderer) = &mut wall.renderer {
+                        match renderer.set_wallpaper(
+                            &current_settings.wallpaper,
+                            true,
+                            video_resume_time,
+                        ) {
+                            Ok(()) => {
+                                if matches!(current_settings.wallpaper, Wallpaper::Video { .. }) {
+                                    sent_resume = true;
+                                }
+                            }
+                            Err(error) => {
+                                file_error = Some(error.to_string());
+                                break;
+                            }
+                        }
+                    }
+                }
+                if sent_resume {
+                    video_resume_time = None;
                 }
             }
-            let animated = running && !still;
+            let animated = live;
             if !theme_error_shown
                 && matches!(current_settings.wallpaper, Wallpaper::Theme)
                 && let Some(error) = walls
@@ -1022,6 +1214,10 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                         return Err(error.to_string());
                     }
                     total_frames += renderer.frames - before;
+                    if renderer.frames > 0 && wall.still.is_some() {
+                        wall.set_still(None);
+                        wall.shown_image = None;
+                    }
                 }
             } else if !running {
                 for wall in &mut walls {
@@ -1031,9 +1227,10 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
             if let Some(error) = file_error {
                 settings.borrow_mut().wallpaper = Wallpaper::Theme;
                 for wall in &mut walls {
+                    wall.shown_image = None;
                     if let Some(renderer) = &mut wall.renderer {
                         renderer
-                            .set_wallpaper(&Wallpaper::Theme, false)
+                            .set_wallpaper(&Wallpaper::Theme, false, None)
                             .map_err(|e| e.to_string())?;
                     }
                 }
@@ -1073,6 +1270,15 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn still_bitmap_creates_and_clears_ram_cleanly() {
+        let bmp = StillBitmap::from_bgra(4, 4, &[255; 64]).expect("create DIB bitmap");
+        assert!(!bmp.handle.is_null());
+        drop(bmp);
+        clear_ram();
+        assert!(StillBitmap::from_bgra(0, 4, &[]).is_err());
+        assert!(StillBitmap::from_bgra(4, 4, &[0; 4]).is_err());
+    }
     #[test]
     fn sent_tray_notification_reaches_queued_event_loop() {
         unsafe {

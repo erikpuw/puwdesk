@@ -143,6 +143,9 @@ impl Input {
         let mut p = POINT { x: 0, y: 0 };
         (unsafe { GetCursorPos(&mut p) } != 0).then_some(p)
     }
+    pub fn release_uia(&self) {
+        self.uia.borrow_mut().take();
+    }
     pub fn take_event(&self, preview: Option<HWND>, enabled: bool) -> Option<PointerEvent> {
         loop {
             let event = BUTTONS.lock().ok()?.pop_front()?;
