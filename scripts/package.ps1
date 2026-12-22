@@ -26,17 +26,6 @@ try {
 
     $output = [IO.Path]::GetFullPath((Join-Path $root $OutputDirectory))
     New-Item -ItemType Directory -Path $output -Force | Out-Null
-    # Portable: puwdesk.exe and its themes folder, ready to unzip anywhere.
-    $stage = Join-Path $release "portable-$pkgVersion"
-    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
-    New-Item -ItemType Directory -Path (Join-Path $stage 'themes') -Force | Out-Null
-    Copy-Item -LiteralPath $binary -Destination $stage
-    Copy-Item -Path (Join-Path $themes '*') -Include '*.pdtheme', '*.png' -Destination (Join-Path $stage 'themes')
-    $zipOut = Join-Path $output "puwdesk-v$pkgVersion-x64.zip"
-    Remove-Item -LiteralPath $zipOut -Force -ErrorAction SilentlyContinue
-    Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zipOut
-    if ((Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath (Join-Path $stage 'puwdesk.exe') -Algorithm SHA256).Hash) { throw 'Packaged executable differs from verified executable' }
-
     $env:PUWDESK_PAYLOAD = $binary
     $env:PUWDESK_THEMES = $themes
     try {
@@ -50,8 +39,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Installer import verification failed' }
     $setupOut = Join-Path $output "puwdesk-setup-v$pkgVersion-x64.exe"
     Copy-Item -LiteralPath $setup -Destination $setupOut -Force
-    Get-FileHash -LiteralPath $zipOut, $setupOut -Algorithm SHA256
-    Write-Output "Portable: $zipOut"
+    Get-FileHash -LiteralPath $setupOut -Algorithm SHA256
     Write-Output "Installer: $setupOut"
     Write-Output 'Static imports verified. Clean-Windows runtime smoke test is a separate release gate.'
 } finally { Pop-Location }

@@ -13,14 +13,11 @@
 
 ## Install
 
-Download from [Releases](../../releases/latest). There are two files:
-
-- `puwdesk-setup-v<version>-x64.exe` is the installer. It lets you pick a folder, add Start Menu and Desktop shortcuts, optionally start with Windows, and registers an uninstall entry in Settings → Apps. Installing into Program Files asks for UAC; other folders do not. Uninstalling keeps your settings in `%LOCALAPPDATA%\PuwDesk`.
-- `puwdesk-v<version>-x64.zip` is the portable build. Unzip it and run `puwdesk.exe`; keep the `themes` folder next to it.
+Download the installer, `puwdesk-setup-v<version>-x64.exe`, from [Releases](../../releases/latest). It lets you pick a folder, add Start Menu and Desktop shortcuts, optionally start with Windows, and registers an uninstall entry in Settings → Apps. Installing into Program Files asks for UAC; other folders do not. Uninstalling keeps your settings in `%LOCALAPPDATA%\PuwDesk`.
 
 Requires Windows 10/11 x64 and a graphics driver with Direct3D 11 support. The Visual C++ Redistributable is not needed.
 
-The files are not code signed, so Windows SmartScreen may warn when you open them. Only download them from this repository's Releases page.
+The installer is not code signed, so Windows SmartScreen may warn when you open it. Only download it from this repository's Releases page.
 
 ## Use
 
@@ -76,7 +73,7 @@ cargo run --release --locked -- --preview --seconds 15
 
 The executable is at `target/x86_64-pc-windows-msvc/release/puwdesk.exe`. Builds link the CRT statically. Running on a freshly installed Windows machine has not been tested yet.
 
-`scripts/package.ps1` packs the themes, runs the tests, builds the release, checks which DLLs the executables load, and puts the portable zip and the installer in `dist/`. The installer source is in `installer/`; the theme packer is in `tools/pack-theme/`.
+`scripts/package.ps1` packs the themes, runs the tests, builds the release, checks which DLLs the executables load, and puts the installer in `dist/`. The installer source is in `installer/`; the theme packer is in `tools/pack-theme/`.
 
 See also the [GitHub content policy](docs/github-content.md) (Vietnamese).
 

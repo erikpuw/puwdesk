@@ -13,14 +13,11 @@
 
 ## Cài đặt
 
-Tải ở [Releases](../../releases/latest). Có hai file:
-
-- `puwdesk-setup-v<phiên bản>-x64.exe`: trình cài đặt. Chọn được thư mục, tạo lối tắt Start Menu và Desktop, bật chạy cùng Windows nếu muốn, và thêm mục gỡ cài đặt trong Settings → Apps. Cài vào Program Files sẽ hỏi quyền UAC, cài vào thư mục khác thì không. Khi gỡ, cài đặt người dùng ở `%LOCALAPPDATA%\PuwDesk` được giữ lại.
-- `puwdesk-v<phiên bản>-x64.zip`: bản portable. Giải nén rồi chạy `puwdesk.exe`; giữ thư mục `themes` cạnh file exe.
+Tải trình cài đặt `puwdesk-setup-v<phiên bản>-x64.exe` ở [Releases](../../releases/latest). Chọn được thư mục, tạo lối tắt Start Menu và Desktop, bật chạy cùng Windows nếu muốn, và thêm mục gỡ cài đặt trong Settings → Apps. Cài vào Program Files sẽ hỏi quyền UAC, cài vào thư mục khác thì không. Khi gỡ, cài đặt người dùng ở `%LOCALAPPDATA%\PuwDesk` được giữ lại.
 
 Cần Windows 10/11 x64 và card đồ họa hỗ trợ Direct3D 11. Không phải cài thêm Visual C++ Redistributable.
 
-Các file chưa có chữ ký số nên Windows SmartScreen có thể cảnh báo khi mở. Chỉ tải từ trang Releases của repo này.
+File chưa có chữ ký số nên Windows SmartScreen có thể cảnh báo khi mở. Chỉ tải từ trang Releases của repo này.
 
 ## Sử dụng
 
@@ -76,7 +73,7 @@ cargo run --release --locked -- --preview --seconds 15
 
 File chạy nằm ở `target/x86_64-pc-windows-msvc/release/puwdesk.exe`. Bản build liên kết CRT tĩnh. Chưa kiểm tra chạy trên một máy Windows cài mới hoàn toàn.
 
-`scripts/package.ps1` đóng gói theme, chạy test, build bản release, kiểm tra DLL mà file chạy cần, rồi đặt bản portable (zip) và trình cài đặt vào `dist/`. Mã nguồn trình cài đặt nằm trong `installer/`, công cụ đóng gói theme nằm trong `tools/pack-theme/`.
+`scripts/package.ps1` đóng gói theme, chạy test, build bản release, kiểm tra DLL mà file chạy cần, rồi đặt trình cài đặt vào `dist/`. Mã nguồn trình cài đặt nằm trong `installer/`, công cụ đóng gói theme nằm trong `tools/pack-theme/`.
 
 Xem thêm [phạm vi đưa lên GitHub](docs/github-content.md).
 
