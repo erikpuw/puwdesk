@@ -95,6 +95,7 @@ const FIT_LABEL: i32 = 116;
 const FIT: i32 = 117;
 const ADD_FOLDER: i32 = 118;
 const VERSION: i32 = 119;
+const WIN_WALLPAPER: i32 = 124;
 /// One navigation button per page, in page order.
 const NAV: [(i32, TextKey); 4] = [
     (120, TextKey::Video),
@@ -117,6 +118,7 @@ const CLIENT: (i32, i32) = (660, 440);
 const NAV_WIDTH: i32 = 148;
 const FILE_TILE: (i32, i32) = (144, 81);
 const THEME_TILE: (i32, i32) = (224, 126);
+const WIN_TILE: (i32, i32) = (160, 90);
 const TILE_BORDER: i32 = 3;
 const CAPTION: i32 = 24;
 /// How many tiles fit side by side, and how many rows are visible at once.
@@ -616,6 +618,27 @@ unsafe fn shows_focus(hwnd: HWND) -> bool {
     }
 }
 
+fn current_windows_wallpaper() -> Option<PathBuf> {
+    let mut buf = [0u16; 260];
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETDESKWALLPAPER,
+            buf.len() as u32,
+            buf.as_mut_ptr().cast(),
+            0,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    if len == 0 {
+        return None;
+    }
+    let path = PathBuf::from(OsString::from_wide(&buf[..len]));
+    path.is_file().then_some(path)
+}
+
 struct UiState {
     settings: Rc<RefCell<Settings>>,
     path: PathBuf,
@@ -632,6 +655,7 @@ struct UiState {
     /// The files the list control currently holds, in order.
     listed: RefCell<Vec<PathBuf>>,
     theme_preview: Option<PathBuf>,
+    windows_wallpaper: Option<PathBuf>,
     previews: RefCell<HashMap<PathBuf, Preview>>,
     /// How many previews the worker thread still owes.
     awaited: Cell<usize>,
@@ -659,6 +683,7 @@ impl UiState {
             close_pending: Cell::new(false),
             listed: RefCell::default(),
             theme_preview: floating_garden::file("png").ok(),
+            windows_wallpaper: current_windows_wallpaper(),
             previews: RefCell::default(),
             awaited: Cell::new(0),
             loaded: mpsc::channel(),
@@ -749,6 +774,13 @@ impl UiState {
                     .is_some_and(|p| !self.previews.borrow().contains_key(p))
             {
                 self.load_previews(hwnd);
+            } else if page == GENERAL_PAGE
+                && self
+                    .windows_wallpaper
+                    .as_ref()
+                    .is_some_and(|p| !self.previews.borrow().contains_key(p))
+            {
+                self.load_previews(hwnd);
             }
             let files = media.is_some();
             let empty = media.is_some_and(|media| s.files(media).is_empty());
@@ -768,6 +800,7 @@ impl UiState {
                 (LANG, page == GENERAL_PAGE),
                 (STARTUP, page == GENERAL_PAGE),
                 (HINT, page == GENERAL_PAGE),
+                (WIN_WALLPAPER, page == GENERAL_PAGE),
                 (EXIT, page == GENERAL_PAGE),
                 (VERSION, page == GENERAL_PAGE),
             ] {
@@ -836,9 +869,10 @@ impl UiState {
                 .collect()
         };
         let theme: Vec<_> = self.theme_preview.iter().cloned().collect();
+        let win: Vec<_> = self.windows_wallpaper.iter().cloned().collect();
         let mut previews = self.previews.borrow_mut();
-        previews.retain(|path, _| near.contains(path) || theme.contains(path));
-        for (paths, size) in [(near, FILE_TILE), (theme, THEME_TILE)] {
+        previews.retain(|path, _| near.contains(path) || theme.contains(path) || win.contains(path));
+        for (paths, size) in [(near, FILE_TILE), (theme, THEME_TILE), (win, WIN_TILE)] {
             let mut paths = paths;
             paths.retain(|path| !previews.contains_key(path));
             paths.truncate(COLUMNS * ROWS);
@@ -863,9 +897,16 @@ impl UiState {
         for loaded in self.loaded.1.try_iter() {
             self.awaited.set(self.awaited.get().saturating_sub(1));
             let theme = Some(&loaded.path) == self.theme_preview.as_ref();
-            let size = self.scaled(if theme { THEME_TILE } else { FILE_TILE });
+            let win = Some(&loaded.path) == self.windows_wallpaper.as_ref();
+            let size = self.scaled(if theme {
+                THEME_TILE
+            } else if win {
+                WIN_TILE
+            } else {
+                FILE_TILE
+            });
             // A DPI change or a removal may have overtaken this result.
-            if loaded.size == size && (theme || self.listed.borrow().contains(&loaded.path)) {
+            if loaded.size == size && (theme || win || self.listed.borrow().contains(&loaded.path)) {
                 self.previews
                     .borrow_mut()
                     .insert(loaded.path, loaded.preview);
@@ -875,7 +916,7 @@ impl UiState {
         if self.awaited.get() == 0 {
             crate::desktop::clear_ram();
         }
-        for id in [FILES, THEME] {
+        for id in [FILES, THEME, WIN_WALLPAPER] {
             unsafe {
                 InvalidateRect(GetDlgItem(hwnd, id), null(), 0);
             }
@@ -939,6 +980,7 @@ impl UiState {
                 (LANG, left + width - 180, 58, 180, 160),
                 (STARTUP, left, 96, width, 44),
                 (HINT, left, 154, width, 40),
+                (WIN_WALLPAPER, left, 212, width, 114),
                 (EXIT, left, 392, 130, 32),
                 (VERSION, left + 140, 398, width - 140, 20),
             ] {
@@ -997,7 +1039,7 @@ impl UiState {
             };
             fill(dc, &nav, NAV_BACKGROUND);
             if self.page.get() == GENERAL_PAGE {
-                for y in [95, 141] {
+                for y in [95, 141, 200] {
                     let line = RECT {
                         left: self.scale(NAV_WIDTH + 20),
                         top: self.scale(y),
@@ -1192,6 +1234,10 @@ impl UiState {
     }
     fn draw_static(&self, item: &DRAWITEMSTRUCT) {
         let id = item.CtlID as i32;
+        if id == WIN_WALLPAPER {
+            self.draw_windows_wallpaper(item);
+            return;
+        }
         let words = unsafe { window_text(item.hwndItem) };
         let d2d_ref = self.d2d.borrow();
         let Some(d2d) = d2d_ref.as_ref() else {
@@ -1225,6 +1271,114 @@ impl UiState {
             _ => {}
         }
         d2d.end();
+    }
+    fn draw_windows_wallpaper(&self, item: &DRAWITEMSTRUCT) {
+        let scale = self.dpi.get() as f32 / 96.0;
+        let rect = item.rcItem;
+        let dc = item.hDC;
+        let total_w = (rect.right - rect.left) as f32;
+        let total_h = (rect.bottom - rect.top) as f32;
+        let pad = 12.0 * scale;
+        let (pw, ph) = self.scaled(WIN_TILE);
+        let pic_x = rect.left + pad.round() as i32;
+        let pic_y = rect.top + ((rect.bottom - rect.top - ph) / 2);
+        let language = self.settings.borrow().language;
+        let previews = self.previews.borrow();
+        let state = self
+            .windows_wallpaper
+            .as_deref()
+            .and_then(|path| previews.get(path));
+        let has_image = matches!(state, Some(Preview::Image(_)));
+
+        let d2d_ref = self.d2d.borrow();
+        let Some(d2d) = d2d_ref.as_ref() else {
+            return;
+        };
+        if d2d.bind(dc, rect) {
+            let r = D2D_RECT_F {
+                left: 0.0,
+                top: 0.0,
+                right: total_w,
+                bottom: total_h,
+            };
+            d2d.fill_rect(r, BACKGROUND);
+            let card = inset_rect(r, 0.5 * scale);
+            d2d.fill_rounded(card, 8.0 * scale, SURFACE);
+            d2d.stroke_rounded(card, 8.0 * scale, 1.0 * scale, LINE);
+            d2d.end();
+        }
+        if let Some(Preview::Image(bitmap)) = state {
+            unsafe {
+                let memory = CreateCompatibleDC(dc);
+                let old = SelectObject(memory, bitmap.handle());
+                BitBlt(dc, pic_x, pic_y, pw, ph, memory, 0, 0, SRCCOPY);
+                SelectObject(memory, old);
+                DeleteDC(memory);
+            }
+        }
+        if d2d.bind(dc, rect) {
+            let pic_r = D2D_RECT_F {
+                left: (pic_x - rect.left) as f32,
+                top: (pic_y - rect.top) as f32,
+                right: (pic_x - rect.left + pw) as f32,
+                bottom: (pic_y - rect.top + ph) as f32,
+            };
+            if !has_image {
+                d2d.fill_rounded(pic_r, 4.0 * scale, BACKGROUND);
+                d2d.draw_text(
+                    &wide(text(TextKey::NoPreview, language)),
+                    pic_r,
+                    &d2d.small,
+                    DWRITE_TEXT_ALIGNMENT_CENTER,
+                    MUTED,
+                );
+            }
+            d2d.stroke_rounded(inset_rect(pic_r, 0.5 * scale), 4.0 * scale, 1.0 * scale, LINE);
+            let text_left = pic_r.right + 14.0 * scale;
+            let text_right = total_w - pad;
+            let heading_r = D2D_RECT_F {
+                left: text_left,
+                top: pic_r.top + 2.0 * scale,
+                right: text_right,
+                bottom: pic_r.top + 24.0 * scale,
+            };
+            d2d.draw_text(
+                &wide(text(TextKey::WindowsWallpaper, language)),
+                heading_r,
+                &d2d.body,
+                DWRITE_TEXT_ALIGNMENT_LEADING,
+                TEXT,
+            );
+            let note_r = D2D_RECT_F {
+                left: text_left,
+                top: pic_r.top + 28.0 * scale,
+                right: text_right,
+                bottom: pic_r.bottom - 20.0 * scale,
+            };
+            d2d.draw_text(
+                &wide(text(TextKey::WindowsWallpaperNote, language)),
+                note_r,
+                &d2d.small_wrap,
+                DWRITE_TEXT_ALIGNMENT_LEADING,
+                MUTED,
+            );
+            if let Some(path) = &self.windows_wallpaper {
+                let name_r = D2D_RECT_F {
+                    left: text_left,
+                    top: pic_r.bottom - 20.0 * scale,
+                    right: text_right,
+                    bottom: pic_r.bottom,
+                };
+                d2d.draw_text(
+                    &wide(&title(path)),
+                    name_r,
+                    &d2d.small,
+                    DWRITE_TEXT_ALIGNMENT_LEADING,
+                    MUTED,
+                );
+            }
+            d2d.end();
+        }
     }
     fn draw_file(&self, info: &NMCUSTOMDRAW) {
         let list = info.hdr.hwndFrom;
@@ -1393,9 +1547,10 @@ impl UiState {
                 if self.page.replace(page) != page {
                     if matches!(page, GENERAL_PAGE | THEME_PAGE) {
                         let theme = self.theme_preview.as_ref();
+                        let win = self.windows_wallpaper.as_ref();
                         self.previews
                             .borrow_mut()
-                            .retain(|path, _| Some(path) == theme);
+                            .retain(|path, _| Some(path) == theme || Some(path) == win);
                     }
                     self.refresh(hwnd);
                     crate::desktop::clear_ram();
@@ -2136,6 +2291,7 @@ impl SettingsWindow {
                 ),
                 (STARTUP, "BUTTON", check),
                 (HINT, "STATIC", SS_OWNERDRAW),
+                (WIN_WALLPAPER, "STATIC", SS_OWNERDRAW),
                 (EXIT, "BUTTON", push),
                 (VERSION, "STATIC", SS_OWNERDRAW),
             ] {

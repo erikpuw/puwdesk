@@ -1,6 +1,5 @@
 //! Still pictures, decoded by the Windows Imaging Component to the size of a wallpaper window.
 
-use crate::thumbnail::cover;
 use puwdesk::settings::PictureFit;
 use std::path::Path;
 use windows::{
@@ -15,6 +14,17 @@ use windows::{
     core::{HSTRING, Interface, Result, w},
 };
 
+/// Crops `full` to cover `window` like Windows Fill: centered horizontally, 1/3 from top vertically.
+fn fill_crop((w, h): (i32, i32), (width, height): (i32, i32)) -> (i32, i32, i32, i32) {
+    if i64::from(w) * i64::from(height) > i64::from(h) * i64::from(width) {
+        let cw = ((i64::from(h) * i64::from(width) / i64::from(height)) as i32).max(1);
+        ((w - cw) / 2, 0, cw, h)
+    } else {
+        let ch = ((i64::from(w) * i64::from(height) / i64::from(width)) as i32).max(1);
+        (0, (h - ch) / 3, w, ch)
+    }
+}
+
 /// The part of a `full` sized picture to show and the size to show it at, centered in `window`.
 fn place(
     fit: PictureFit,
@@ -23,7 +33,7 @@ fn place(
 ) -> ((i32, i32, i32, i32), (i32, i32)) {
     let whole = (0, 0, full.0, full.1);
     match fit {
-        PictureFit::Fill => (cover(full.0, full.1, window.0, window.1), window),
+        PictureFit::Fill => (fill_crop(full, window), window),
         PictureFit::Stretch => (whole, window),
         PictureFit::Fit => {
             let scale = (f64::from(window.0) / f64::from(full.0))
@@ -209,6 +219,12 @@ mod tests {
             (&stretched[..4], &stretched[12..]),
             (&[10, 20, 30, 40][..], &[50, 60, 70, 80][..])
         );
+    }
+
+    #[test]
+    fn fill_crops_tall_pictures_at_one_third_from_top_like_windows() {
+        assert_eq!(fill_crop((3000, 2000), (1920, 1080)), (0, 104, 3000, 1687));
+        assert_eq!(fill_crop((4000, 1000), (1920, 1080)), (1111, 0, 1777, 1000));
     }
 
     #[test]

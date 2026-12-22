@@ -45,6 +45,8 @@ pub enum TextKey {
     ImageFailed,
     ThemeMissing,
     Version,
+    WindowsWallpaper,
+    WindowsWallpaperNote,
 }
 
 pub fn text(key: TextKey, language: Language) -> &'static str {
@@ -118,6 +120,11 @@ pub fn text(key: TextKey, language: Language) -> &'static str {
             "Could not load settings. The previous file is preserved; defaults are used for this session.",
         ),
         TextKey::Version => ("Phiên bản", "Version"),
+        TextKey::WindowsWallpaper => ("Hình nền Windows hiện tại", "Current Windows wallpaper"),
+        TextKey::WindowsWallpaperNote => (
+            "Khi thoát puwdesk, màn hình sẽ quay về hình nền này.",
+            "When puwdesk closes, the desktop returns to this wallpaper.",
+        ),
     };
     match language {
         Language::Vi => pair.0,
