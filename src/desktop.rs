@@ -54,7 +54,16 @@ static DIRTY: AtomicBool = AtomicBool::new(true);
 static LOCKED: AtomicBool = AtomicBool::new(false);
 static DISPLAY_ACTIVE: AtomicBool = AtomicBool::new(true);
 static REBUILD: AtomicBool = AtomicBool::new(false);
+static DESKTOP_RECHECK: AtomicBool = AtomicBool::new(false);
 static SHELL_RESTART: AtomicU32 = AtomicU32::new(0);
+
+fn is_wallpaper_setting_change(w: usize, area: Option<&str>) -> bool {
+    w == SPI_SETDESKWALLPAPER as usize
+        || area.is_some_and(|s| {
+            s.eq_ignore_ascii_case("Control Panel\\Desktop")
+                || s.eq_ignore_ascii_case("WindowsThemeElement")
+        })
+}
 
 pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
@@ -217,6 +226,26 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         WM_DPICHANGED => {
             REBUILD.store(true, Ordering::Relaxed);
             signal_state();
+            0
+        }
+        WM_SETTINGCHANGE => {
+            let area = if l != 0 {
+                let mut len = 0usize;
+                unsafe {
+                    let ptr = l as *const u16;
+                    while len < 128 && *ptr.add(len) != 0 {
+                        len += 1;
+                    }
+                    Some(String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len)))
+                }
+            } else {
+                None
+            };
+            if is_wallpaper_setting_change(w, area.as_deref()) {
+                REBUILD.store(true, Ordering::Relaxed);
+                DESKTOP_RECHECK.store(true, Ordering::Relaxed);
+                signal_state();
+            }
             0
         }
         WM_WTSSESSION_CHANGE => {
@@ -618,6 +647,55 @@ fn desktop_parent() -> Result<(HWND, HWND), String> {
     }
 }
 
+fn walls_attached(walls: &[Wall], preview: bool) -> bool {
+    unsafe {
+        if walls.iter().any(|w| IsWindow(w.hwnd) == 0) {
+            return false;
+        }
+        if preview || walls.is_empty() {
+            return true;
+        }
+        let progman = FindWindowW(wide("Progman").as_ptr(), null());
+        if progman.is_null() {
+            return false;
+        }
+        let mut worker: HWND = null_mut();
+        EnumWindows(Some(find_worker), &mut worker as *mut HWND as LPARAM);
+        if !worker.is_null() {
+            return IsWindowVisible(worker) != 0
+                && walls.iter().all(|w| GetParent(w.hwnd) == worker);
+        }
+        let icons = FindWindowExW(
+            progman,
+            null_mut(),
+            wide("SHELLDLL_DefView").as_ptr(),
+            null(),
+        );
+        if icons.is_null() || !walls.iter().all(|w| GetParent(w.hwnd) == progman) {
+            return false;
+        }
+        let mut remaining = walls.len();
+        let mut cursor = GetWindow(icons, GW_HWNDNEXT);
+        while !cursor.is_null() {
+            if walls.iter().any(|w| w.hwnd == cursor) {
+                remaining = remaining.saturating_sub(1);
+                if remaining == 0 {
+                    return true;
+                }
+            } else {
+                let mut name = [0u16; 32];
+                let count = GetClassNameW(cursor, name.as_mut_ptr(), name.len() as i32);
+                let class = String::from_utf16_lossy(&name[..count.max(0) as usize]);
+                if class == "WorkerW" {
+                    return false;
+                }
+            }
+            cursor = GetWindow(cursor, GW_HWNDNEXT);
+        }
+        false
+    }
+}
+
 fn create_walls(
     instance: HINSTANCE,
     preview: bool,
@@ -850,6 +928,7 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
         let mut theme_error_shown = false;
         let mut video_resume_time: Option<f64> = None;
         let mut last_video_path: Option<PathBuf> = None;
+        let mut recheck_at: Option<Instant> = None;
         loop {
             let mut msg: MSG = std::mem::zeroed();
             while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
@@ -910,8 +989,15 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
             if seconds.is_some_and(|s| start.elapsed() >= Duration::from_secs(s)) {
                 break;
             }
+            if DESKTOP_RECHECK.swap(false, Ordering::Relaxed) {
+                recheck_at = Some(Instant::now() + Duration::from_millis(350));
+            }
+            if recheck_at.is_some_and(|at| Instant::now() >= at) {
+                recheck_at = None;
+                DIRTY.store(true, Ordering::Relaxed);
+            }
             if REBUILD.swap(false, Ordering::Relaxed)
-                || walls.iter().any(|w| IsWindow(w.hwnd) == 0)
+                || (!walls.is_empty() && !walls_attached(&walls, preview))
                 || (walls.is_empty() && DIRTY.load(Ordering::Relaxed))
             {
                 let retained: Vec<_> = walls
@@ -1256,6 +1342,10 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                 );
             }
             let mut wait = clock.wait(Instant::now(), animated);
+            if let Some(at) = recheck_at {
+                let delay = at.saturating_duration_since(Instant::now());
+                wait = Some(wait.map_or(delay, |current| current.min(delay)));
+            }
             if let Some(s) = seconds {
                 let remaining = Duration::from_secs(s).saturating_sub(start.elapsed());
                 wait = Some(wait.map_or(remaining, |delay| delay.min(remaining)));
@@ -1270,6 +1360,19 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wallpaper_setting_change_detects_desktop_background_updates() {
+        assert!(is_wallpaper_setting_change(
+            SPI_SETDESKWALLPAPER as usize,
+            None
+        ));
+        assert!(is_wallpaper_setting_change(0, Some("Control Panel\\Desktop")));
+        assert!(is_wallpaper_setting_change(0, Some("control panel\\desktop")));
+        assert!(is_wallpaper_setting_change(0, Some("WindowsThemeElement")));
+        assert!(!is_wallpaper_setting_change(0, Some("Environment")));
+        assert!(!is_wallpaper_setting_change(0, Some("intl")));
+        assert!(!is_wallpaper_setting_change(0, None));
+    }
     #[test]
     fn still_bitmap_creates_and_clears_ram_cleanly() {
         let bmp = StillBitmap::from_bgra(4, 4, &[255; 64]).expect("create DIB bitmap");
