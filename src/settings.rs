@@ -1,14 +1,18 @@
 use crate::i18n::Language;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::{HashMap, HashSet},
     error::Error,
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
 
-const MAX_FILE: usize = 65536;
+/// Room for lists of several thousand files.
+const MAX_FILE: usize = 1 << 20;
+/// How much of two files is compared at a time.
+const BLOCK: usize = 1 << 16;
 
 pub type SettingsError = Box<dyn Error + Send + Sync>;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +72,74 @@ pub fn validate_file(media: Media, path: &Path) -> Result<(), SettingsError> {
     }
     Ok(())
 }
+/// The files directly inside `folder` that `media` can use, by name.
+pub fn folder_files(media: Media, folder: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut files: Vec<PathBuf> = fs::read_dir(folder)?
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| validate_file(media, path).is_ok())
+        .collect();
+    files.sort_by_cached_key(|path| path.to_string_lossy().to_lowercase());
+    Ok(files)
+}
+fn same_content(a: &Path, b: &Path) -> std::io::Result<bool> {
+    let (mut a, mut b) = (
+        BufReader::with_capacity(BLOCK, File::open(a)?),
+        BufReader::with_capacity(BLOCK, File::open(b)?),
+    );
+    loop {
+        let (left, right) = (a.fill_buf()?, b.fill_buf()?);
+        let count = left.len().min(right.len());
+        if left[..count] != right[..count] || (count == 0 && left.len() != right.len()) {
+            return Ok(false);
+        }
+        if count == 0 {
+            return Ok(true);
+        }
+        a.consume(count);
+        b.consume(count);
+    }
+}
+/// The files a list already holds, to recognize copies under any name.
+pub struct Known {
+    paths: HashSet<String>,
+    by_size: HashMap<u64, Vec<PathBuf>>,
+}
+impl Known {
+    pub fn new(listed: &[PathBuf]) -> Self {
+        let mut known = Self {
+            paths: HashSet::new(),
+            by_size: HashMap::new(),
+        };
+        for path in listed {
+            known.insert(path);
+        }
+        known
+    }
+    fn insert(&mut self, path: &Path) {
+        self.paths.insert(path.to_string_lossy().to_lowercase());
+        if let Ok(info) = path.metadata() {
+            let same_size = self.by_size.entry(info.len()).or_default();
+            same_size.push(path.to_path_buf());
+        }
+    }
+    /// The listed file with the same content as `path`.
+    pub fn copy_of(&self, path: &Path) -> Option<&Path> {
+        let same_size = self.by_size.get(&path.metadata().ok()?.len())?;
+        same_size
+            .iter()
+            .find(|listed| same_content(listed, path).unwrap_or(false))
+            .map(PathBuf::as_path)
+    }
+    /// True the first time a file with this content is seen.
+    pub fn add(&mut self, path: &Path) -> bool {
+        let listed = self.paths.contains(&path.to_string_lossy().to_lowercase());
+        if listed || self.copy_of(path).is_some() {
+            return false;
+        }
+        self.insert(path);
+        true
+    }
+}
 /// How a still picture is placed on a screen with a different shape.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -112,6 +184,12 @@ impl Settings {
             Media::Image => &mut self.images,
         }
     }
+    /// Lists `paths` without the ones already there; the wallpaper stays.
+    pub fn add_files(&mut self, media: Media, paths: Vec<PathBuf>) {
+        let files = self.files_mut(media);
+        let known: HashSet<PathBuf> = files.iter().cloned().collect();
+        files.extend(paths.into_iter().filter(|path| !known.contains(path)));
+    }
     /// Puts `path` on the wallpaper, listing it once.
     pub fn use_file(&mut self, media: Media, path: PathBuf) {
         let files = self.files_mut(media);
@@ -153,7 +231,7 @@ pub fn load_settings(path: &Path) -> Result<Settings, SettingsError> {
     let mut bytes = Vec::new();
     file.take(MAX_FILE as u64 + 1).read_to_end(&mut bytes)?;
     if bytes.len() > MAX_FILE {
-        return Err("Settings file exceeds 64 KiB".into());
+        return Err("Settings file exceeds 1 MiB".into());
     }
     let mut settings: Settings = serde_json::from_slice(&bytes)?;
     // Files written before the video list existed only name the current video.

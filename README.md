@@ -27,6 +27,8 @@ Cửa sổ cài đặt có nền tối và chia làm bốn phần: Video, Ảnh,
 
 Ở phần Video, bấm "Thêm video..." để đưa file `.mp4` hoặc `.mkv` vào danh sách. Mỗi video có ảnh xem trước, bấm vào ảnh là đổi hình nền ngay. "Bỏ khỏi danh sách" chỉ gỡ video đang chọn khỏi puwdesk, file gốc vẫn còn. Dùng bàn phím thì phím cách để chọn, Delete để bỏ, Esc để đóng cửa sổ. Muốn quay lại Floating Garden, bấm vào ảnh của nó ở phần Theme.
 
+"Thêm thư mục..." đưa mọi file dùng được trong một thư mục vào danh sách một lượt, không tìm trong thư mục con và không đổi hình nền đang dùng. File có nội dung giống hệt một file đã có thì bị bỏ qua, kể cả khi khác tên. File thêm vào thư mục sau đó không tự vào danh sách, cần bấm thêm lại.
+
 Video phát lặp, không tiếng, cắt từ giữa cho vừa màn hình mà không bị kéo giãn. App chỉ lưu đường dẫn chứ không sao chép video, nên hãy để file ở nguyên chỗ đã chọn. Nên dùng MP4 hoặc MKV mã hóa H.264. Codec phải được Windows hỗ trợ; Windows N cần cài Media Feature Pack. Bấm hủy ở hộp chọn video thì hình nền giữ nguyên. Hộp chọn chạy trên thread riêng nên cửa sổ cài đặt không bị khóa.
 
 Phần Ảnh dùng giống hệt phần Video, nhận file `.jpg`, `.jpeg` và `.png`. Ảnh tự xoay theo hướng máy ảnh đã ghi. puwdesk chỉ vẽ ảnh một lần rồi nghỉ, nên ảnh gần như không tốn CPU hay GPU.

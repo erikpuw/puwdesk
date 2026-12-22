@@ -4,12 +4,16 @@ use crate::{
 };
 use puwdesk::{
     i18n::{Language, TextKey, text},
-    settings::{Media, PictureFit, Settings, Wallpaper, save_settings, validate_file},
+    settings::{
+        Known, Media, PictureFit, Settings, Wallpaper, folder_files, save_settings, validate_file,
+    },
     themes::floating_garden,
 };
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
+    ffi::OsString,
+    os::windows::ffi::OsStringExt,
     path::{Path, PathBuf},
     ptr::{null, null_mut},
     rc::Rc,
@@ -18,6 +22,16 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, Sender},
     },
+};
+use windows::{
+    Win32::{
+        System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree},
+        UI::Shell::{
+            FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog,
+            SIGDN_FILESYSPATH,
+        },
+    },
+    core::{HRESULT, HSTRING},
 };
 use windows_sys::Win32::{
     Foundation::*,
@@ -53,6 +67,7 @@ const THEME: i32 = 114;
 const SCROLL: i32 = 115;
 const FIT_LABEL: i32 = 116;
 const FIT: i32 = 117;
+const ADD_FOLDER: i32 = 118;
 /// One navigation button per page, in page order.
 const NAV: [(i32, TextKey); 4] = [
     (120, TextKey::Video),
@@ -79,6 +94,9 @@ const FILE_TILE: (i32, i32) = (144, 81);
 const THEME_TILE: (i32, i32) = (224, 126);
 const TILE_BORDER: i32 = 3;
 const CAPTION: i32 = 24;
+/// How many tiles fit side by side, and how many rows are visible at once.
+const COLUMNS: usize = 3;
+const ROWS: usize = 3;
 
 const fn rgb(hex: u32) -> COLORREF {
     (hex >> 16) | (hex & 0xff00) | ((hex & 0xff) << 16)
@@ -96,7 +114,12 @@ const ACCENT_HOVER: COLORREF = rgb(0x27693f);
 const ACCENT_LIGHT: COLORREF = rgb(0x5cc48a);
 const WHITE: COLORREF = rgb(0xffffff);
 
-type PickResult = Result<Option<PathBuf>, String>;
+enum Picked {
+    File(PathBuf),
+    /// The files to add, or why there are none.
+    Folder(PathBuf, Result<Vec<PathBuf>, TextKey>),
+}
+type PickResult = Result<Option<Picked>, String>;
 type PendingPicker = (usize, Media, Receiver<PickResult>, Arc<AtomicBool>);
 
 struct PickerOwner(HWND);
@@ -156,6 +179,51 @@ unsafe extern "system" fn picker_hook(hwnd: HWND, msg: u32, _: WPARAM, param: LP
         }
     }
     0
+}
+thread_local! {
+    /// The owner of the folder dialog open on this thread, and whether the dialog should close.
+    static FOLDER_DIALOG: RefCell<Option<(HWND, Arc<AtomicBool>)>> = const { RefCell::new(None) };
+}
+unsafe extern "system" fn folder_timer(_: HWND, _: u32, _: usize, _: u32) {
+    let canceled = FOLDER_DIALOG.with_borrow(|open| {
+        open.as_ref()
+            .filter(|(_, cancel)| cancel.load(Ordering::Acquire))
+            .map(|(owner, _)| *owner)
+    });
+    if let Some(owner) = canceled {
+        unsafe {
+            let dialog = GetWindow(owner, GW_ENABLEDPOPUP);
+            if !dialog.is_null() && dialog != owner {
+                PostMessageW(dialog, WM_CLOSE, 0, 0);
+            }
+        }
+    }
+}
+/// Asks for a folder; `None` when the dialog is canceled.
+fn pick_folder(
+    owner: &PickerOwner,
+    title: &str,
+    cancel: Arc<AtomicBool>,
+) -> windows::core::Result<Option<PathBuf>> {
+    unsafe {
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        dialog.SetOptions(dialog.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
+        dialog.SetTitle(&HSTRING::from(title))?;
+        FOLDER_DIALOG.set(Some((owner.0, cancel)));
+        let timer = SetTimer(null_mut(), 0, 50, Some(folder_timer));
+        let shown = dialog.Show(Some(windows::Win32::Foundation::HWND(owner.0)));
+        KillTimer(null_mut(), timer);
+        FOLDER_DIALOG.set(None);
+        match shown {
+            Err(error) if error.code() == HRESULT::from_win32(ERROR_CANCELLED) => return Ok(None),
+            shown => shown?,
+        }
+        let name = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+        let path = PathBuf::from(OsString::from_wide(name.as_wide()));
+        CoTaskMemFree(Some(name.0 as *const _));
+        Ok(Some(path))
+    }
 }
 /// The three sizes of Segoe UI the window uses.
 #[derive(Clone, Copy)]
@@ -284,6 +352,8 @@ struct UiState {
     listed: RefCell<Vec<PathBuf>>,
     theme_preview: Option<PathBuf>,
     previews: RefCell<HashMap<PathBuf, Preview>>,
+    /// How many previews the worker thread still owes.
+    awaited: Cell<usize>,
     loaded: (Sender<Loaded>, Receiver<Loaded>),
     loading: Arc<AtomicBool>,
 }
@@ -308,6 +378,7 @@ impl UiState {
             listed: RefCell::default(),
             theme_preview: floating_garden::file("png").ok(),
             previews: RefCell::default(),
+            awaited: Cell::new(0),
             loaded: mpsc::channel(),
             loading: Arc::default(),
         }
@@ -341,6 +412,7 @@ impl UiState {
                 (HEADING, NAV[page].1),
                 (EMPTY, none),
                 (ADD, add),
+                (ADD_FOLDER, TextKey::AddFolder),
                 (REMOVE, TextKey::RemoveFile),
                 (INTERACTION, TextKey::Interaction),
                 (REDUCED, TextKey::ReducedMotion),
@@ -390,6 +462,7 @@ impl UiState {
                 (SCROLL, files && !empty),
                 (EMPTY, files && empty),
                 (ADD, files),
+                (ADD_FOLDER, files),
                 (REMOVE, files),
                 (FIT_LABEL, page == IMAGE_PAGE),
                 (FIT, page == IMAGE_PAGE),
@@ -418,6 +491,7 @@ impl UiState {
             let files = settings.files(media);
             let list = GetDlgItem(hwnd, FILES);
             if *self.listed.borrow() != files {
+                SendMessageW(list, WM_SETREDRAW, 0, 0);
                 SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
                 *self.listed.borrow_mut() = files.to_vec();
                 for (index, path) in files.iter().enumerate() {
@@ -430,11 +504,7 @@ impl UiState {
                     };
                     SendMessageW(list, LVM_INSERTITEMW, 0, &raw const item as isize);
                 }
-                self.previews.borrow_mut().retain(|path, _| {
-                    settings.videos.contains(path)
-                        || settings.images.contains(path)
-                        || Some(path) == self.theme_preview.as_ref()
-                });
+                SendMessageW(list, WM_SETREDRAW, 1, 0);
                 self.load_previews(hwnd);
             }
             if let Some((_, path)) = settings.wallpaper.file()
@@ -451,37 +521,48 @@ impl UiState {
             self.update_remove(hwnd);
         }
     }
+    /// Asks for the previews near the visible rows and drops the ones scrolled far away.
     fn load_previews(&self, hwnd: HWND) {
-        let mut wanted = Vec::new();
-        {
-            let previews = self.previews.borrow();
-            let files = self.listed.borrow();
-            let theme = self.theme_preview.iter().cloned().collect();
-            for (paths, size) in [(files.clone(), FILE_TILE), (theme, THEME_TILE)] {
-                let paths: Vec<_> = paths
-                    .into_iter()
-                    .filter(|p| !previews.contains_key(p))
-                    .collect();
-                if !paths.is_empty() {
-                    wanted.push((paths, self.scaled(size)));
-                }
-            }
+        // One batch at a time, so fast scrolling skips the rows it passes.
+        if self.awaited.get() > 0 {
+            return;
         }
-        for (paths, size) in wanted {
-            if let Err(error) = thumbnail::load(
+        let row = self.scale(FILE_TILE.1 + CAPTION + 7);
+        let position = unsafe { list_thumb(GetDlgItem(hwnd, SCROLL)) }.map_or(0, |(_, at)| at);
+        let near: Vec<PathBuf> = {
+            let files = self.listed.borrow();
+            preview_order((position.max(0) / row) as usize, files.len())
+                .into_iter()
+                .map(|index| files[index].clone())
+                .collect()
+        };
+        let theme: Vec<_> = self.theme_preview.iter().cloned().collect();
+        let mut previews = self.previews.borrow_mut();
+        previews.retain(|path, _| near.contains(path) || theme.contains(path));
+        for (paths, size) in [(near, FILE_TILE), (theme, THEME_TILE)] {
+            let mut paths = paths;
+            paths.retain(|path| !previews.contains_key(path));
+            paths.truncate(COLUMNS * ROWS);
+            let count = paths.len();
+            if count == 0 {
+                continue;
+            }
+            match thumbnail::load(
                 paths,
-                size,
+                self.scaled(size),
                 hwnd,
                 PREVIEW_READY,
                 self.loaded.0.clone(),
                 self.loading.clone(),
             ) {
-                eprintln!("Previews: {error}");
+                Ok(()) => self.awaited.set(self.awaited.get() + count),
+                Err(error) => eprintln!("Previews: {error}"),
             }
         }
     }
     fn previews_ready(&self, hwnd: HWND) {
         for loaded in self.loaded.1.try_iter() {
+            self.awaited.set(self.awaited.get().saturating_sub(1));
             let theme = Some(&loaded.path) == self.theme_preview.as_ref();
             let size = self.scaled(if theme { THEME_TILE } else { FILE_TILE });
             // A DPI change or a removal may have overtaken this result.
@@ -491,6 +572,7 @@ impl UiState {
                     .insert(loaded.path, loaded.preview);
             }
         }
+        self.load_previews(hwnd);
         for id in [FILES, THEME] {
             unsafe {
                 InvalidateRect(GetDlgItem(hwnd, id), null(), 0);
@@ -538,7 +620,8 @@ impl UiState {
                 (SCROLL, CLIENT.0 - 14, 46, 10, 338),
                 (EMPTY, left, 50, width, 326),
                 (ADD, left, 392, 130, 32),
-                (REMOVE, left + 138, 392, 160, 32),
+                (ADD_FOLDER, left + 138, 392, 150, 32),
+                (REMOVE, left + 296, 392, 160, 32),
                 (THEME, left - TILE_BORDER, 50, theme.0, theme.1),
                 (INTERACTION, left, 224, width, 32),
                 (REDUCED, left, 256, width, 32),
@@ -619,10 +702,11 @@ impl UiState {
         if info.hdr.idFrom as i32 == FILES {
             return match info.dwDrawStage {
                 CDDS_PREPAINT => {
-                    // The list repaints whenever it scrolls, so the thumb follows from here.
+                    // The list repaints whenever it scrolls, so the thumb and the previews follow from here.
                     unsafe {
-                        let scroll = GetDlgItem(GetParent(info.hdr.hwndFrom), SCROLL);
-                        InvalidateRect(scroll, null(), 0);
+                        let window = GetParent(info.hdr.hwndFrom);
+                        InvalidateRect(GetDlgItem(window, SCROLL), null(), 0);
+                        self.load_previews(window);
                     }
                     CDRF_NOTIFYITEMDRAW as isize
                 }
@@ -890,7 +974,7 @@ impl UiState {
                 SendMessageW(GetDlgItem(hwnd, id), BM_GETCHECK, 0, 0) == BST_CHECKED as isize;
             let mut settings = self.settings.borrow().clone();
             match id {
-                ADD => return self.begin_picker(hwnd),
+                ADD | ADD_FOLDER => return self.begin_picker(hwnd, id == ADD_FOLDER),
                 REMOVE => return self.remove_selected(hwnd),
                 STARTUP => {
                     if let Err(error) = puwdesk::autostart::set_enabled(checked) {
@@ -965,7 +1049,14 @@ impl UiState {
             );
         }
     }
-    fn begin_picker(&self, hwnd: HWND) {
+    fn enable_adding(&self, hwnd: HWND, enabled: bool) {
+        for id in [ADD, ADD_FOLDER] {
+            unsafe {
+                EnableWindow(GetDlgItem(hwnd, id), i32::from(enabled));
+            }
+        }
+    }
+    fn begin_picker(&self, hwnd: HWND, folder: bool) {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static NEXT: AtomicUsize = AtomicUsize::new(1);
         if self.picker.borrow().is_some() {
@@ -988,6 +1079,7 @@ impl UiState {
             Media::Image => (TextKey::AddImage, TextKey::Image),
         };
         let language = self.settings.borrow().language;
+        let key = if folder { TextKey::AddFolder } else { key };
         let title = text(key, language).to_owned();
         let patterns = media
             .extensions()
@@ -999,12 +1091,31 @@ impl UiState {
             "{} ({patterns})\0{patterns}\0",
             text(kind, language)
         ));
+        let listed = self.settings.borrow().files(media).to_vec();
         let spawned = std::thread::Builder::new()
             .name("puwdesk-file-picker".into())
             .spawn(move || {
                 let result = (|| unsafe {
                     // Own the modal dialog and its COM apartment on the same worker thread.
                     let dialog_owner = PickerOwner::new(bounds)?;
+                    let cancel = worker_cancel;
+                    if folder {
+                        let Some(path) = pick_folder(&dialog_owner, &title, cancel.clone())
+                            .map_err(|e| e.to_string())?
+                        else {
+                            return Ok(None);
+                        };
+                        let mut files = folder_files(media, &path).map_err(|e| e.to_string())?;
+                        let empty = files.is_empty();
+                        let mut known = Known::new(&listed);
+                        files.retain(|file| !cancel.load(Ordering::Acquire) && known.add(file));
+                        let files = match (empty, files.is_empty()) {
+                            (true, _) => Err(TextKey::EmptyFolder),
+                            (false, true) => Err(TextKey::NothingNew),
+                            _ => Ok(files),
+                        };
+                        return Ok(Some(Picked::Folder(path, files)));
+                    }
                     let mut file = vec![0u16; 32768];
                     let title = wide(&title);
                     let mut dialog: OPENFILENAMEW = std::mem::zeroed();
@@ -1015,18 +1126,22 @@ impl UiState {
                     dialog.nMaxFile = file.len() as u32;
                     dialog.lpstrTitle = title.as_ptr();
                     dialog.lpfnHook = Some(picker_hook);
-                    dialog.lCustData = Arc::as_ptr(&worker_cancel) as isize;
+                    dialog.lCustData = Arc::as_ptr(&cancel) as isize;
                     dialog.Flags = OFN_ENABLEHOOK
                         | OFN_FILEMUSTEXIST
                         | OFN_PATHMUSTEXIST
                         | OFN_NOCHANGEDIR
                         | OFN_EXPLORER;
                     if GetOpenFileNameW(&mut dialog) != 0 {
-                        use std::os::windows::ffi::OsStringExt;
                         let end = file.iter().position(|v| *v == 0).unwrap_or(file.len());
-                        let path = PathBuf::from(std::ffi::OsString::from_wide(&file[..end]));
+                        let path = PathBuf::from(OsString::from_wide(&file[..end]));
                         validate_file(media, &path)
-                            .map(|_| Some(path))
+                            .map(|_| {
+                                // A copy of a listed file uses the listed one.
+                                let known = Known::new(&listed);
+                                let used = known.copy_of(&path).map(Path::to_path_buf);
+                                Some(Picked::File(used.unwrap_or(path)))
+                            })
                             .map_err(|e| e.to_string())
                     } else {
                         let error = CommDlgExtendedError();
@@ -1045,9 +1160,7 @@ impl UiState {
         match spawned {
             Ok(_) => {
                 *self.picker.borrow_mut() = Some((token, media, receive, cancel));
-                unsafe {
-                    EnableWindow(GetDlgItem(hwnd, ADD), 0);
-                }
+                self.enable_adding(hwnd, false);
             }
             Err(e) => self.file_error(hwnd, media, &e.to_string()),
         }
@@ -1070,11 +1183,17 @@ impl UiState {
             }
             return;
         }
-        unsafe {
-            EnableWindow(GetDlgItem(hwnd, ADD), 1);
-        }
+        self.enable_adding(hwnd, true);
         match receive.try_recv() {
-            Ok(Ok(Some(path))) => {
+            Ok(Ok(Some(Picked::Folder(folder, Err(why))))) => {
+                self.show_error(hwnd, why, &folder.display().to_string());
+            }
+            Ok(Ok(Some(Picked::Folder(_, Ok(files))))) => {
+                let mut settings = self.settings.borrow().clone();
+                settings.add_files(media, files);
+                self.apply(hwnd, settings);
+            }
+            Ok(Ok(Some(Picked::File(path)))) => {
                 let mut settings = self.settings.borrow().clone();
                 settings.use_file(media, path);
                 self.apply(hwnd, settings);
@@ -1243,6 +1362,15 @@ unsafe extern "system" fn scroll_procedure(hwnd: HWND, msg: u32, w: WPARAM, l: L
         }
         DefWindowProcW(hwnd, msg, w, l)
     }
+}
+/// The files whose previews are kept: the visible rows first, then a screenful below and above.
+fn preview_order(first_row: usize, count: usize) -> Vec<usize> {
+    let row = |row: usize| row * COLUMNS;
+    let above = row(first_row.saturating_sub(ROWS))..row(first_row);
+    (row(first_row)..row(first_row + 2 * ROWS))
+        .chain(above)
+        .filter(|index| *index < count)
+        .collect()
 }
 fn fit_name(fit: PictureFit) -> TextKey {
     match fit {
@@ -1506,6 +1634,7 @@ impl SettingsWindow {
                 (SCROLL, "PuwDesk.Scroll", 0),
                 (EMPTY, "STATIC", SS_CENTER | SS_CENTERIMAGE),
                 (ADD, "BUTTON", push),
+                (ADD_FOLDER, "BUTTON", push),
                 (REMOVE, "BUTTON", push),
                 (THEME, "BUTTON", push),
                 (INTERACTION, "BUTTON", check),
@@ -1600,6 +1729,11 @@ mod tests {
     #[test]
     #[ignore = "requires an interactive Windows desktop; opens and automatically cancels a test dialog"]
     fn native_picker_cancel_preserves_settings_and_keeps_owner_responsive() {
+        for button in [ADD, ADD_FOLDER] {
+            cancel_picker(button);
+        }
+    }
+    fn cancel_picker(button: i32) {
         use std::time::{Duration, Instant};
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
         unsafe {
@@ -1612,7 +1746,7 @@ mod tests {
             .unwrap();
             let hwnd = ui.hwnd;
             let state = &ui.data;
-            state.changed(hwnd, ADD);
+            state.changed(hwnd, button);
             let start = Instant::now();
             let mut disabled = false;
             let mut done = false;
@@ -1644,7 +1778,7 @@ mod tests {
             );
             assert_eq!(state.settings.borrow().wallpaper, Wallpaper::Theme);
             assert!(state.picker.borrow().is_none());
-            assert_ne!(IsWindowEnabled(GetDlgItem(hwnd, ADD)), 0);
+            assert_ne!(IsWindowEnabled(GetDlgItem(hwnd, button)), 0);
             DestroyWindow(hwnd);
             assert!(
                 !disabled,
@@ -1672,6 +1806,33 @@ mod tests {
     }
 
     #[test]
+    fn previews_load_from_the_visible_rows_outward_and_stay_few() {
+        assert_eq!(preview_order(0, 4), [0, 1, 2, 3]);
+        assert!(preview_order(0, 0).is_empty());
+        let order = preview_order(10, 5000);
+        assert_eq!(order[..9], [30, 31, 32, 33, 34, 35, 36, 37, 38]);
+        assert_eq!(
+            (order.iter().min(), order.iter().max()),
+            (Some(&21), Some(&47))
+        );
+    }
+
+    #[test]
+    fn a_picked_folder_is_listed_without_changing_the_wallpaper() {
+        let (send, receive) = mpsc::channel();
+        let files: Vec<PathBuf> = vec!["C:/a.mp4".into(), "C:/b.mp4".into()];
+        send.send(Ok(Some(Picked::Folder("C:/".into(), Ok(files.clone())))))
+            .unwrap();
+        let folder = std::env::temp_dir().join(format!("puwdesk-folder-{}", std::process::id()));
+        let mut state = state(4, receive, Arc::default());
+        state.path = folder.join("settings.json");
+        state.picked(null_mut(), 4);
+        std::fs::remove_dir_all(folder).unwrap();
+        assert_eq!(state.settings.borrow().videos, files);
+        assert_eq!(state.settings.borrow().wallpaper, Wallpaper::Theme);
+    }
+
+    #[test]
     fn stale_picker_result_cannot_consume_a_new_windows_selection() {
         let (_send, receive) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -1685,7 +1846,7 @@ mod tests {
     #[test]
     fn closing_settings_discards_a_completed_video_selection() {
         let (send, receive) = mpsc::channel();
-        send.send(Ok(Some(PathBuf::from("C:/must-not-be-saved.mp4"))))
+        send.send(Ok(Some(Picked::File("C:/must-not-be-saved.mp4".into()))))
             .unwrap();
         let state = state(3, receive, Arc::new(AtomicBool::new(true)));
         state.close_pending.set(true);

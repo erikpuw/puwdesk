@@ -1,7 +1,8 @@
 use puwdesk::{
     i18n::{Language, TextKey, text},
     settings::{
-        Media, PictureFit, Settings, Wallpaper, load_settings, save_settings, validate_file,
+        Known, Media, PictureFit, Settings, Wallpaper, folder_files, load_settings, save_settings,
+        validate_file,
     },
 };
 use std::{fs, path::PathBuf};
@@ -139,11 +140,57 @@ fn pictures_have_their_own_list_and_file_types() {
 }
 
 #[test]
+fn a_folder_adds_its_usable_files_once_by_name_and_keeps_the_wallpaper() {
+    let f = Fixture::new();
+    for name in ["b.PNG", "A.jpg", "clip.mp4", "notes.txt"] {
+        fs::write(f.0.join(name), b"x").unwrap();
+    }
+    fs::write(f.0.join("empty.jpg"), b"").unwrap();
+    fs::create_dir(f.0.join("inner.jpg")).unwrap();
+    fs::write(f.0.join("inner.jpg/deep.jpg"), b"x").unwrap();
+    let found = folder_files(Media::Image, &f.0).unwrap();
+    assert_eq!(found, [f.0.join("A.jpg"), f.0.join("b.PNG")]);
+    let mut s = Settings::default();
+    s.use_file(Media::Image, f.0.join("b.PNG"));
+    let before = s.wallpaper.clone();
+    s.add_files(Media::Image, found);
+    assert_eq!(s.images, [f.0.join("b.PNG"), f.0.join("A.jpg")]);
+    assert_eq!(s.wallpaper, before);
+    assert!(folder_files(Media::Image, &f.0.join("missing")).is_err());
+}
+
+#[test]
+fn copies_are_recognized_by_content_under_any_name() {
+    let f = Fixture::new();
+    let file = |name: &str, content: &[u8]| {
+        let path = f.0.join(name);
+        fs::write(&path, content).unwrap();
+        path
+    };
+    let long = vec![7u8; 200_000];
+    let mut changed_end = long.clone();
+    changed_end[199_999] = 8;
+    let listed = file("one.jpg", &long);
+    let gone = f.0.join("gone.jpg");
+    let mut known = Known::new(&[listed.clone(), gone]);
+    assert!(!known.add(&f.0.join("ONE.JPG")));
+    assert_eq!(
+        known.copy_of(&file("copy.png", &long)),
+        Some(listed.as_path())
+    );
+    assert!(!known.add(&f.0.join("copy.png")));
+    let other = file("other.jpg", &changed_end);
+    assert!(known.add(&other));
+    assert!(!known.add(&file("other copy.jpg", &changed_end)));
+    assert!(known.add(&file("short.jpg", &long[1..])));
+}
+
+#[test]
 fn a_list_too_long_to_read_back_is_not_saved() {
     let f = Fixture::new();
     save_settings(&f.file(), &Settings::default()).unwrap();
     let s = Settings {
-        videos: vec!["x".repeat(70000).into()],
+        videos: vec!["x".repeat(1_100_000).into()],
         ..Settings::default()
     };
     assert!(save_settings(&f.file(), &s).is_err());
@@ -174,7 +221,7 @@ fn unwritable_parent_does_not_destroy_existing_file() {
 #[test]
 fn oversized_config_is_rejected() {
     let f = Fixture::new();
-    fs::write(f.file(), vec![b' '; 65537]).unwrap();
+    fs::write(f.file(), vec![b' '; (1 << 20) + 1]).unwrap();
     assert!(load_settings(&f.file()).is_err());
 }
 
@@ -197,6 +244,9 @@ fn ui_has_readable_distinct_translations_in_both_languages() {
         TextKey::AddVideo,
         TextKey::Image,
         TextKey::AddImage,
+        TextKey::AddFolder,
+        TextKey::EmptyFolder,
+        TextKey::NothingNew,
         TextKey::RemoveFile,
         TextKey::NoVideos,
         TextKey::NoImages,

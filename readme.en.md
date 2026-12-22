@@ -27,6 +27,8 @@ The settings window is dark and has four sections: Video, Pictures, Theme and Ge
 
 In Video, click "Add video..." to put an `.mp4` or `.mkv` file on the list. Each video has a preview picture; click it to switch the wallpaper right away. "Remove from list" only takes the selected video out of puwdesk and leaves the file alone. On the keyboard, Space picks a video, Delete removes it and Esc closes the window. To go back to Floating Garden, click its picture in Theme.
 
+"Add folder..." lists every usable file in a folder at once. It does not search subfolders or change the current wallpaper. A file with exactly the same content as one on the list is skipped, even under another name. Files you put in the folder later are not listed until you add the folder again.
+
 Videos loop without sound and crop from the center to fill the screen without stretching. The app saves the path instead of copying the video, so keep the file where it is. MP4 or MKV with H.264 is recommended. Windows must support the codec; Windows N requires the Media Feature Pack. Canceling the video picker keeps the current wallpaper. The picker runs on its own thread, so the settings window stays responsive.
 
 Pictures works the same way as Video and takes `.jpg`, `.jpeg` and `.png` files. Pictures are turned the way the camera recorded. puwdesk draws a picture once and then rests, so it uses almost no CPU or GPU.
