@@ -29,7 +29,10 @@ use windows_sys::Win32::{
     UI::{
         Controls::{Dialogs::*, *},
         HiDpi::*,
-        Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus, VK_DELETE, VK_SPACE},
+        Input::KeyboardAndMouse::{
+            EnableWindow, GetCapture, GetFocus, ReleaseCapture, SetCapture, SetFocus, VK_DELETE,
+            VK_SPACE,
+        },
         WindowsAndMessaging::*,
     },
 };
@@ -47,6 +50,7 @@ const REMOVE: i32 = 111;
 const VIDEOS: i32 = 112;
 const EMPTY: i32 = 113;
 const THEME: i32 = 114;
+const SCROLL: i32 = 115;
 /// One navigation button per page, in page order.
 const NAV: [(i32, TextKey); 3] = [
     (120, TextKey::Video),
@@ -346,6 +350,7 @@ impl UiState {
             let empty = s.videos.is_empty();
             for (id, visible) in [
                 (VIDEOS, page == VIDEO_PAGE && !empty),
+                (SCROLL, page == VIDEO_PAGE && !empty),
                 (EMPTY, page == VIDEO_PAGE && empty),
                 (ADD, page == VIDEO_PAGE),
                 (REMOVE, page == VIDEO_PAGE),
@@ -483,7 +488,9 @@ impl UiState {
                 (NAV[1].0, 8, 52, NAV_WIDTH - 16, 36),
                 (NAV[2].0, 8, 92, NAV_WIDTH - 16, 36),
                 (HEADING, left, 14, width, 26),
-                (VIDEOS, left - 8, 46, CLIENT.0 - left + 4, 338),
+                // The list is wide enough to push its own scroll bar out of the window; SCROLL replaces it.
+                (VIDEOS, left - 8, 46, CLIENT.0 - left + 8, 338),
+                (SCROLL, CLIENT.0 - 14, 46, 10, 338),
                 (EMPTY, left, 50, width, 326),
                 (ADD, left, 392, 130, 32),
                 (REMOVE, left + 138, 392, 160, 32),
@@ -497,7 +504,10 @@ impl UiState {
                 (EXIT, left, 392, 130, 32),
             ] {
                 let child = GetDlgItem(hwnd, id);
-                let [x, y, w, h] = [x, y, w, h].map(|v| self.scale(v));
+                let [x, y, mut w, h] = [x, y, w, h].map(|v| self.scale(v));
+                if id == VIDEOS {
+                    w += GetSystemMetricsForDpi(SM_CXVSCROLL, self.dpi.get() as u32);
+                }
                 MoveWindow(child, x, y, w, h, 1);
                 let font = match id {
                     HEADING => fonts.heading,
@@ -563,7 +573,14 @@ impl UiState {
         };
         if info.hdr.idFrom as i32 == VIDEOS {
             return match info.dwDrawStage {
-                CDDS_PREPAINT => CDRF_NOTIFYITEMDRAW as isize,
+                CDDS_PREPAINT => {
+                    // The list repaints whenever it scrolls, so the thumb follows from here.
+                    unsafe {
+                        let scroll = GetDlgItem(GetParent(info.hdr.hwndFrom), SCROLL);
+                        InvalidateRect(scroll, null(), 0);
+                    }
+                    CDRF_NOTIFYITEMDRAW as isize
+                }
                 CDDS_ITEMPREPAINT => {
                     self.draw_video(info, fonts);
                     CDRF_SKIPDEFAULT as isize
@@ -1034,6 +1051,124 @@ impl UiState {
         }
     }
 }
+/// Where the scroll thumb is, in pixels of the SCROLL control, and how the list scrolls with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Thumb {
+    top: i32,
+    height: i32,
+    travel: i32,
+    range: i32,
+}
+impl Thumb {
+    /// `None` when everything fits and there is nothing to scroll.
+    fn new(position: i32, page: i32, total: i32, track: i32, shortest: i32) -> Option<Self> {
+        let range = total - page;
+        if range <= 0 || page <= 0 || track <= shortest {
+            return None;
+        }
+        let height = (track * page / total).max(shortest);
+        let travel = track - height;
+        Some(Self {
+            top: position.clamp(0, range) * travel / range,
+            height,
+            travel,
+            range,
+        })
+    }
+    /// The list position that puts the top of the thumb at `top`.
+    fn position(&self, top: i32) -> i32 {
+        top.clamp(0, self.travel) * self.range / self.travel.max(1)
+    }
+}
+/// The list's thumb and its current position.
+unsafe fn list_thumb(scroll: HWND) -> Option<(Thumb, i32)> {
+    unsafe {
+        let mut info = SCROLLINFO {
+            cbSize: size_of::<SCROLLINFO>() as u32,
+            fMask: SIF_ALL,
+            ..std::mem::zeroed()
+        };
+        let list = GetDlgItem(GetParent(scroll), VIDEOS);
+        if GetScrollInfo(list, SB_VERT, &mut info) == 0 {
+            return None;
+        }
+        let mut rect: RECT = std::mem::zeroed();
+        GetClientRect(scroll, &mut rect);
+        let position = info.nPos - info.nMin;
+        let total = info.nMax - info.nMin + 1;
+        let shortest = 24 * GetDpiForWindow(scroll).max(96) as i32 / 96;
+        Thumb::new(position, info.nPage as i32, total, rect.bottom, shortest)
+            .map(|thumb| (thumb, position))
+    }
+}
+/// A slim scroll bar without a visible track, for the video list. While dragging, the window's user
+/// data holds how far below the top of the thumb it was grabbed.
+unsafe extern "system" fn scroll_procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        let y = (l >> 16) as i16 as i32;
+        match msg {
+            WM_ERASEBKGND => return 1,
+            WM_PAINT => {
+                let mut paint: PAINTSTRUCT = std::mem::zeroed();
+                let dc = BeginPaint(hwnd, &mut paint);
+                let mut rect: RECT = std::mem::zeroed();
+                GetClientRect(hwnd, &mut rect);
+                fill(dc, &rect, BACKGROUND);
+                if let Some((thumb, _)) = list_thumb(hwnd) {
+                    let inset = rect.right / 5;
+                    let bar = RECT {
+                        left: inset,
+                        top: thumb.top,
+                        right: rect.right - inset,
+                        bottom: thumb.top + thumb.height,
+                    };
+                    let dragging = GetCapture() == hwnd;
+                    fill(dc, &bar, if dragging { MUTED } else { LINE });
+                }
+                EndPaint(hwnd, &paint);
+                return 0;
+            }
+            WM_LBUTTONDOWN => {
+                if let Some((thumb, _)) = list_thumb(hwnd) {
+                    let inside = y - thumb.top;
+                    let grab = if (0..thumb.height).contains(&inside) {
+                        inside
+                    } else {
+                        thumb.height / 2
+                    };
+                    SetWindowLongPtrW(hwnd, GWLP_USERDATA, grab as isize);
+                    SetCapture(hwnd);
+                    SendMessageW(hwnd, WM_MOUSEMOVE, w, l);
+                    InvalidateRect(hwnd, null(), 0);
+                }
+                return 0;
+            }
+            WM_MOUSEMOVE if GetCapture() == hwnd => {
+                if let Some((thumb, position)) = list_thumb(hwnd) {
+                    let grab = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as i32;
+                    let step = thumb.position(y - grab) - position;
+                    let list = GetDlgItem(GetParent(hwnd), VIDEOS);
+                    SendMessageW(list, LVM_SCROLL, 0, step as isize);
+                }
+                return 0;
+            }
+            WM_LBUTTONUP => {
+                ReleaseCapture();
+                return 0;
+            }
+            WM_CAPTURECHANGED => {
+                InvalidateRect(hwnd, null(), 0);
+                return 0;
+            }
+            WM_MOUSEWHEEL => {
+                let list = GetDlgItem(GetParent(hwnd), VIDEOS);
+                return SendMessageW(list, msg, w, l);
+            }
+            _ => {}
+        }
+        DefWindowProcW(hwnd, msg, w, l)
+    }
+}
 fn title(path: &Path) -> String {
     path.file_stem()
         .unwrap_or_default()
@@ -1193,6 +1328,17 @@ impl SettingsWindow {
             if RegisterClassW(&wc) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
                 return Err("Cannot register settings window".into());
             }
+            let scroll = wide("PuwDesk.Scroll");
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(scroll_procedure),
+                hInstance: instance,
+                lpszClassName: scroll.as_ptr(),
+                hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+                ..std::mem::zeroed()
+            };
+            if RegisterClassW(&wc) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
+                return Err("Cannot register settings scroll bar".into());
+            }
             InitCommonControlsEx(&INITCOMMONCONTROLSEX {
                 dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
                 dwICC: ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES,
@@ -1260,8 +1406,14 @@ impl SettingsWindow {
                 (
                     VIDEOS,
                     "SysListView32",
-                    LVS_ICON | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_AUTOARRANGE | WS_TABSTOP,
+                    LVS_ICON
+                        | LVS_SINGLESEL
+                        | LVS_SHOWSELALWAYS
+                        | LVS_AUTOARRANGE
+                        | WS_TABSTOP
+                        | WS_CLIPSIBLINGS,
                 ),
+                (SCROLL, "PuwDesk.Scroll", 0),
                 (EMPTY, "STATIC", SS_CENTER | SS_CENTERIMAGE),
                 (ADD, "BUTTON", push),
                 (REMOVE, "BUTTON", push),
@@ -1302,8 +1454,10 @@ impl SettingsWindow {
             }
             ShowWindow(GetDlgItem(hwnd, HEADING), SW_SHOWNA);
             SetWindowTextW(GetDlgItem(hwnd, THEME), wide("Floating Garden").as_ptr());
+            // The scroll bar lies over the right edge of the list.
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+            SetWindowPos(GetDlgItem(hwnd, SCROLL), HWND_TOP, 0, 0, 0, 0, flags);
             let list = GetDlgItem(hwnd, VIDEOS);
-            SetWindowTheme(list, wide("DarkMode_Explorer").as_ptr(), null());
             let extended = LVS_EX_DOUBLEBUFFER | LVS_EX_INFOTIP;
             SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, extended as isize);
             SendMessageW(list, LVM_SETBKCOLOR, 0, BACKGROUND as isize);
@@ -1411,6 +1565,18 @@ mod tests {
         let state = UiState::new(Rc::default(), PathBuf::new(), null_mut(), false);
         *state.picker.borrow_mut() = Some((token, receive, cancel));
         state
+    }
+
+    #[test]
+    fn the_scroll_thumb_spans_the_list_and_maps_back_to_its_position() {
+        assert_eq!(Thumb::new(0, 338, 336, 338, 24), None);
+        let start = Thumb::new(0, 338, 1120, 338, 24).unwrap();
+        let end = Thumb::new(782, 338, 1120, 338, 24).unwrap();
+        assert_eq!(start.top, 0);
+        assert_eq!(end.top + end.height, 338);
+        assert_eq!(end.position(end.top), 782);
+        assert_eq!(end.position(-50), 0);
+        assert_eq!(Thumb::new(0, 338, 90000, 338, 24).unwrap().height, 24);
     }
 
     #[test]
