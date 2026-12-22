@@ -23,7 +23,7 @@
 | **Video** | Phát lặp file MP4 hoặc MKV, không tiếng. |
 | **Ảnh** | Dùng file JPG hoặc PNG. Có bốn kiểu hiển thị: Fill, Fit, Stretch và Center. |
 | **Danh sách** | Thêm từng file hoặc cả thư mục, có ảnh xem trước. File trùng nội dung tự được bỏ qua. |
-| **Tự tạm dừng** | Hình nền động dừng khi có cửa sổ phóng to hoặc toàn màn hình, khi khóa máy hay tắt màn hình. |
+| **Tự tạm dừng** | Hình nền động dừng về ảnh tĩnh và giải phóng bộ nhớ khi có cửa sổ phóng to, chơi game, khóa máy hay tắt màn hình. |
 | **Song ngữ** | Tiếng Việt và tiếng Anh, đổi ngay trong cài đặt. |
 
 ## Cài đặt

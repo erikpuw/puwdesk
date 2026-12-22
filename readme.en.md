@@ -23,7 +23,7 @@
 | **Video** | Loops MP4 or MKV files without sound. |
 | **Pictures** | Uses JPG or PNG files, with four display modes: Fill, Fit, Stretch and Center. |
 | **Lists** | Add single files or a whole folder, with previews. Files with the same content are skipped. |
-| **Auto pause** | Live wallpapers stop for maximized or fullscreen windows, when the PC locks and when the display turns off. |
+| **Auto pause** | Live wallpapers freeze to a still image and free up memory for maximized or fullscreen windows, games, lock screen and display off. |
 | **Two languages** | Vietnamese and English, switched in settings. |
 
 ## Install
