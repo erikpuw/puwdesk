@@ -32,7 +32,14 @@ In Video, click "Add video..." to put an `.mp4` or `.mkv` file on the list. Each
 
 Videos loop without sound and crop from the center to fill the screen without stretching. The app saves the path instead of copying the video, so keep the file where it is. MP4 or MKV with H.264 is recommended. Windows must support the codec; Windows N requires the Media Feature Pack. Canceling the video picker keeps the current wallpaper. The picker runs on its own thread, so the settings window stays responsive.
 
-Pictures works the same way as Video and takes `.jpg`, `.jpeg` and `.png` files. Pictures are also cropped from the center, and turned the way the camera recorded. puwdesk draws a picture once and then rests, so it uses almost no CPU or GPU.
+Pictures works the same way as Video and takes `.jpg`, `.jpeg` and `.png` files. Pictures are turned the way the camera recorded. puwdesk draws a picture once and then rests, so it uses almost no CPU or GPU.
+
+The "Display" box in Pictures applies to every picture:
+
+- Fill (default) covers the screen, keeps the proportions and crops the rest.
+- Fit shows the whole picture with black bars in the empty space.
+- Stretch covers the screen and may distort the picture.
+- Center keeps the original size in the middle. Small pictures get black borders and large ones lose their edges.
 
 Animation pauses when a maximized or fullscreen window covers a monitor, when the session locks, or when the display turns off. Regular windows and context menus leave the scene running.
 

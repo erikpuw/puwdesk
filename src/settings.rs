@@ -68,6 +68,24 @@ pub fn validate_file(media: Media, path: &Path) -> Result<(), SettingsError> {
     }
     Ok(())
 }
+/// How a still picture is placed on a screen with a different shape.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PictureFit {
+    /// Covers the screen and crops what sticks out.
+    #[default]
+    Fill,
+    /// Shows the whole picture with black bars.
+    Fit,
+    /// Covers the screen by changing the picture's proportions.
+    Stretch,
+    /// Keeps the picture's own pixels, cropped or surrounded by black.
+    Center,
+}
+impl PictureFit {
+    pub const ALL: [Self; 4] = [Self::Fill, Self::Fit, Self::Stretch, Self::Center];
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
@@ -79,6 +97,7 @@ pub struct Settings {
     pub videos: Vec<PathBuf>,
     /// The same for still pictures.
     pub images: Vec<PathBuf>,
+    pub picture_fit: PictureFit,
 }
 impl Settings {
     pub fn files(&self, media: Media) -> &[PathBuf] {
@@ -121,6 +140,7 @@ impl Default for Settings {
             wallpaper: Wallpaper::Theme,
             videos: Vec::new(),
             images: Vec::new(),
+            picture_fit: PictureFit::Fill,
         }
     }
 }

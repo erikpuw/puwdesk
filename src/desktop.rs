@@ -903,6 +903,7 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                 for wall in &mut walls {
                     wall.fit()?;
                     let renderer = wall.renderer.as_mut().unwrap();
+                    renderer.set_picture_fit(current_settings.picture_fit);
                     let before = renderer.frames;
                     if let Err(error) = renderer.draw(&wall.scene) {
                         file_error = Some(error.to_string());

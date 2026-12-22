@@ -4,7 +4,10 @@ use puwdesk::themes::floating_garden::{
     self as theme,
     scene::{Scene, SceneUniform},
 };
-use puwdesk::{settings::Wallpaper, video::VideoPlayer};
+use puwdesk::{
+    settings::{PictureFit, Wallpaper},
+    video::VideoPlayer,
+};
 use std::{cell::RefCell, mem::size_of, rc::Rc};
 use windows::{
     Win32::{
@@ -277,6 +280,7 @@ fn render_target(
 pub struct Renderer {
     source: Wallpaper,
     video_timestamp: Option<i64>,
+    picture_fit: PictureFit,
     /// A still picture is presented once and then stays on screen.
     picture_shown: bool,
     gpu: Rc<Gpu>,
@@ -346,6 +350,7 @@ impl Renderer {
             Ok(Self {
                 source: Wallpaper::Theme,
                 video_timestamp: None,
+                picture_fit: PictureFit::Fill,
                 picture_shown: false,
                 gpu,
                 swapchain,
@@ -405,7 +410,7 @@ impl Renderer {
                 if self.picture_shown {
                     return Ok(());
                 }
-                let pixels = picture::load(path, self.width, self.height)?;
+                let pixels = picture::load(path, self.width, self.height, self.picture_fit)?;
                 ctx.OMSetRenderTargets(None, None);
                 let buffer: ID3D11Texture2D = self.swapchain.GetBuffer(0)?;
                 ctx.UpdateSubresource(&buffer, 0, None, pixels.as_ptr().cast(), self.width * 4, 0);
@@ -486,6 +491,12 @@ impl Renderer {
     /// Why the theme pack could not be loaded, shown once to the user.
     pub fn theme_error(&self) -> Option<&str> {
         self.gpu.theme.as_ref().err().map(String::as_str)
+    }
+    pub fn set_picture_fit(&mut self, fit: PictureFit) {
+        if self.picture_fit != fit {
+            self.picture_fit = fit;
+            self.picture_shown = false;
+        }
     }
     pub fn set_wallpaper(&mut self, source: &Wallpaper, running: bool) -> Result<()> {
         if &*self.gpu.wallpaper.borrow() != source {

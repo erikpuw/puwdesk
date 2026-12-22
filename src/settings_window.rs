@@ -4,7 +4,7 @@ use crate::{
 };
 use puwdesk::{
     i18n::{Language, TextKey, text},
-    settings::{Media, Settings, Wallpaper, save_settings, validate_file},
+    settings::{Media, PictureFit, Settings, Wallpaper, save_settings, validate_file},
     themes::floating_garden,
 };
 use std::{
@@ -51,6 +51,8 @@ const FILES: i32 = 112;
 const EMPTY: i32 = 113;
 const THEME: i32 = 114;
 const SCROLL: i32 = 115;
+const FIT_LABEL: i32 = 116;
+const FIT: i32 = 117;
 /// One navigation button per page, in page order.
 const NAV: [(i32, TextKey); 4] = [
     (120, TextKey::Video),
@@ -67,6 +69,7 @@ const PREVIEW_READY: u32 = WM_APP + 41;
 
 // Static control styles, which windows-sys does not carry.
 const SS_CENTER: u32 = 0x1;
+const SS_RIGHT: u32 = 0x2;
 const SS_CENTERIMAGE: u32 = 0x200;
 const STYLE: u32 = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
 // Layout in pixels at 96 DPI.
@@ -273,6 +276,8 @@ struct UiState {
     dpi: Cell<i32>,
     page: Cell<usize>,
     startup: Cell<bool>,
+    /// The language the fit choices are listed in.
+    fit_language: Cell<Option<Language>>,
     picker: RefCell<Option<PendingPicker>>,
     close_pending: Cell<bool>,
     /// The files the list control currently holds, in order.
@@ -297,6 +302,7 @@ impl UiState {
             dpi: Cell::new(96),
             page: Cell::new(VIDEO_PAGE),
             startup: Cell::new(startup),
+            fit_language: Cell::new(None),
             picker: RefCell::new(None),
             close_pending: Cell::new(false),
             listed: RefCell::default(),
@@ -339,6 +345,7 @@ impl UiState {
                 (INTERACTION, TextKey::Interaction),
                 (REDUCED, TextKey::ReducedMotion),
                 (LANG_LABEL, TextKey::Language),
+                (FIT_LABEL, TextKey::PictureFit),
                 (STARTUP, TextKey::StartWithWindows),
                 (HINT, TextKey::Hint),
                 (EXIT, TextKey::Exit),
@@ -351,6 +358,16 @@ impl UiState {
                 usize::from(s.language == Language::En),
                 0,
             );
+            let fit = GetDlgItem(hwnd, FIT);
+            if self.fit_language.replace(Some(s.language)) != Some(s.language) {
+                SendMessageW(fit, CB_RESETCONTENT, 0, 0);
+                for choice in PictureFit::ALL {
+                    let name = wide(text(fit_name(choice), s.language));
+                    SendMessageW(fit, CB_ADDSTRING, 0, name.as_ptr() as isize);
+                }
+            }
+            let chosen = PictureFit::ALL.iter().position(|f| *f == s.picture_fit);
+            SendMessageW(fit, CB_SETCURSEL, chosen.unwrap_or(0), 0);
             for (id, on) in [
                 (INTERACTION, s.interaction),
                 (REDUCED, s.reduced_motion),
@@ -374,6 +391,8 @@ impl UiState {
                 (EMPTY, files && empty),
                 (ADD, files),
                 (REMOVE, files),
+                (FIT_LABEL, page == IMAGE_PAGE),
+                (FIT, page == IMAGE_PAGE),
                 (THEME, page == THEME_PAGE),
                 (INTERACTION, page == THEME_PAGE),
                 (REDUCED, page == THEME_PAGE),
@@ -511,7 +530,9 @@ impl UiState {
                 (NAV[1].0, 8, 52, NAV_WIDTH - 16, 36),
                 (NAV[2].0, 8, 92, NAV_WIDTH - 16, 36),
                 (NAV[3].0, 8, 132, NAV_WIDTH - 16, 36),
-                (HEADING, left, 14, width, 26),
+                (HEADING, left, 14, 160, 26),
+                (FIT_LABEL, left + width - 290, 12, 120, 24),
+                (FIT, left + width - 160, 10, 160, 160),
                 // The list is wide enough to push its own scroll bar out of the window; SCROLL replaces it.
                 (FILES, left - 8, 46, CLIENT.0 - left + 8, 338),
                 (SCROLL, CLIENT.0 - 14, 46, 10, 338),
@@ -888,6 +909,13 @@ impl UiState {
                             Language::Vi
                         }
                 }
+                FIT => {
+                    let index = SendMessageW(GetDlgItem(hwnd, FIT), CB_GETCURSEL, 0, 0);
+                    let Some(fit) = PictureFit::ALL.get(index as usize) else {
+                        return;
+                    };
+                    settings.picture_fit = *fit;
+                }
                 INTERACTION => settings.interaction = checked,
                 REDUCED => settings.reduced_motion = checked,
                 _ => return,
@@ -1216,6 +1244,14 @@ unsafe extern "system" fn scroll_procedure(hwnd: HWND, msg: u32, w: WPARAM, l: L
         DefWindowProcW(hwnd, msg, w, l)
     }
 }
+fn fit_name(fit: PictureFit) -> TextKey {
+    match fit {
+        PictureFit::Fill => TextKey::FitFill,
+        PictureFit::Fit => TextKey::FitWhole,
+        PictureFit::Stretch => TextKey::FitStretch,
+        PictureFit::Center => TextKey::FitCenter,
+    }
+}
 fn title(path: &Path) -> String {
     path.file_stem()
         .unwrap_or_default()
@@ -1280,7 +1316,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                     }
                 }
             } else if (w >> 16) as u32
-                == if id == LANG {
+                == if matches!(id, LANG | FIT) {
                     CBN_SELCHANGE
                 } else {
                     BN_CLICKED
@@ -1451,6 +1487,12 @@ impl SettingsWindow {
                 (NAV[2].0, "BUTTON", nav),
                 (NAV[3].0, "BUTTON", nav),
                 (HEADING, "STATIC", WS_GROUP),
+                (FIT_LABEL, "STATIC", SS_RIGHT | SS_CENTERIMAGE),
+                (
+                    FIT,
+                    "COMBOBOX",
+                    CBS_DROPDOWNLIST as u32 | WS_TABSTOP | WS_VSCROLL,
+                ),
                 (
                     FILES,
                     "SysListView32",
@@ -1510,7 +1552,9 @@ impl SettingsWindow {
             SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, extended as isize);
             SendMessageW(list, LVM_SETBKCOLOR, 0, BACKGROUND as isize);
             let languages = GetDlgItem(hwnd, LANG);
-            SetWindowTheme(languages, wide("DarkMode_CFD").as_ptr(), null());
+            for combo in [languages, GetDlgItem(hwnd, FIT)] {
+                SetWindowTheme(combo, wide("DarkMode_CFD").as_ptr(), null());
+            }
             for name in ["Tiếng Việt", "English"] {
                 SendMessageW(languages, CB_ADDSTRING, 0, wide(name).as_ptr() as isize);
             }

@@ -1,6 +1,8 @@
 use puwdesk::{
     i18n::{Language, TextKey, text},
-    settings::{Media, Settings, Wallpaper, load_settings, save_settings, validate_file},
+    settings::{
+        Media, PictureFit, Settings, Wallpaper, load_settings, save_settings, validate_file,
+    },
 };
 use std::{fs, path::PathBuf};
 struct Fixture(PathBuf);
@@ -41,6 +43,7 @@ fn first_run_defaults_to_vietnamese_and_roundtrips_english_and_options() {
         wallpaper: Wallpaper::Theme,
         videos: vec!["C:/clips/one.mp4".into()],
         images: vec!["C:/pictures/one.png".into()],
+        picture_fit: PictureFit::Center,
     };
     save_settings(&f.file(), &s).unwrap();
     assert_eq!(load_settings(&f.file()).unwrap(), s);
@@ -56,6 +59,10 @@ fn old_settings_keep_theme_and_video_path_roundtrips_without_copying_the_clip() 
         br#"{"language":"en","interaction":false,"reduced_motion":true}"#,
     )
     .unwrap();
+    assert_eq!(
+        load_settings(&f.file()).unwrap().picture_fit,
+        PictureFit::Fill
+    );
     assert_eq!(
         load_settings(&f.file()).unwrap().wallpaper,
         Wallpaper::Theme

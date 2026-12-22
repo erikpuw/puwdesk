@@ -1,6 +1,7 @@
-//! Still pictures, decoded by the Windows Imaging Component to exactly fill a wallpaper window.
+//! Still pictures, decoded by the Windows Imaging Component to the size of a wallpaper window.
 
 use crate::thumbnail::cover;
+use puwdesk::settings::PictureFit;
 use std::path::Path;
 use windows::{
     Win32::{
@@ -14,9 +15,32 @@ use windows::{
     core::{HSTRING, Interface, Result, w},
 };
 
-/// `width`x`height` opaque BGRA pixels, cropped from the center without stretching.
+/// The part of a `full` sized picture to show and the size to show it at, centered in `window`.
+fn place(
+    fit: PictureFit,
+    full: (i32, i32),
+    window: (i32, i32),
+) -> ((i32, i32, i32, i32), (i32, i32)) {
+    let whole = (0, 0, full.0, full.1);
+    match fit {
+        PictureFit::Fill => (cover(full.0, full.1, window.0, window.1), window),
+        PictureFit::Stretch => (whole, window),
+        PictureFit::Fit => {
+            let scale = (f64::from(window.0) / f64::from(full.0))
+                .min(f64::from(window.1) / f64::from(full.1));
+            let side = |full: i32| (f64::from(full) * scale).round().max(1.) as i32;
+            (whole, (side(full.0), side(full.1)))
+        }
+        PictureFit::Center => {
+            let (w, h) = (full.0.min(window.0), full.1.min(window.1));
+            (((full.0 - w) / 2, (full.1 - h) / 2, w, h), (w, h))
+        }
+    }
+}
+
+/// `width`x`height` opaque BGRA pixels, black where the picture does not reach.
 /// COM must be initialized on the calling thread.
-pub fn load(path: &Path, width: u32, height: u32) -> Result<Vec<u8>> {
+pub fn load(path: &Path, width: u32, height: u32, fit: PictureFit) -> Result<Vec<u8>> {
     unsafe {
         let factory: IWICImagingFactory =
             CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
@@ -47,7 +71,9 @@ pub fn load(path: &Path, width: u32, height: u32) -> Result<Vec<u8>> {
         )?;
         let (mut full_w, mut full_h) = (0, 0);
         converted.GetSize(&mut full_w, &mut full_h)?;
-        let (x, y, crop_w, crop_h) = cover(full_w as i32, full_h as i32, w as i32, h as i32);
+        let ((x, y, crop_w, crop_h), (shown_w, shown_h)) =
+            place(fit, (full_w as i32, full_h as i32), (w as i32, h as i32));
+        let (shown_w, shown_h) = (shown_w as u32, shown_h as u32);
         let cropped = factory.CreateBitmapClipper()?;
         cropped.Initialize(
             &converted,
@@ -59,7 +85,7 @@ pub fn load(path: &Path, width: u32, height: u32) -> Result<Vec<u8>> {
             },
         )?;
         let scaled = factory.CreateBitmapScaler()?;
-        scaled.Initialize(&cropped, w, h, WICBitmapInterpolationModeFant)?;
+        scaled.Initialize(&cropped, shown_w, shown_h, WICBitmapInterpolationModeFant)?;
         let mut picture: IWICBitmapSource = scaled.cast()?;
         if turn != WICBitmapTransformRotate0 {
             // Turning reads by column, which would decode the file over and over without this copy.
@@ -69,7 +95,14 @@ pub fn load(path: &Path, width: u32, height: u32) -> Result<Vec<u8>> {
             picture = turned.cast()?;
         }
         let mut pixels = vec![0; width as usize * height as usize * 4];
-        picture.CopyPixels(std::ptr::null(), width * 4, &mut pixels)?;
+        let (shown_w, shown_h) = if sideways {
+            (shown_h, shown_w)
+        } else {
+            (shown_w, shown_h)
+        };
+        let (left, top) = ((width - shown_w) / 2, (height - shown_h) / 2);
+        let start = (top as usize * width as usize + left as usize) * 4;
+        picture.CopyPixels(std::ptr::null(), width * 4, &mut pixels[start..])?;
         // Colors are premultiplied, so this shows transparent parts on black.
         for pixel in pixels.as_chunks_mut::<4>().0 {
             pixel[3] = 255;
@@ -138,11 +171,56 @@ mod tests {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
         let path = picture("crop.bmp", 4, &[10, 20, 30, 40, 50, 60, 70, 80]);
-        let pixels = load(&path, 2, 2);
+        let pixels = load(&path, 2, 2, PictureFit::Fill);
         std::fs::remove_file(&path).unwrap();
         let expected = [20, 30, 60, 70].map(|v| [v, v, v, 255]).concat();
         assert_eq!(pixels.unwrap(), expected);
-        assert!(load(&path, 2, 2).is_err());
+        assert!(load(&path, 2, 2, PictureFit::Fill).is_err());
+    }
+
+    #[test]
+    fn each_fit_places_the_picture_in_the_window() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let path = picture("fit.bmp", 4, &[10, 20, 30, 40, 50, 60, 70, 80]);
+        let gray = |width, height, fit| {
+            let pixels = load(&path, width, height, fit).unwrap();
+            assert!(pixels.iter().skip(3).step_by(4).all(|alpha| *alpha == 255));
+            pixels.into_iter().step_by(4).collect::<Vec<u8>>()
+        };
+        let fit = gray(4, 4, PictureFit::Fit);
+        let small = gray(6, 4, PictureFit::Center);
+        let large = gray(2, 1, PictureFit::Center);
+        let stretched = gray(4, 4, PictureFit::Stretch);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(
+            fit,
+            [0, 0, 0, 0, 10, 20, 30, 40, 50, 60, 70, 80, 0, 0, 0, 0]
+        );
+        assert_eq!(
+            small,
+            [
+                0, 0, 0, 0, 0, 0, 0, 10, 20, 30, 40, 0, 0, 50, 60, 70, 80, 0, 0, 0, 0, 0, 0, 0
+            ]
+        );
+        assert_eq!(large, [20, 30]);
+        assert_eq!(
+            (&stretched[..4], &stretched[12..]),
+            (&[10, 20, 30, 40][..], &[50, 60, 70, 80][..])
+        );
+    }
+
+    #[test]
+    fn fit_keeps_proportions_and_never_vanishes() {
+        let whole = |w, h| (0, 0, w, h);
+        let fit = |full, window| place(PictureFit::Fit, full, window);
+        assert_eq!(
+            fit((4000, 3000), (1920, 1080)),
+            (whole(4000, 3000), (1440, 1080))
+        );
+        assert_eq!(fit((100, 50), (1920, 1080)), (whole(100, 50), (1920, 960)));
+        assert_eq!(fit((9000, 1), (100, 100)), (whole(9000, 1), (100, 1)));
     }
 
     #[test]
