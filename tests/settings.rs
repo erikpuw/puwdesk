@@ -69,6 +69,9 @@ fn old_settings_keep_theme_and_video_path_roundtrips_without_copying_the_clip() 
     assert!(puwdesk::settings::validate_video(&f.0).is_err());
     assert!(puwdesk::settings::validate_video(std::path::Path::new("relative.mp4")).is_err());
     assert!(puwdesk::settings::validate_video(&f.0.join("missing.mp4")).is_err());
+    let mkv = f.0.join("clip.mkv");
+    fs::write(&mkv, b"test path only").unwrap();
+    assert!(puwdesk::settings::validate_video(&mkv).is_ok());
     let wrong = f.0.join("clip.txt");
     fs::write(&wrong, b"not a video").unwrap();
     assert!(puwdesk::settings::validate_video(&wrong).is_err());

@@ -8,7 +8,8 @@
 # Build-only: image, ico and winresource generate the multi-size Windows icon and resources.
 # Developer machine: Rust stable MSVC x64 and Microsoft C++ Build Tools / Windows SDK.
 # End user: Windows 10/11 x64 with a Direct3D 11-capable graphics driver. No runtime installer.
-# Media Foundation MP4 playback uses Windows system codecs; no FFmpeg runtime dependency.
+# Media Foundation MP4/MKV playback uses Windows system codecs; no FFmpeg runtime dependency.
+# Video previews in settings come from the Windows shell (windows crate, Win32_UI_Shell); no extra crate.
 # windows-core 0.62.2 is an existing windows dependency, now direct for COM callback macros.
 # Runtime: flate2 reads the gzip body of .pdtheme theme packs (src/theme_pack.rs).
 # Theme packer (tools/pack-theme, developer only, not shipped): intel_tex_2 (BC7, prebuilt ISPC kernels),

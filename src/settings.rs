@@ -25,11 +25,13 @@ pub fn validate_video(path: &Path) -> Result<(), SettingsError> {
     if !path.is_absolute()
         || !path
             .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("mp4"))
+            .is_some_and(|e| e.eq_ignore_ascii_case("mp4") || e.eq_ignore_ascii_case("mkv"))
         || !path.is_file()
         || path.metadata()?.len() == 0
     {
-        return Err("Choose an existing, nonempty local .mp4 file using an absolute path".into());
+        return Err(
+            "Choose an existing, nonempty local .mp4 or .mkv file using an absolute path".into(),
+        );
     }
     Ok(())
 }

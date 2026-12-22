@@ -914,7 +914,7 @@ impl UiState {
                     // Own the modal dialog and its COM apartment on the same worker thread.
                     let dialog_owner = PickerOwner::new(bounds)?;
                     let mut file = vec![0u16; 32768];
-                    let filter = wide("MP4 video\0*.mp4\0");
+                    let filter = wide("Video (*.mp4, *.mkv)\0*.mp4;*.mkv\0");
                     let title = wide(&title);
                     let mut dialog: OPENFILENAMEW = std::mem::zeroed();
                     dialog.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;

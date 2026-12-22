@@ -28,9 +28,9 @@ Nhấp phải icon ở khay hệ thống để mở cài đặt hoặc thoát. G
 
 Cửa sổ cài đặt có nền tối và chia làm ba phần: Video, Theme và Chung. Phần Chung chứa ngôn ngữ, chạy cùng Windows và nút thoát.
 
-Ở phần Video, bấm "Thêm video..." để đưa file `.mp4` vào danh sách. Mỗi video có ảnh xem trước, bấm vào ảnh là đổi hình nền ngay. "Bỏ khỏi danh sách" chỉ gỡ video đang chọn khỏi puwdesk, file gốc vẫn còn. Dùng bàn phím thì phím cách để chọn, Delete để bỏ, Esc để đóng cửa sổ. Muốn quay lại Floating Garden, bấm vào ảnh của nó ở phần Theme.
+Ở phần Video, bấm "Thêm video..." để đưa file `.mp4` hoặc `.mkv` vào danh sách. Mỗi video có ảnh xem trước, bấm vào ảnh là đổi hình nền ngay. "Bỏ khỏi danh sách" chỉ gỡ video đang chọn khỏi puwdesk, file gốc vẫn còn. Dùng bàn phím thì phím cách để chọn, Delete để bỏ, Esc để đóng cửa sổ. Muốn quay lại Floating Garden, bấm vào ảnh của nó ở phần Theme.
 
-Video phát lặp, không tiếng, cắt từ giữa cho vừa màn hình mà không bị kéo giãn. App chỉ lưu đường dẫn chứ không sao chép video, nên hãy để file ở nguyên chỗ đã chọn. Nên dùng MP4/H.264. Codec phải được Windows hỗ trợ; Windows N cần cài Media Feature Pack. Bấm hủy ở hộp chọn video thì hình nền giữ nguyên. Hộp chọn chạy trên thread riêng nên cửa sổ cài đặt không bị khóa.
+Video phát lặp, không tiếng, cắt từ giữa cho vừa màn hình mà không bị kéo giãn. App chỉ lưu đường dẫn chứ không sao chép video, nên hãy để file ở nguyên chỗ đã chọn. Nên dùng MP4 hoặc MKV mã hóa H.264. Codec phải được Windows hỗ trợ; Windows N cần cài Media Feature Pack. Bấm hủy ở hộp chọn video thì hình nền giữ nguyên. Hộp chọn chạy trên thread riêng nên cửa sổ cài đặt không bị khóa.
 
 Animation tạm dừng khi một cửa sổ phóng to hoặc toàn màn hình che kín màn hình, khi khóa máy hoặc khi tắt màn hình. Cửa sổ thường và menu chuột phải không làm cảnh dừng.
 

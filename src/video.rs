@@ -132,7 +132,7 @@ impl VideoPlayer {
         if error != 0 {
             return Err(Error::new(
                 HRESULT(error),
-                "Windows could not decode this MP4",
+                "Windows could not decode this video",
             ));
         }
         unsafe {

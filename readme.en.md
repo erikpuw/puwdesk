@@ -28,9 +28,9 @@ Right-click the system tray icon to open settings or quit. Settings are availabl
 
 The settings window is dark and has three sections: Video, Theme and General. General holds the language, Start with Windows and the quit button.
 
-In Video, click "Add video..." to put an `.mp4` file on the list. Each video has a preview picture; click it to switch the wallpaper right away. "Remove from list" only takes the selected video out of puwdesk and leaves the file alone. On the keyboard, Space picks a video, Delete removes it and Esc closes the window. To go back to Floating Garden, click its picture in Theme.
+In Video, click "Add video..." to put an `.mp4` or `.mkv` file on the list. Each video has a preview picture; click it to switch the wallpaper right away. "Remove from list" only takes the selected video out of puwdesk and leaves the file alone. On the keyboard, Space picks a video, Delete removes it and Esc closes the window. To go back to Floating Garden, click its picture in Theme.
 
-Videos loop without sound and crop from the center to fill the screen without stretching. The app saves the path instead of copying the video, so keep the file where it is. MP4/H.264 is recommended. Windows must support the codec; Windows N requires the Media Feature Pack. Canceling the video picker keeps the current wallpaper. The picker runs on its own thread, so the settings window stays responsive.
+Videos loop without sound and crop from the center to fill the screen without stretching. The app saves the path instead of copying the video, so keep the file where it is. MP4 or MKV with H.264 is recommended. Windows must support the codec; Windows N requires the Media Feature Pack. Canceling the video picker keeps the current wallpaper. The picker runs on its own thread, so the settings window stays responsive.
 
 Animation pauses when a maximized or fullscreen window covers a monitor, when the session locks, or when the display turns off. Regular windows and context menus leave the scene running.
 

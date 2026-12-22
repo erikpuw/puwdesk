@@ -47,16 +47,16 @@ pub fn text(key: TextKey, language: Language) -> &'static str {
         TextKey::FileMissing => ("Không tìm thấy file", "File not found"),
         TextKey::NoPreview => ("Không có ảnh xem trước", "No preview"),
         TextKey::NoVideos => (
-            "Thêm file .mp4 để làm hình nền",
-            "Add an .mp4 file to use as wallpaper",
+            "Thêm file .mp4 hoặc .mkv để làm hình nền",
+            "Add an .mp4 or .mkv file to use as wallpaper",
         ),
         TextKey::ThemeMissing => (
             "Không nạp được theme. Cài lại puwdesk, hoặc giữ thư mục themes cạnh puwdesk.exe. Vẫn dùng được hình nền video.",
             "Could not load the theme. Reinstall puwdesk, or keep the themes folder next to puwdesk.exe. Video wallpapers still work.",
         ),
         TextKey::VideoFailed => (
-            "Không mở được video. Dùng file MP4/H.264 mà Windows hỗ trợ; kiểm tra file và codec hệ thống.",
-            "Could not open the video. Use an MP4/H.264 file supported by Windows; check the file and system codecs.",
+            "Không mở được video. Dùng file MP4 hoặc MKV (H.264) mà Windows hỗ trợ; kiểm tra file và codec hệ thống.",
+            "Could not open the video. Use an MP4 or MKV (H.264) file supported by Windows; check the file and system codecs.",
         ),
         TextKey::Interaction => ("Tương tác với vườn", "Interact with the garden"),
         TextKey::ReducedMotion => ("Giảm chuyển động", "Reduce motion"),
