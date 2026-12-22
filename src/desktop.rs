@@ -607,12 +607,22 @@ impl Drop for Wall {
     }
 }
 
+fn window_class(hwnd: HWND) -> String {
+    let mut name = [0u16; 64];
+    let count = unsafe { GetClassNameW(hwnd, name.as_mut_ptr(), name.len() as i32) };
+    String::from_utf16_lossy(&name[..count.max(0) as usize])
+}
+
 unsafe extern "system" fn find_worker(hwnd: HWND, result: LPARAM) -> BOOL {
+    let class = window_class(hwnd);
+    if class != "Progman" && class != "WorkerW" {
+        return 1;
+    }
     if !unsafe { FindWindowExW(hwnd, null_mut(), wide("SHELLDLL_DefView").as_ptr(), null()) }
         .is_null()
     {
         let worker = unsafe { FindWindowExW(null_mut(), hwnd, wide("WorkerW").as_ptr(), null()) };
-        if !worker.is_null() {
+        if !worker.is_null() && unsafe { IsWindowVisible(worker) } != 0 {
             unsafe {
                 *(result as *mut HWND) = worker;
             }
@@ -628,6 +638,16 @@ fn desktop_parent() -> Result<(HWND, HWND), String> {
         if progman.is_null() {
             return Err("Explorer desktop not found".into());
         }
+        let icons = FindWindowExW(
+            progman,
+            null_mut(),
+            wide("SHELLDLL_DefView").as_ptr(),
+            null(),
+        );
+        let child_worker = FindWindowExW(progman, null_mut(), wide("WorkerW").as_ptr(), null());
+        if !icons.is_null() && !child_worker.is_null() {
+            return Ok((progman, icons));
+        }
         let mut result = 0usize;
         SendMessageTimeoutW(progman, 0x052c, 0, 0, SMTO_ABORTIFHUNG, 1000, &mut result);
         let mut worker: HWND = null_mut();
@@ -635,12 +655,6 @@ fn desktop_parent() -> Result<(HWND, HWND), String> {
         if !worker.is_null() {
             return Ok((worker, HWND_BOTTOM));
         }
-        let icons = FindWindowExW(
-            progman,
-            null_mut(),
-            wide("SHELLDLL_DefView").as_ptr(),
-            null(),
-        );
         if !icons.is_null() {
             return Ok((progman, icons));
         }
@@ -648,23 +662,23 @@ fn desktop_parent() -> Result<(HWND, HWND), String> {
     }
 }
 
-fn walls_attached(walls: &[Wall], preview: bool) -> bool {
+enum WallHealth {
+    Attached,
+    NeedsReorder(HWND),
+    Detached,
+}
+
+fn walls_health(walls: &[Wall], preview: bool) -> WallHealth {
     unsafe {
         if walls.iter().any(|w| IsWindow(w.hwnd) == 0) {
-            return false;
+            return WallHealth::Detached;
         }
         if preview || walls.is_empty() {
-            return true;
+            return WallHealth::Attached;
         }
         let progman = FindWindowW(wide("Progman").as_ptr(), null());
         if progman.is_null() {
-            return false;
-        }
-        let mut worker: HWND = null_mut();
-        EnumWindows(Some(find_worker), &mut worker as *mut HWND as LPARAM);
-        if !worker.is_null() {
-            return IsWindowVisible(worker) != 0
-                && walls.iter().all(|w| GetParent(w.hwnd) == worker);
+            return WallHealth::Detached;
         }
         let icons = FindWindowExW(
             progman,
@@ -672,28 +686,33 @@ fn walls_attached(walls: &[Wall], preview: bool) -> bool {
             wide("SHELLDLL_DefView").as_ptr(),
             null(),
         );
-        if icons.is_null() || !walls.iter().all(|w| GetParent(w.hwnd) == progman) {
-            return false;
-        }
-        let mut remaining = walls.len();
-        let mut cursor = GetWindow(icons, GW_HWNDNEXT);
-        while !cursor.is_null() {
-            if walls.iter().any(|w| w.hwnd == cursor) {
-                remaining = remaining.saturating_sub(1);
-                if remaining == 0 {
-                    return true;
-                }
-            } else {
-                let mut name = [0u16; 32];
-                let count = GetClassNameW(cursor, name.as_mut_ptr(), name.len() as i32);
-                let class = String::from_utf16_lossy(&name[..count.max(0) as usize]);
-                if class == "WorkerW" {
-                    return false;
-                }
+        let child_worker = FindWindowExW(progman, null_mut(), wide("WorkerW").as_ptr(), null());
+        if !icons.is_null() && !child_worker.is_null() {
+            if !walls.iter().all(|w| GetParent(w.hwnd) == progman) {
+                return WallHealth::Detached;
             }
-            cursor = GetWindow(cursor, GW_HWNDNEXT);
+            let mut remaining = walls.len();
+            let mut cursor = GetWindow(icons, GW_HWNDNEXT);
+            while !cursor.is_null() {
+                if walls.iter().any(|w| w.hwnd == cursor) {
+                    remaining = remaining.saturating_sub(1);
+                    if remaining == 0 {
+                        return WallHealth::Attached;
+                    }
+                } else if window_class(cursor) == "WorkerW" {
+                    return WallHealth::NeedsReorder(icons);
+                }
+                cursor = GetWindow(cursor, GW_HWNDNEXT);
+            }
+            return WallHealth::NeedsReorder(icons);
         }
-        false
+        let mut worker: HWND = null_mut();
+        EnumWindows(Some(find_worker), &mut worker as *mut HWND as LPARAM);
+        if !worker.is_null() && walls.iter().all(|w| GetParent(w.hwnd) == worker) {
+            WallHealth::Attached
+        } else {
+            WallHealth::Detached
+        }
     }
 }
 
@@ -997,8 +1016,26 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                 recheck_at = None;
                 DIRTY.store(true, Ordering::Relaxed);
             }
+            let health = if !walls.is_empty() && DIRTY.load(Ordering::Relaxed) {
+                walls_health(&walls, preview)
+            } else {
+                WallHealth::Attached
+            };
+            if let WallHealth::NeedsReorder(icons) = health {
+                for wall in &walls {
+                    SetWindowPos(
+                        wall.hwnd,
+                        icons,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                }
+            }
             if REBUILD.swap(false, Ordering::Relaxed)
-                || (!walls.is_empty() && !walls_attached(&walls, preview))
+                || matches!(health, WallHealth::Detached)
                 || (walls.is_empty() && DIRTY.load(Ordering::Relaxed))
             {
                 let retained: Vec<_> = walls
