@@ -767,18 +767,16 @@ impl UiState {
             }
             if let Some(media) = media {
                 self.refresh_files(hwnd, &s, media);
-            } else if page == THEME_PAGE
+            } else if (page == THEME_PAGE
                 && self
                     .theme_preview
                     .as_ref()
-                    .is_some_and(|p| !self.previews.borrow().contains_key(p))
-            {
-                self.load_previews(hwnd);
-            } else if page == GENERAL_PAGE
-                && self
-                    .windows_wallpaper
-                    .as_ref()
-                    .is_some_and(|p| !self.previews.borrow().contains_key(p))
+                    .is_some_and(|p| !self.previews.borrow().contains_key(p)))
+                || (page == GENERAL_PAGE
+                    && self
+                        .windows_wallpaper
+                        .as_ref()
+                        .is_some_and(|p| !self.previews.borrow().contains_key(p)))
             {
                 self.load_previews(hwnd);
             }

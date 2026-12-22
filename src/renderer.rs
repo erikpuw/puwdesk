@@ -569,17 +569,27 @@ impl Renderer {
         resume_at: Option<f64>,
     ) -> Result<()> {
         if &*self.gpu.wallpaper.borrow() != source {
+            // Drop the previous video decoder before allocating the next one to avoid memory spikes.
+            let had_old = self.gpu.video.borrow_mut().take().is_some();
+            if !matches!(source, Wallpaper::Theme) {
+                self.gpu.unload_theme();
+            }
+            if had_old {
+                unsafe {
+                    self.gpu.context.Flush();
+                    if let Ok(dxgi3) = self.gpu.device.cast::<IDXGIDevice3>() {
+                        dxgi3.Trim();
+                    }
+                }
+                crate::desktop::clear_ram();
+            }
             let player = match source {
                 Wallpaper::Theme => {
                     self.gpu.ensure_theme();
                     None
                 }
-                Wallpaper::Image { .. } => {
-                    self.gpu.unload_theme();
-                    None
-                }
+                Wallpaper::Image { .. } => None,
                 Wallpaper::Video { path } => {
-                    self.gpu.unload_theme();
                     let mut p = VideoPlayer::new(&self.gpu.device, path)?;
                     if let Some(t) = resume_at {
                         p.seek_on_ready(t);

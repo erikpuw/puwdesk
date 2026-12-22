@@ -1175,6 +1175,7 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                     for wall in &mut walls {
                         wall.renderer = None;
                     }
+                    clear_ram();
                 }
                 if walls.iter().any(|w| w.renderer.is_none()) {
                     let fast_gpu = current_settings.wallpaper.wants_fast_gpu();
