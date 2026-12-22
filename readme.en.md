@@ -26,11 +26,13 @@ The files are not code signed, so Windows SmartScreen may warn when you open the
 
 Right-click the system tray icon to open settings or quit. Settings are available in English and Vietnamese. Start with Windows is optional and off by default.
 
-The settings window is dark and has three sections: Video, Theme and General. General holds the language, Start with Windows and the quit button.
+The settings window is dark and has four sections: Video, Pictures, Theme and General. General holds the language, Start with Windows and the quit button.
 
 In Video, click "Add video..." to put an `.mp4` or `.mkv` file on the list. Each video has a preview picture; click it to switch the wallpaper right away. "Remove from list" only takes the selected video out of puwdesk and leaves the file alone. On the keyboard, Space picks a video, Delete removes it and Esc closes the window. To go back to Floating Garden, click its picture in Theme.
 
 Videos loop without sound and crop from the center to fill the screen without stretching. The app saves the path instead of copying the video, so keep the file where it is. MP4 or MKV with H.264 is recommended. Windows must support the codec; Windows N requires the Media Feature Pack. Canceling the video picker keeps the current wallpaper. The picker runs on its own thread, so the settings window stays responsive.
+
+Pictures works the same way as Video and takes `.jpg`, `.jpeg` and `.png` files. Pictures are also cropped from the center, and turned the way the camera recorded. puwdesk draws a picture once and then rests, so it uses almost no CPU or GPU.
 
 Animation pauses when a maximized or fullscreen window covers a monitor, when the session locks, or when the display turns off. Regular windows and context menus leave the scene running.
 
@@ -54,7 +56,7 @@ The painting always fits the screen height and sits on the bottom edge, so the i
 
 Requires Windows x64, Rust MSVC and the Microsoft C++ Build Tools with the Windows SDK.
 
-The app does not embed artwork. Each theme is a `.pdtheme` pack (BC7 textures with mipmaps and compiled shaders) that the app reads from the `themes` folder next to `puwdesk.exe`. A `.png` with the same name sits beside each pack as its preview in settings. If the pack is missing, the app says so and video wallpapers keep working.
+The app does not embed artwork. Each theme is a `.pdtheme` pack (BC7 textures with mipmaps and compiled shaders) that the app reads from the `themes` folder next to `puwdesk.exe`. A `.png` with the same name sits beside each pack as its preview in settings. If the pack is missing, the app says so, and video and picture wallpapers keep working.
 
 A fresh clone builds and tests the app as is. Only the theme packs need the original art and shaders in `assets/themes/`, which are not in this repository. `pack-theme` writes the pack into `themes` beside the build output, so `cargo run` finds it:
 

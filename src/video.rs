@@ -1,3 +1,4 @@
+use crate::settings::{Media, validate_file};
 use std::{
     path::Path,
     sync::{
@@ -69,8 +70,7 @@ pub struct VideoPlayer {
 }
 impl VideoPlayer {
     pub fn new(device: &ID3D11Device, path: &Path) -> Result<Self> {
-        crate::settings::validate_video(path)
-            .map_err(|e| Error::new(E_INVALIDARG, e.to_string()))?;
+        validate_file(Media::Video, path).map_err(|e| Error::new(E_INVALIDARG, e.to_string()))?;
         let foundation = Foundation::new()?;
         unsafe {
             let mut token = 0;

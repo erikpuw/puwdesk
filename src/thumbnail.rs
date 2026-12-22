@@ -130,7 +130,7 @@ fn shell_image(path: &std::path::Path, (width, height): (i32, i32)) -> Option<Bi
 }
 
 /// The largest centered part of a `w`x`h` picture with the shape of `width`x`height`.
-fn cover(w: i32, h: i32, width: i32, height: i32) -> (i32, i32, i32, i32) {
+pub fn cover(w: i32, h: i32, width: i32, height: i32) -> (i32, i32, i32, i32) {
     let (cw, ch) = if w * height > h * width {
         ((h * width / height).max(1), h)
     } else {

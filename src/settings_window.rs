@@ -4,7 +4,7 @@ use crate::{
 };
 use puwdesk::{
     i18n::{Language, TextKey, text},
-    settings::{Settings, Wallpaper, save_settings, validate_video},
+    settings::{Media, Settings, Wallpaper, save_settings, validate_file},
     themes::floating_garden,
 };
 use std::{
@@ -47,19 +47,21 @@ const HINT: i32 = 107;
 const STARTUP: i32 = 108;
 const ADD: i32 = 110;
 const REMOVE: i32 = 111;
-const VIDEOS: i32 = 112;
+const FILES: i32 = 112;
 const EMPTY: i32 = 113;
 const THEME: i32 = 114;
 const SCROLL: i32 = 115;
 /// One navigation button per page, in page order.
-const NAV: [(i32, TextKey); 3] = [
+const NAV: [(i32, TextKey); 4] = [
     (120, TextKey::Video),
-    (121, TextKey::Theme),
-    (122, TextKey::General),
+    (121, TextKey::Image),
+    (122, TextKey::Theme),
+    (123, TextKey::General),
 ];
 const VIDEO_PAGE: usize = 0;
-const THEME_PAGE: usize = 1;
-const GENERAL_PAGE: usize = 2;
+const IMAGE_PAGE: usize = 1;
+const THEME_PAGE: usize = 2;
+const GENERAL_PAGE: usize = 3;
 const PICKER_DONE: u32 = WM_APP + 40;
 const PREVIEW_READY: u32 = WM_APP + 41;
 
@@ -70,7 +72,7 @@ const STYLE: u32 = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS
 // Layout in pixels at 96 DPI.
 const CLIENT: (i32, i32) = (660, 440);
 const NAV_WIDTH: i32 = 148;
-const VIDEO_TILE: (i32, i32) = (144, 81);
+const FILE_TILE: (i32, i32) = (144, 81);
 const THEME_TILE: (i32, i32) = (224, 126);
 const TILE_BORDER: i32 = 3;
 const CAPTION: i32 = 24;
@@ -92,7 +94,7 @@ const ACCENT_LIGHT: COLORREF = rgb(0x5cc48a);
 const WHITE: COLORREF = rgb(0xffffff);
 
 type PickResult = Result<Option<PathBuf>, String>;
-type PendingPicker = (usize, Receiver<PickResult>, Arc<AtomicBool>);
+type PendingPicker = (usize, Media, Receiver<PickResult>, Arc<AtomicBool>);
 
 struct PickerOwner(HWND);
 impl PickerOwner {
@@ -119,7 +121,7 @@ impl PickerOwner {
                 null(),
             );
             if hwnd.is_null() {
-                let error = format!("Video picker window: {}", GetLastError());
+                let error = format!("File picker window: {}", GetLastError());
                 CoUninitialize();
                 return Err(error);
             }
@@ -273,7 +275,7 @@ struct UiState {
     startup: Cell<bool>,
     picker: RefCell<Option<PendingPicker>>,
     close_pending: Cell<bool>,
-    /// The videos the list control currently holds, in order.
+    /// The files the list control currently holds, in order.
     listed: RefCell<Vec<PathBuf>>,
     theme_preview: Option<PathBuf>,
     previews: RefCell<HashMap<PathBuf, Preview>>,
@@ -304,6 +306,14 @@ impl UiState {
             loading: Arc::default(),
         }
     }
+    /// The kind of files on the open page.
+    fn media(&self) -> Option<Media> {
+        match self.page.get() {
+            VIDEO_PAGE => Some(Media::Video),
+            IMAGE_PAGE => Some(Media::Image),
+            _ => None,
+        }
+    }
     fn scale(&self, value: i32) -> i32 {
         value * self.dpi.get() / 96
     }
@@ -314,12 +324,18 @@ impl UiState {
         unsafe {
             let s = self.settings.borrow().clone();
             let page = self.page.get();
+            let media = self.media();
+            let (add, none) = if media == Some(Media::Image) {
+                (TextKey::AddImage, TextKey::NoImages)
+            } else {
+                (TextKey::AddVideo, TextKey::NoVideos)
+            };
             SetWindowTextW(hwnd, wide(text(TextKey::Title, s.language)).as_ptr());
             for (id, key) in NAV.into_iter().chain([
                 (HEADING, NAV[page].1),
-                (EMPTY, TextKey::NoVideos),
-                (ADD, TextKey::AddVideo),
-                (REMOVE, TextKey::RemoveVideo),
+                (EMPTY, none),
+                (ADD, add),
+                (REMOVE, TextKey::RemoveFile),
                 (INTERACTION, TextKey::Interaction),
                 (REDUCED, TextKey::ReducedMotion),
                 (LANG_LABEL, TextKey::Language),
@@ -342,18 +358,22 @@ impl UiState {
                 (NAV[0].0, page == 0),
                 (NAV[1].0, page == 1),
                 (NAV[2].0, page == 2),
+                (NAV[3].0, page == 3),
             ] {
                 let state = if on { BST_CHECKED } else { BST_UNCHECKED };
                 SendMessageW(GetDlgItem(hwnd, id), BM_SETCHECK, state as usize, 0);
             }
-            self.refresh_videos(hwnd, &s);
-            let empty = s.videos.is_empty();
+            if let Some(media) = media {
+                self.refresh_files(hwnd, &s, media);
+            }
+            let files = media.is_some();
+            let empty = media.is_some_and(|media| s.files(media).is_empty());
             for (id, visible) in [
-                (VIDEOS, page == VIDEO_PAGE && !empty),
-                (SCROLL, page == VIDEO_PAGE && !empty),
-                (EMPTY, page == VIDEO_PAGE && empty),
-                (ADD, page == VIDEO_PAGE),
-                (REMOVE, page == VIDEO_PAGE),
+                (FILES, files && !empty),
+                (SCROLL, files && !empty),
+                (EMPTY, files && empty),
+                (ADD, files),
+                (REMOVE, files),
                 (THEME, page == THEME_PAGE),
                 (INTERACTION, page == THEME_PAGE),
                 (REDUCED, page == THEME_PAGE),
@@ -374,13 +394,14 @@ impl UiState {
             );
         }
     }
-    fn refresh_videos(&self, hwnd: HWND, settings: &Settings) {
+    fn refresh_files(&self, hwnd: HWND, settings: &Settings, media: Media) {
         unsafe {
-            let list = GetDlgItem(hwnd, VIDEOS);
-            if *self.listed.borrow() != settings.videos {
+            let files = settings.files(media);
+            let list = GetDlgItem(hwnd, FILES);
+            if *self.listed.borrow() != files {
                 SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
-                *self.listed.borrow_mut() = settings.videos.clone();
-                for (index, path) in settings.videos.iter().enumerate() {
+                *self.listed.borrow_mut() = files.to_vec();
+                for (index, path) in files.iter().enumerate() {
                     let mut name = wide(&title(path));
                     let item = LVITEMW {
                         mask: LVIF_TEXT,
@@ -391,12 +412,14 @@ impl UiState {
                     SendMessageW(list, LVM_INSERTITEMW, 0, &raw const item as isize);
                 }
                 self.previews.borrow_mut().retain(|path, _| {
-                    settings.videos.contains(path) || Some(path) == self.theme_preview.as_ref()
+                    settings.videos.contains(path)
+                        || settings.images.contains(path)
+                        || Some(path) == self.theme_preview.as_ref()
                 });
                 self.load_previews(hwnd);
             }
-            if let Wallpaper::Video { path } = &settings.wallpaper
-                && let Some(index) = settings.videos.iter().position(|v| v == path)
+            if let Some((_, path)) = settings.wallpaper.file()
+                && let Some(index) = files.iter().position(|file| file == path)
             {
                 let state = LVIS_SELECTED | LVIS_FOCUSED;
                 let item = LVITEMW {
@@ -413,9 +436,9 @@ impl UiState {
         let mut wanted = Vec::new();
         {
             let previews = self.previews.borrow();
-            let videos = self.listed.borrow();
+            let files = self.listed.borrow();
             let theme = self.theme_preview.iter().cloned().collect();
-            for (paths, size) in [(videos.clone(), VIDEO_TILE), (theme, THEME_TILE)] {
+            for (paths, size) in [(files.clone(), FILE_TILE), (theme, THEME_TILE)] {
                 let paths: Vec<_> = paths
                     .into_iter()
                     .filter(|p| !previews.contains_key(p))
@@ -441,7 +464,7 @@ impl UiState {
     fn previews_ready(&self, hwnd: HWND) {
         for loaded in self.loaded.1.try_iter() {
             let theme = Some(&loaded.path) == self.theme_preview.as_ref();
-            let size = self.scaled(if theme { THEME_TILE } else { VIDEO_TILE });
+            let size = self.scaled(if theme { THEME_TILE } else { FILE_TILE });
             // A DPI change or a removal may have overtaken this result.
             if loaded.size == size && (theme || self.listed.borrow().contains(&loaded.path)) {
                 self.previews
@@ -449,16 +472,16 @@ impl UiState {
                     .insert(loaded.path, loaded.preview);
             }
         }
-        for id in [VIDEOS, THEME] {
+        for id in [FILES, THEME] {
             unsafe {
                 InvalidateRect(GetDlgItem(hwnd, id), null(), 0);
             }
         }
     }
-    fn selected_video(&self, hwnd: HWND) -> Option<PathBuf> {
+    fn selected_file(&self, hwnd: HWND) -> Option<PathBuf> {
         let index = unsafe {
             SendMessageW(
-                GetDlgItem(hwnd, VIDEOS),
+                GetDlgItem(hwnd, FILES),
                 LVM_GETNEXTITEM,
                 usize::MAX,
                 LVNI_SELECTED as isize,
@@ -470,7 +493,7 @@ impl UiState {
             .cloned()
     }
     fn update_remove(&self, hwnd: HWND) {
-        let enabled = self.selected_video(hwnd).is_some();
+        let enabled = self.selected_file(hwnd).is_some();
         unsafe {
             EnableWindow(GetDlgItem(hwnd, REMOVE), i32::from(enabled));
         }
@@ -487,9 +510,10 @@ impl UiState {
                 (NAV[0].0, 8, 12, NAV_WIDTH - 16, 36),
                 (NAV[1].0, 8, 52, NAV_WIDTH - 16, 36),
                 (NAV[2].0, 8, 92, NAV_WIDTH - 16, 36),
+                (NAV[3].0, 8, 132, NAV_WIDTH - 16, 36),
                 (HEADING, left, 14, width, 26),
                 // The list is wide enough to push its own scroll bar out of the window; SCROLL replaces it.
-                (VIDEOS, left - 8, 46, CLIENT.0 - left + 8, 338),
+                (FILES, left - 8, 46, CLIENT.0 - left + 8, 338),
                 (SCROLL, CLIENT.0 - 14, 46, 10, 338),
                 (EMPTY, left, 50, width, 326),
                 (ADD, left, 392, 130, 32),
@@ -505,7 +529,7 @@ impl UiState {
             ] {
                 let child = GetDlgItem(hwnd, id);
                 let [x, y, mut w, h] = [x, y, w, h].map(|v| self.scale(v));
-                if id == VIDEOS {
+                if id == FILES {
                     w += GetSystemMetricsForDpi(SM_CXVSCROLL, self.dpi.get() as u32);
                 }
                 MoveWindow(child, x, y, w, h, 1);
@@ -519,9 +543,9 @@ impl UiState {
             if let Some(old) = self.fonts.replace(Some(fonts)) {
                 old.delete();
             }
-            // Tiles are drawn by `draw_video`; the empty image list only tells the control their size.
-            let list = GetDlgItem(hwnd, VIDEOS);
-            let (w, h) = self.scaled(VIDEO_TILE);
+            // Tiles are drawn by `draw_file`; the empty image list only tells the control their size.
+            let list = GetDlgItem(hwnd, FILES);
+            let (w, h) = self.scaled(FILE_TILE);
             let old = SendMessageW(
                 list,
                 LVM_SETIMAGELIST,
@@ -531,8 +555,8 @@ impl UiState {
             if old != 0 {
                 ImageList_Destroy(old as HIMAGELIST);
             }
-            // Three whole rows fit the list; more videos scroll vertically.
-            let (cell_w, cell_h) = self.scaled((VIDEO_TILE.0 + 12, VIDEO_TILE.1 + CAPTION + 7));
+            // Three whole rows fit the list; more files scroll vertically.
+            let (cell_w, cell_h) = self.scaled((FILE_TILE.0 + 12, FILE_TILE.1 + CAPTION + 7));
             SendMessageW(
                 list,
                 LVM_SETICONSPACING,
@@ -571,7 +595,7 @@ impl UiState {
         let Some(fonts) = self.fonts.get() else {
             return CDRF_DODEFAULT as isize;
         };
-        if info.hdr.idFrom as i32 == VIDEOS {
+        if info.hdr.idFrom as i32 == FILES {
             return match info.dwDrawStage {
                 CDDS_PREPAINT => {
                     // The list repaints whenever it scrolls, so the thumb follows from here.
@@ -582,7 +606,7 @@ impl UiState {
                     CDRF_NOTIFYITEMDRAW as isize
                 }
                 CDDS_ITEMPREPAINT => {
-                    self.draw_video(info, fonts);
+                    self.draw_file(info, fonts);
                     CDRF_SKIPDEFAULT as isize
                 }
                 _ => CDRF_DODEFAULT as isize,
@@ -700,14 +724,18 @@ impl UiState {
             }
         }
     }
-    fn draw_video(&self, info: &NMCUSTOMDRAW, fonts: Fonts) {
+    fn draw_file(&self, info: &NMCUSTOMDRAW, fonts: Fonts) {
         let list = info.hdr.hwndFrom;
         let index = info.dwItemSpec;
         let Some(path) = self.listed.borrow().get(index).cloned() else {
             return;
         };
-        let playing =
-            matches!(&self.settings.borrow().wallpaper, Wallpaper::Video { path: p } if *p == path);
+        let in_use = self
+            .settings
+            .borrow()
+            .wallpaper
+            .file()
+            .is_some_and(|(_, current)| current == path);
         unsafe {
             let mut icon = RECT {
                 left: LVIR_ICON as i32,
@@ -721,14 +749,14 @@ impl UiState {
                 (LVIS_SELECTED | LVIS_FOCUSED) as isize,
             ) as u32;
             let border = self.scale(TILE_BORDER);
-            let left = (icon.left + icon.right - self.scale(VIDEO_TILE.0)) / 2 - border;
+            let left = (icon.left + icon.right - self.scale(FILE_TILE.0)) / 2 - border;
             self.draw_tile(
                 info.hdc,
                 (left, icon.top),
-                VIDEO_TILE,
+                FILE_TILE,
                 Some(&path),
                 &title(&path),
-                playing,
+                in_use,
                 info.uItemState & CDIS_HOT != 0 || states & LVIS_SELECTED != 0,
                 states & LVIS_FOCUSED != 0 && shows_focus(list),
                 fonts,
@@ -778,7 +806,7 @@ impl UiState {
                 state => {
                     fill(dc, &picture, SURFACE);
                     let key = match state {
-                        Some(Preview::Missing) if size == VIDEO_TILE => Some(TextKey::FileMissing),
+                        Some(Preview::Missing) if size == FILE_TILE => Some(TextKey::FileMissing),
                         Some(_) => Some(TextKey::NoPreview),
                         None => None,
                     };
@@ -868,27 +896,27 @@ impl UiState {
         }
     }
     fn use_selected(&self, hwnd: HWND) {
-        let Some(path) = self.selected_video(hwnd) else {
+        let (Some(media), Some(path)) = (self.media(), self.selected_file(hwnd)) else {
             return;
         };
-        if let Err(error) = validate_video(&path) {
-            return self.video_error(hwnd, &error.to_string());
+        if let Err(error) = validate_file(media, &path) {
+            return self.file_error(hwnd, media, &error.to_string());
         }
         let mut settings = self.settings.borrow().clone();
-        settings.use_video(path);
+        settings.use_file(media, path);
         self.apply(hwnd, settings);
     }
     fn remove_selected(&self, hwnd: HWND) {
-        let Some(path) = self.selected_video(hwnd) else {
+        let (Some(media), Some(path)) = (self.media(), self.selected_file(hwnd)) else {
             return;
         };
         let mut settings = self.settings.borrow().clone();
-        settings.remove_video(&path);
+        settings.remove_file(media, &path);
         // The button is about to be disabled, so keyboard focus moves on first.
-        let next = if settings.videos.is_empty() {
+        let next = if settings.files(media).is_empty() {
             ADD
         } else {
-            VIDEOS
+            FILES
         };
         unsafe {
             SetFocus(GetDlgItem(hwnd, next));
@@ -915,6 +943,9 @@ impl UiState {
         if self.picker.borrow().is_some() {
             return;
         }
+        let Some(media) = self.media() else {
+            return;
+        };
         let (send, receive) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = cancel.clone();
@@ -924,15 +955,29 @@ impl UiState {
         unsafe {
             GetWindowRect(hwnd, &mut bounds);
         }
-        let title = text(TextKey::AddVideo, self.settings.borrow().language).to_owned();
+        let (key, kind) = match media {
+            Media::Video => (TextKey::AddVideo, TextKey::Video),
+            Media::Image => (TextKey::AddImage, TextKey::Image),
+        };
+        let language = self.settings.borrow().language;
+        let title = text(key, language).to_owned();
+        let patterns = media
+            .extensions()
+            .iter()
+            .map(|e| format!("*.{e}"))
+            .collect::<Vec<_>>()
+            .join(";");
+        let filter = wide(&format!(
+            "{} ({patterns})\0{patterns}\0",
+            text(kind, language)
+        ));
         let spawned = std::thread::Builder::new()
-            .name("puwdesk-video-picker".into())
+            .name("puwdesk-file-picker".into())
             .spawn(move || {
                 let result = (|| unsafe {
                     // Own the modal dialog and its COM apartment on the same worker thread.
                     let dialog_owner = PickerOwner::new(bounds)?;
                     let mut file = vec![0u16; 32768];
-                    let filter = wide("Video (*.mp4, *.mkv)\0*.mp4;*.mkv\0");
                     let title = wide(&title);
                     let mut dialog: OPENFILENAMEW = std::mem::zeroed();
                     dialog.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
@@ -952,7 +997,7 @@ impl UiState {
                         use std::os::windows::ffi::OsStringExt;
                         let end = file.iter().position(|v| *v == 0).unwrap_or(file.len());
                         let path = PathBuf::from(std::ffi::OsString::from_wide(&file[..end]));
-                        puwdesk::settings::validate_video(&path)
+                        validate_file(media, &path)
                             .map(|_| Some(path))
                             .map_err(|e| e.to_string())
                     } else {
@@ -971,12 +1016,12 @@ impl UiState {
             });
         match spawned {
             Ok(_) => {
-                *self.picker.borrow_mut() = Some((token, receive, cancel));
+                *self.picker.borrow_mut() = Some((token, media, receive, cancel));
                 unsafe {
                     EnableWindow(GetDlgItem(hwnd, ADD), 0);
                 }
             }
-            Err(e) => self.video_error(hwnd, &e.to_string()),
+            Err(e) => self.file_error(hwnd, media, &e.to_string()),
         }
     }
     fn picked(&self, hwnd: HWND, token: usize) {
@@ -984,15 +1029,13 @@ impl UiState {
             .picker
             .borrow()
             .as_ref()
-            .is_some_and(|(pending, _, _)| *pending == token)
+            .is_some_and(|(pending, ..)| *pending == token)
         {
             return;
         }
-        let result = self
-            .picker
-            .borrow_mut()
-            .take()
-            .and_then(|(_, r, _)| r.try_recv().ok());
+        let Some((_, media, receive, _)) = self.picker.borrow_mut().take() else {
+            return;
+        };
         if self.close_pending.get() {
             unsafe {
                 DestroyWindow(hwnd);
@@ -1002,18 +1045,22 @@ impl UiState {
         unsafe {
             EnableWindow(GetDlgItem(hwnd, ADD), 1);
         }
-        match result {
-            Some(Ok(Some(path))) => {
+        match receive.try_recv() {
+            Ok(Ok(Some(path))) => {
                 let mut settings = self.settings.borrow().clone();
-                settings.use_video(path);
+                settings.use_file(media, path);
                 self.apply(hwnd, settings);
             }
-            Some(Err(e)) => self.video_error(hwnd, &e),
+            Ok(Err(e)) => self.file_error(hwnd, media, &e),
             _ => self.refresh(hwnd),
         }
     }
-    fn video_error(&self, hwnd: HWND, error: &str) {
-        self.show_error(hwnd, TextKey::VideoFailed, error);
+    fn file_error(&self, hwnd: HWND, media: Media, error: &str) {
+        let key = match media {
+            Media::Video => TextKey::VideoFailed,
+            Media::Image => TextKey::ImageFailed,
+        };
+        self.show_error(hwnd, key, error);
         self.refresh(hwnd);
     }
     fn show_error(&self, hwnd: HWND, key: TextKey, detail: &str) {
@@ -1033,7 +1080,7 @@ impl UiState {
             if header.code == NM_CUSTOMDRAW {
                 return self.draw(&*(l as *const NMCUSTOMDRAW));
             }
-            if header.idFrom as i32 == VIDEOS {
+            if header.idFrom as i32 == FILES {
                 match header.code {
                     NM_CLICK if (*(l as *const NMITEMACTIVATE)).iItem >= 0 => {
                         self.use_selected(hwnd)
@@ -1088,7 +1135,7 @@ unsafe fn list_thumb(scroll: HWND) -> Option<(Thumb, i32)> {
             fMask: SIF_ALL,
             ..std::mem::zeroed()
         };
-        let list = GetDlgItem(GetParent(scroll), VIDEOS);
+        let list = GetDlgItem(GetParent(scroll), FILES);
         if GetScrollInfo(list, SB_VERT, &mut info) == 0 {
             return None;
         }
@@ -1101,7 +1148,7 @@ unsafe fn list_thumb(scroll: HWND) -> Option<(Thumb, i32)> {
             .map(|thumb| (thumb, position))
     }
 }
-/// A slim scroll bar without a visible track, for the video list. While dragging, the window's user
+/// A slim scroll bar without a visible track, for the file list. While dragging, the window's user
 /// data holds how far below the top of the thumb it was grabbed.
 unsafe extern "system" fn scroll_procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
@@ -1147,7 +1194,7 @@ unsafe extern "system" fn scroll_procedure(hwnd: HWND, msg: u32, w: WPARAM, l: L
                 if let Some((thumb, position)) = list_thumb(hwnd) {
                     let grab = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as i32;
                     let step = thumb.position(y - grab) - position;
-                    let list = GetDlgItem(GetParent(hwnd), VIDEOS);
+                    let list = GetDlgItem(GetParent(hwnd), FILES);
                     SendMessageW(list, LVM_SCROLL, 0, step as isize);
                 }
                 return 0;
@@ -1161,7 +1208,7 @@ unsafe extern "system" fn scroll_procedure(hwnd: HWND, msg: u32, w: WPARAM, l: L
                 return 0;
             }
             WM_MOUSEWHEEL => {
-                let list = GetDlgItem(GetParent(hwnd), VIDEOS);
+                let list = GetDlgItem(GetParent(hwnd), FILES);
                 return SendMessageW(list, msg, w, l);
             }
             _ => {}
@@ -1178,7 +1225,7 @@ fn title(path: &Path) -> String {
 impl Drop for UiState {
     fn drop(&mut self) {
         self.loading.store(true, Ordering::Release);
-        if let Some((_, _, cancel)) = self.picker.get_mut().as_ref() {
+        if let Some((.., cancel)) = self.picker.get_mut().as_ref() {
             cancel.store(true, Ordering::Release);
         }
         if let Some(fonts) = self.fonts.get() {
@@ -1205,7 +1252,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                         .picker
                         .borrow()
                         .as_ref()
-                        .map(|(_, _, cancel)| cancel.clone())
+                        .map(|(.., cancel)| cancel.clone())
                 };
                 if let Some(cancel) = pending {
                     (*data).close_pending.set(true);
@@ -1228,7 +1275,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                 }
             } else if id == IDOK {
                 unsafe {
-                    if GetFocus() == GetDlgItem(hwnd, VIDEOS) {
+                    if GetFocus() == GetDlgItem(hwnd, FILES) {
                         (*data).use_selected(hwnd);
                     }
                 }
@@ -1402,9 +1449,10 @@ impl SettingsWindow {
                 (NAV[0].0, "BUTTON", nav | WS_GROUP | WS_TABSTOP),
                 (NAV[1].0, "BUTTON", nav),
                 (NAV[2].0, "BUTTON", nav),
+                (NAV[3].0, "BUTTON", nav),
                 (HEADING, "STATIC", WS_GROUP),
                 (
-                    VIDEOS,
+                    FILES,
                     "SysListView32",
                     LVS_ICON
                         | LVS_SINGLESEL
@@ -1457,7 +1505,7 @@ impl SettingsWindow {
             // The scroll bar lies over the right edge of the list.
             let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
             SetWindowPos(GetDlgItem(hwnd, SCROLL), HWND_TOP, 0, 0, 0, 0, flags);
-            let list = GetDlgItem(hwnd, VIDEOS);
+            let list = GetDlgItem(hwnd, FILES);
             let extended = LVS_EX_DOUBLEBUFFER | LVS_EX_INFOTIP;
             SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, extended as isize);
             SendMessageW(list, LVM_SETBKCOLOR, 0, BACKGROUND as isize);
@@ -1490,7 +1538,7 @@ impl SettingsWindow {
 }
 impl Drop for SettingsWindow {
     fn drop(&mut self) {
-        if let Some((_, _, cancel)) = self.data.picker.borrow().as_ref() {
+        if let Some((.., cancel)) = self.data.picker.borrow().as_ref() {
             cancel.store(true, Ordering::Release);
         }
         unsafe {
@@ -1527,7 +1575,7 @@ mod tests {
             while start.elapsed() < Duration::from_secs(5) {
                 disabled |= IsWindowEnabled(hwnd) == 0;
                 if start.elapsed() >= Duration::from_millis(600)
-                    && let Some((_, _, cancel)) = state.picker.borrow().as_ref()
+                    && let Some((.., cancel)) = state.picker.borrow().as_ref()
                 {
                     cancel.store(true, Ordering::Release);
                 }
@@ -1563,7 +1611,7 @@ mod tests {
 
     fn state(token: usize, receive: Receiver<PickResult>, cancel: Arc<AtomicBool>) -> UiState {
         let state = UiState::new(Rc::default(), PathBuf::new(), null_mut(), false);
-        *state.picker.borrow_mut() = Some((token, receive, cancel));
+        *state.picker.borrow_mut() = Some((token, Media::Video, receive, cancel));
         state
     }
 

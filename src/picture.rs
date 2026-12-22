@@ -1,0 +1,185 @@
+//! Still pictures, decoded by the Windows Imaging Component to exactly fill a wallpaper window.
+
+use crate::thumbnail::cover;
+use std::path::Path;
+use windows::{
+    Win32::{
+        Foundation::GENERIC_READ,
+        Graphics::Imaging::*,
+        System::{
+            Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, StructuredStorage::PROPVARIANT},
+            Variant::VT_UI2,
+        },
+    },
+    core::{HSTRING, Interface, Result, w},
+};
+
+/// `width`x`height` opaque BGRA pixels, cropped from the center without stretching.
+/// COM must be initialized on the calling thread.
+pub fn load(path: &Path, width: u32, height: u32) -> Result<Vec<u8>> {
+    unsafe {
+        let factory: IWICImagingFactory =
+            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let frame = factory
+            .CreateDecoderFromFilename(
+                &HSTRING::from(path),
+                None,
+                GENERIC_READ,
+                WICDecodeMetadataCacheOnDemand,
+            )?
+            .GetFrame(0)?;
+        let turn = turn(orientation(&frame));
+        // A quarter turn swaps the sides, so the picture is fitted to the window lying down.
+        let sideways = turn.0 & WICBitmapTransformRotate90.0 != 0;
+        let (w, h) = if sideways {
+            (height, width)
+        } else {
+            (width, height)
+        };
+        let converted = factory.CreateFormatConverter()?;
+        converted.Initialize(
+            &frame,
+            &GUID_WICPixelFormat32bppPBGRA,
+            WICBitmapDitherTypeNone,
+            None,
+            0.,
+            WICBitmapPaletteTypeCustom,
+        )?;
+        let (mut full_w, mut full_h) = (0, 0);
+        converted.GetSize(&mut full_w, &mut full_h)?;
+        let (x, y, crop_w, crop_h) = cover(full_w as i32, full_h as i32, w as i32, h as i32);
+        let cropped = factory.CreateBitmapClipper()?;
+        cropped.Initialize(
+            &converted,
+            &WICRect {
+                X: x,
+                Y: y,
+                Width: crop_w,
+                Height: crop_h,
+            },
+        )?;
+        let scaled = factory.CreateBitmapScaler()?;
+        scaled.Initialize(&cropped, w, h, WICBitmapInterpolationModeFant)?;
+        let mut picture: IWICBitmapSource = scaled.cast()?;
+        if turn != WICBitmapTransformRotate0 {
+            // Turning reads by column, which would decode the file over and over without this copy.
+            let copy = factory.CreateBitmapFromSource(&picture, WICBitmapCacheOnLoad)?;
+            let turned = factory.CreateBitmapFlipRotator()?;
+            turned.Initialize(&copy, turn)?;
+            picture = turned.cast()?;
+        }
+        let mut pixels = vec![0; width as usize * height as usize * 4];
+        picture.CopyPixels(std::ptr::null(), width * 4, &mut pixels)?;
+        // Colors are premultiplied, so this shows transparent parts on black.
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            pixel[3] = 255;
+        }
+        Ok(pixels)
+    }
+}
+
+/// The EXIF orientation that cameras store in JPEG files; 1 is upright.
+fn orientation(frame: &IWICBitmapFrameDecode) -> u16 {
+    unsafe {
+        let mut value = PROPVARIANT::default();
+        let found = frame
+            .GetMetadataQueryReader()
+            .and_then(|reader| reader.GetMetadataByName(w!("/app1/ifd/{ushort=274}"), &mut value));
+        let value = &value.Anonymous.Anonymous;
+        if found.is_ok() && value.vt == VT_UI2 {
+            value.Anonymous.uiVal
+        } else {
+            1
+        }
+    }
+}
+
+/// What makes a picture with this EXIF orientation upright.
+fn turn(orientation: u16) -> WICBitmapTransformOptions {
+    let (rotate, flip) = (WICBitmapTransformRotate90, WICBitmapTransformFlipHorizontal);
+    match orientation {
+        2 => flip,
+        3 => WICBitmapTransformRotate180,
+        4 => WICBitmapTransformFlipVertical,
+        5 => WICBitmapTransformOptions(WICBitmapTransformRotate270.0 | flip.0),
+        6 => rotate,
+        7 => WICBitmapTransformOptions(rotate.0 | flip.0),
+        8 => WICBitmapTransformRotate270,
+        _ => WICBitmapTransformRotate0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+
+    /// Writes a 32-bit BMP whose pixels are gray levels, top row first.
+    fn picture(name: &str, width: usize, gray: &[u8]) -> std::path::PathBuf {
+        let height = gray.len() / width;
+        let mut file = b"BM".to_vec();
+        for value in [54 + gray.len() * 4, 0, 54, 40, width] {
+            file.extend((value as u32).to_le_bytes());
+        }
+        file.extend((-(height as i32)).to_le_bytes());
+        file.extend([1, 0, 32, 0]);
+        file.extend([0; 24]);
+        for &level in gray {
+            file.extend([level, level, level, 255]);
+        }
+        let path = std::env::temp_dir().join(format!("puwdesk-{}-{name}", std::process::id()));
+        std::fs::write(&path, file).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_picture_is_cropped_from_the_center_and_opaque() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let path = picture("crop.bmp", 4, &[10, 20, 30, 40, 50, 60, 70, 80]);
+        let pixels = load(&path, 2, 2);
+        std::fs::remove_file(&path).unwrap();
+        let expected = [20, 30, 60, 70].map(|v| [v, v, v, 255]).concat();
+        assert_eq!(pixels.unwrap(), expected);
+        assert!(load(&path, 2, 2).is_err());
+    }
+
+    #[test]
+    fn every_exif_orientation_is_turned_upright() {
+        // Upright, the picture reads 1 2 3 / 4 5 6. These are the pixels a camera stores for it.
+        let stored: [(u32, [u8; 6]); 8] = [
+            (3, [1, 2, 3, 4, 5, 6]),
+            (3, [3, 2, 1, 6, 5, 4]),
+            (3, [6, 5, 4, 3, 2, 1]),
+            (3, [4, 5, 6, 1, 2, 3]),
+            (2, [1, 4, 2, 5, 3, 6]),
+            (2, [3, 6, 2, 5, 1, 4]),
+            (2, [6, 3, 5, 2, 4, 1]),
+            (2, [4, 1, 5, 2, 6, 3]),
+        ];
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let factory: IWICImagingFactory =
+                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).unwrap();
+            for (index, (width, pixels)) in stored.into_iter().enumerate() {
+                let source = factory
+                    .CreateBitmapFromMemory(
+                        width,
+                        6 / width,
+                        &GUID_WICPixelFormat8bppGray,
+                        width,
+                        &pixels,
+                    )
+                    .unwrap();
+                let turned = factory.CreateBitmapFlipRotator().unwrap();
+                turned.Initialize(&source, turn(index as u16 + 1)).unwrap();
+                let mut upright = [0; 6];
+                turned
+                    .CopyPixels(std::ptr::null(), 3, &mut upright)
+                    .unwrap();
+                assert_eq!(upright, [1, 2, 3, 4, 5, 6], "orientation {}", index + 1);
+            }
+        }
+    }
+}

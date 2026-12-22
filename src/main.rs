@@ -2,6 +2,7 @@
 
 mod desktop;
 mod input;
+mod picture;
 mod renderer;
 mod settings_window;
 mod thumbnail;

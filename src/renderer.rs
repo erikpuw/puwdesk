@@ -1,3 +1,4 @@
+use crate::picture;
 use puwdesk::theme_pack::{self, Format, Pack, Texture};
 use puwdesk::themes::floating_garden::{
     self as theme,
@@ -146,7 +147,7 @@ struct Gpu {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     composition: IDCompositionDevice,
-    /// The theme pack, or why it could not be loaded; video wallpapers work either way.
+    /// The theme pack, or why it could not be loaded; video and picture wallpapers work either way.
     theme: std::result::Result<ThemeGpu, String>,
     samplers: [Option<ID3D11SamplerState>; 2],
     blend: ID3D11BlendState,
@@ -276,6 +277,8 @@ fn render_target(
 pub struct Renderer {
     source: Wallpaper,
     video_timestamp: Option<i64>,
+    /// A still picture is presented once and then stays on screen.
+    picture_shown: bool,
     gpu: Rc<Gpu>,
     swapchain: IDXGISwapChain1,
     target: Option<ID3D11RenderTargetView>,
@@ -343,6 +346,7 @@ impl Renderer {
             Ok(Self {
                 source: Wallpaper::Theme,
                 video_timestamp: None,
+                picture_shown: false,
                 gpu,
                 swapchain,
                 target,
@@ -359,6 +363,7 @@ impl Renderer {
 
     pub fn resize(&mut self, width: u32, height: u32) -> Result<()> {
         self.video_timestamp = None;
+        self.picture_shown = false;
         unsafe {
             self.gpu.context.OMSetRenderTargets(None, None);
             self.target.take();
@@ -396,6 +401,22 @@ impl Renderer {
                 return Ok(());
             }
             let ctx = &self.gpu.context;
+            if let Wallpaper::Image { path } = &self.source {
+                if self.picture_shown {
+                    return Ok(());
+                }
+                let pixels = picture::load(path, self.width, self.height)?;
+                ctx.OMSetRenderTargets(None, None);
+                let buffer: ID3D11Texture2D = self.swapchain.GetBuffer(0)?;
+                ctx.UpdateSubresource(&buffer, 0, None, pixels.as_ptr().cast(), self.width * 4, 0);
+                let status = self.swapchain.Present(1, DXGI_PRESENT(0));
+                status.ok()?;
+                self.picture_shown = true;
+                if status != DXGI_STATUS_OCCLUDED {
+                    self.frames += 1;
+                }
+                return Ok(());
+            }
             let Ok(art) = &self.gpu.theme else {
                 // Without the theme pack there is nothing to paint; keep the desktop black.
                 if let Some(target) = &self.target {
@@ -469,7 +490,7 @@ impl Renderer {
     pub fn set_wallpaper(&mut self, source: &Wallpaper, running: bool) -> Result<()> {
         if &*self.gpu.wallpaper.borrow() != source {
             let player = match source {
-                Wallpaper::Theme => None,
+                Wallpaper::Theme | Wallpaper::Image { .. } => None,
                 Wallpaper::Video { path } => Some(VideoPlayer::new(&self.gpu.device, path)?),
             };
             *self.gpu.video.borrow_mut() = player;
@@ -478,6 +499,7 @@ impl Renderer {
         if &self.source != source {
             self.source = source.clone();
             self.video_timestamp = None;
+            self.picture_shown = false;
         }
         if let Some(video) = self.gpu.video.borrow_mut().as_mut() {
             video.set_running(running)?;

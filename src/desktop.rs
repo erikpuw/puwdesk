@@ -435,6 +435,32 @@ struct Wall {
     scene: Scene,
     last_pointer: Option<[f32; 2]>,
 }
+impl Wall {
+    /// Matches the renderer to the window's client area, and returns that area.
+    fn fit(&mut self) -> Result<RECT, String> {
+        unsafe {
+            let mut rect: RECT = std::mem::zeroed();
+            GetClientRect(self.hwnd, &mut rect);
+            if (rect.right - rect.left, rect.bottom - rect.top)
+                != (
+                    self.rect.right - self.rect.left,
+                    self.rect.bottom - self.rect.top,
+                )
+                && rect.right > 0
+                && rect.bottom > 0
+            {
+                self.renderer
+                    .as_mut()
+                    .unwrap()
+                    .resize(rect.right as u32, rect.bottom as u32)
+                    .map_err(|e| e.to_string())?;
+                self.rect.right = self.rect.left + rect.right;
+                self.rect.bottom = self.rect.top + rect.bottom;
+            }
+            Ok(rect)
+        }
+    }
+}
 impl Drop for Wall {
     fn drop(&mut self) {
         self.renderer.take();
@@ -862,15 +888,30 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                 previous_running = Some(running);
             }
             let current_settings = settings.borrow().clone();
-            let mut video_error = None;
+            let mut file_error = None;
             for wall in &mut walls {
                 if let Some(renderer) = &mut wall.renderer
                     && let Err(error) = renderer.set_wallpaper(&current_settings.wallpaper, running)
                 {
-                    video_error = Some(error.to_string());
+                    file_error = Some(error.to_string());
                     break;
                 }
             }
+            // A picture is drawn when it changes, even behind an application, and needs no frames after that.
+            let still = matches!(current_settings.wallpaper, Wallpaper::Image { .. });
+            if still && file_error.is_none() {
+                for wall in &mut walls {
+                    wall.fit()?;
+                    let renderer = wall.renderer.as_mut().unwrap();
+                    let before = renderer.frames;
+                    if let Err(error) = renderer.draw(&wall.scene) {
+                        file_error = Some(error.to_string());
+                        break;
+                    }
+                    total_frames += renderer.frames - before;
+                }
+            }
+            let animated = running && !still;
             if !theme_error_shown
                 && matches!(current_settings.wallpaper, Wallpaper::Theme)
                 && let Some(error) = walls
@@ -933,30 +974,13 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                     }
                 }
             }
-            if let Some(dt) = clock.tick(Instant::now(), running) {
+            if let Some(dt) = clock.tick(Instant::now(), animated) {
                 let pointer = input.position();
                 for wall in &mut walls {
                     if wall.scene.dragging() && GetCapture() != wall.hwnd {
                         wall.scene.cancel_drag();
                     }
-                    let mut rect: RECT = std::mem::zeroed();
-                    GetClientRect(wall.hwnd, &mut rect);
-                    if (rect.right - rect.left, rect.bottom - rect.top)
-                        != (
-                            wall.rect.right - wall.rect.left,
-                            wall.rect.bottom - wall.rect.top,
-                        )
-                        && rect.right > 0
-                        && rect.bottom > 0
-                    {
-                        wall.renderer
-                            .as_mut()
-                            .unwrap()
-                            .resize(rect.right as u32, rect.bottom as u32)
-                            .map_err(|e| e.to_string())?;
-                        wall.rect.right = wall.rect.left + rect.right;
-                        wall.rect.bottom = wall.rect.top + rect.bottom;
-                    }
+                    let rect = wall.fit()?;
                     let position = pointer.and_then(|mut p| {
                         ScreenToClient(wall.hwnd, &mut p);
                         scene_uv(
@@ -990,8 +1014,8 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                     let renderer = wall.renderer.as_mut().unwrap();
                     let before = renderer.frames;
                     if let Err(error) = renderer.draw(&wall.scene) {
-                        if matches!(current_settings.wallpaper, Wallpaper::Video { .. }) {
-                            video_error = Some(error.to_string());
+                        if current_settings.wallpaper.file().is_some() {
+                            file_error = Some(error.to_string());
                             break;
                         }
                         return Err(error.to_string());
@@ -1003,7 +1027,7 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                     wall.last_pointer = None;
                 }
             }
-            if let Some(error) = video_error {
+            if let Some(error) = file_error {
                 settings.borrow_mut().wallpaper = Wallpaper::Theme;
                 for wall in &mut walls {
                     if let Some(renderer) = &mut wall.renderer {
@@ -1019,14 +1043,21 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                     controller.hwnd,
                     wide(&format!(
                         "{}\n\n{error}",
-                        text(TextKey::VideoFailed, current_settings.language)
+                        text(
+                            if still {
+                                TextKey::ImageFailed
+                            } else {
+                                TextKey::VideoFailed
+                            },
+                            current_settings.language
+                        )
                     ))
                     .as_ptr(),
                     wide("puwdesk").as_ptr(),
                     MB_OK | MB_ICONERROR,
                 );
             }
-            let mut wait = clock.wait(Instant::now(), running);
+            let mut wait = clock.wait(Instant::now(), animated);
             if let Some(s) = seconds {
                 let remaining = Duration::from_secs(s).saturating_sub(start.elapsed());
                 wait = Some(wait.map_or(remaining, |delay| delay.min(remaining)));

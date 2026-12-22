@@ -19,19 +19,52 @@ pub enum Wallpaper {
     Video {
         path: PathBuf,
     },
+    Image {
+        path: PathBuf,
+    },
+}
+impl Wallpaper {
+    /// The user's file on the wallpaper; the theme has none.
+    pub fn file(&self) -> Option<(Media, &Path)> {
+        match self {
+            Wallpaper::Theme => None,
+            Wallpaper::Video { path } => Some((Media::Video, path)),
+            Wallpaper::Image { path } => Some((Media::Image, path)),
+        }
+    }
 }
 
-pub fn validate_video(path: &Path) -> Result<(), SettingsError> {
+/// The kinds of files a user can put on the wallpaper, each with its own list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Media {
+    Video,
+    Image,
+}
+impl Media {
+    pub fn extensions(self) -> &'static [&'static str] {
+        match self {
+            Media::Video => &["mp4", "mkv"],
+            Media::Image => &["jpg", "jpeg", "png"],
+        }
+    }
+}
+
+pub fn validate_file(media: Media, path: &Path) -> Result<(), SettingsError> {
     if !path.is_absolute()
-        || !path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("mp4") || e.eq_ignore_ascii_case("mkv"))
+        || !path.extension().is_some_and(|e| {
+            media
+                .extensions()
+                .iter()
+                .any(|known| e.eq_ignore_ascii_case(known))
+        })
         || !path.is_file()
         || path.metadata()?.len() == 0
     {
-        return Err(
-            "Choose an existing, nonempty local .mp4 or .mkv file using an absolute path".into(),
-        );
+        return Err(format!(
+            "Choose an existing, nonempty local .{} file using an absolute path",
+            media.extensions().join(", .")
+        )
+        .into());
     }
     Ok(())
 }
@@ -44,19 +77,37 @@ pub struct Settings {
     pub wallpaper: Wallpaper,
     /// Videos offered in the settings window; the files stay where the user keeps them.
     pub videos: Vec<PathBuf>,
+    /// The same for still pictures.
+    pub images: Vec<PathBuf>,
 }
 impl Settings {
-    /// Puts `path` on the wallpaper, listing it once.
-    pub fn use_video(&mut self, path: PathBuf) {
-        if !self.videos.contains(&path) {
-            self.videos.push(path.clone());
+    pub fn files(&self, media: Media) -> &[PathBuf] {
+        match media {
+            Media::Video => &self.videos,
+            Media::Image => &self.images,
         }
-        self.wallpaper = Wallpaper::Video { path };
     }
-    /// Unlists `path` without touching the file. The theme takes over if it was playing.
-    pub fn remove_video(&mut self, path: &Path) {
-        self.videos.retain(|v| v != path);
-        if matches!(&self.wallpaper, Wallpaper::Video { path: current } if current == path) {
+    fn files_mut(&mut self, media: Media) -> &mut Vec<PathBuf> {
+        match media {
+            Media::Video => &mut self.videos,
+            Media::Image => &mut self.images,
+        }
+    }
+    /// Puts `path` on the wallpaper, listing it once.
+    pub fn use_file(&mut self, media: Media, path: PathBuf) {
+        let files = self.files_mut(media);
+        if !files.contains(&path) {
+            files.push(path.clone());
+        }
+        self.wallpaper = match media {
+            Media::Video => Wallpaper::Video { path },
+            Media::Image => Wallpaper::Image { path },
+        };
+    }
+    /// Unlists `path` without touching the file. The theme takes over if it was in use.
+    pub fn remove_file(&mut self, media: Media, path: &Path) {
+        self.files_mut(media).retain(|file| file != path);
+        if self.wallpaper.file() == Some((media, path)) {
             self.wallpaper = Wallpaper::Theme;
         }
     }
@@ -69,6 +120,7 @@ impl Default for Settings {
             reduced_motion: false,
             wallpaper: Wallpaper::Theme,
             videos: Vec::new(),
+            images: Vec::new(),
         }
     }
 }
@@ -85,8 +137,8 @@ pub fn load_settings(path: &Path) -> Result<Settings, SettingsError> {
     }
     let mut settings: Settings = serde_json::from_slice(&bytes)?;
     // Files written before the video list existed only name the current video.
-    if let Wallpaper::Video { path } = settings.wallpaper.clone() {
-        settings.use_video(path);
+    if let Some((media, path)) = settings.wallpaper.clone().file() {
+        settings.use_file(media, path.to_path_buf());
     }
     Ok(settings)
 }
@@ -99,7 +151,7 @@ pub fn save_settings(path: &Path, settings: &Settings) -> Result<(), SettingsErr
     let mut bytes = serde_json::to_vec_pretty(settings)?;
     bytes.push(b'\n');
     if bytes.len() > MAX_FILE {
-        return Err("The video list is too long to save".into());
+        return Err("The lists of videos and pictures are too long to save".into());
     }
     let parent = path.parent().ok_or("Settings path has no parent")?;
     fs::create_dir_all(parent)?;

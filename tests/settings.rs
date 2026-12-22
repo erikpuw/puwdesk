@@ -1,6 +1,6 @@
 use puwdesk::{
     i18n::{Language, TextKey, text},
-    settings::{Settings, Wallpaper, load_settings, save_settings},
+    settings::{Media, Settings, Wallpaper, load_settings, save_settings, validate_file},
 };
 use std::{fs, path::PathBuf};
 struct Fixture(PathBuf);
@@ -40,6 +40,7 @@ fn first_run_defaults_to_vietnamese_and_roundtrips_english_and_options() {
         reduced_motion: true,
         wallpaper: Wallpaper::Theme,
         videos: vec!["C:/clips/one.mp4".into()],
+        images: vec!["C:/pictures/one.png".into()],
     };
     save_settings(&f.file(), &s).unwrap();
     assert_eq!(load_settings(&f.file()).unwrap(), s);
@@ -62,19 +63,19 @@ fn old_settings_keep_theme_and_video_path_roundtrips_without_copying_the_clip() 
     let clip = f.0.join("vườn trên mây.MP4");
     fs::write(&clip, b"test path only").unwrap();
     let mut s = Settings::default();
-    s.use_video(clip.clone());
+    s.use_file(Media::Video, clip.clone());
     save_settings(&f.file(), &s).unwrap();
     assert_eq!(load_settings(&f.file()).unwrap(), s);
-    assert!(puwdesk::settings::validate_video(&clip).is_ok());
-    assert!(puwdesk::settings::validate_video(&f.0).is_err());
-    assert!(puwdesk::settings::validate_video(std::path::Path::new("relative.mp4")).is_err());
-    assert!(puwdesk::settings::validate_video(&f.0.join("missing.mp4")).is_err());
+    assert!(validate_file(Media::Video, &clip).is_ok());
+    assert!(validate_file(Media::Video, &f.0).is_err());
+    assert!(validate_file(Media::Video, std::path::Path::new("relative.mp4")).is_err());
+    assert!(validate_file(Media::Video, &f.0.join("missing.mp4")).is_err());
     let mkv = f.0.join("clip.mkv");
     fs::write(&mkv, b"test path only").unwrap();
-    assert!(puwdesk::settings::validate_video(&mkv).is_ok());
+    assert!(validate_file(Media::Video, &mkv).is_ok());
     let wrong = f.0.join("clip.txt");
     fs::write(&wrong, b"not a video").unwrap();
-    assert!(puwdesk::settings::validate_video(&wrong).is_err());
+    assert!(validate_file(Media::Video, &wrong).is_err());
 }
 
 #[test]
@@ -95,15 +96,39 @@ fn a_video_saved_before_the_list_existed_is_listed_on_load() {
 fn videos_are_listed_once_and_removing_the_playing_one_returns_to_the_theme() {
     let (a, b) = (PathBuf::from("C:/a.mp4"), PathBuf::from("C:/b.mp4"));
     let mut s = Settings::default();
-    s.use_video(a.clone());
-    s.use_video(b.clone());
-    s.use_video(a.clone());
+    s.use_file(Media::Video, a.clone());
+    s.use_file(Media::Video, b.clone());
+    s.use_file(Media::Video, a.clone());
     assert_eq!(s.videos, [a.clone(), b.clone()]);
-    s.remove_video(&b);
+    s.remove_file(Media::Video, &b);
     assert_eq!(s.wallpaper, Wallpaper::Video { path: a.clone() });
-    s.remove_video(&a);
+    s.remove_file(Media::Video, &a);
     assert_eq!(s.wallpaper, Wallpaper::Theme);
     assert!(s.videos.is_empty());
+}
+
+#[test]
+fn pictures_have_their_own_list_and_file_types() {
+    let f = Fixture::new();
+    let (picture, clip) = (f.0.join("đồi chè.JPEG"), f.0.join("clip.mp4"));
+    for path in [&picture, &clip] {
+        fs::write(path, b"test path only").unwrap();
+    }
+    assert!(validate_file(Media::Image, &picture).is_ok());
+    assert!(validate_file(Media::Video, &picture).is_err());
+    assert!(validate_file(Media::Image, &clip).is_err());
+    let mut s = Settings::default();
+    s.use_file(Media::Video, clip.clone());
+    s.use_file(Media::Image, picture.clone());
+    assert_eq!(s.wallpaper.file(), Some((Media::Image, picture.as_path())));
+    save_settings(&f.file(), &s).unwrap();
+    assert_eq!(load_settings(&f.file()).unwrap(), s);
+    s.remove_file(Media::Image, &picture);
+    assert_eq!(s.wallpaper, Wallpaper::Theme);
+    assert_eq!(
+        (s.files(Media::Video), s.files(Media::Image)),
+        ([clip].as_slice(), [].as_slice())
+    );
 }
 
 #[test]
@@ -163,12 +188,16 @@ fn ui_has_readable_distinct_translations_in_both_languages() {
         TextKey::SaveFailed,
         TextKey::LoadFailed,
         TextKey::AddVideo,
-        TextKey::RemoveVideo,
+        TextKey::Image,
+        TextKey::AddImage,
+        TextKey::RemoveFile,
         TextKey::NoVideos,
+        TextKey::NoImages,
         TextKey::InUse,
         TextKey::FileMissing,
         TextKey::NoPreview,
         TextKey::VideoFailed,
+        TextKey::ImageFailed,
     ] {
         assert!(!text(key, Language::Vi).is_empty());
         assert!(!text(key, Language::En).is_empty());
