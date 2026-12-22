@@ -34,7 +34,7 @@ use windows::{
                 D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_CAP_STYLE_ROUND,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
                 D2D1_LINE_JOIN_ROUND, D2D1_RENDER_TARGET_PROPERTIES,
-                D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
+                D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
                 D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory, ID2D1DCRenderTarget,
                 ID2D1Factory, ID2D1SolidColorBrush, ID2D1StrokeStyle,
             },
@@ -364,7 +364,7 @@ impl D2dUi {
                 D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let props = D2D1_RENDER_TARGET_PROPERTIES {
-                r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+                r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                 pixelFormat: D2D1_PIXEL_FORMAT {
                     format: DXGI_FORMAT_B8G8R8A8_UNORM,
                     alphaMode: D2D1_ALPHA_MODE_IGNORE,
@@ -764,6 +764,9 @@ impl UiState {
                 }
                 SendMessageW(list, WM_SETREDRAW, 1, 0);
                 self.load_previews(hwnd);
+        if self.awaited.get() == 0 {
+            crate::desktop::clear_ram();
+        }
             }
             if let Some((_, path)) = settings.wallpaper.file()
                 && let Some(index) = files.iter().position(|file| file == path)
@@ -831,6 +834,9 @@ impl UiState {
             }
         }
         self.load_previews(hwnd);
+        if self.awaited.get() == 0 {
+            crate::desktop::clear_ram();
+        }
         for id in [FILES, THEME] {
             unsafe {
                 InvalidateRect(GetDlgItem(hwnd, id), null(), 0);
@@ -937,6 +943,9 @@ impl UiState {
             SendMessageW(list, LVM_ARRANGE, LVA_DEFAULT as usize, 0);
             self.previews.borrow_mut().clear();
             self.load_previews(hwnd);
+        if self.awaited.get() == 0 {
+            crate::desktop::clear_ram();
+        }
         }
     }
     fn erase(&self, hwnd: HWND, dc: HDC) {
@@ -1316,7 +1325,16 @@ impl UiState {
         unsafe {
             if let Some(page) = NAV.iter().position(|(nav, _)| *nav == id) {
                 if self.page.replace(page) != page {
+                    if page == GENERAL_PAGE {
+                        self.previews.borrow_mut().clear();
+                    } else if page == THEME_PAGE {
+                        let theme = self.theme_preview.as_ref();
+                        self.previews
+                            .borrow_mut()
+                            .retain(|path, _| Some(path) == theme);
+                    }
                     self.refresh(hwnd);
+                    crate::desktop::clear_ram();
                 }
                 return;
             }
@@ -1551,6 +1569,7 @@ impl UiState {
             Ok(Err(e)) => self.file_error(hwnd, media, &e),
             _ => self.refresh(hwnd),
         }
+        crate::desktop::clear_ram();
     }
     fn file_error(&self, hwnd: HWND, media: Media, error: &str) {
         let key = match media {

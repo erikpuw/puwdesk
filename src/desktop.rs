@@ -69,12 +69,13 @@ pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
 
-fn clear_ram() {
+pub(crate) fn clear_ram() {
     unsafe {
         use windows_sys::Win32::System::{
             Memory::{GetProcessHeap, HeapCompact},
             Threading::{GetCurrentProcess, SetProcessWorkingSetSize},
         };
+        windows::Win32::System::Com::CoFreeUnusedLibraries();
         HeapCompact(GetProcessHeap(), 0);
         SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
     }
