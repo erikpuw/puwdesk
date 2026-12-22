@@ -68,6 +68,7 @@ const SCROLL: i32 = 115;
 const FIT_LABEL: i32 = 116;
 const FIT: i32 = 117;
 const ADD_FOLDER: i32 = 118;
+const VERSION: i32 = 119;
 /// One navigation button per page, in page order.
 const NAV: [(i32, TextKey); 4] = [
     (120, TextKey::Video),
@@ -424,6 +425,12 @@ impl UiState {
             ]) {
                 SetWindowTextW(GetDlgItem(hwnd, id), wide(text(key, s.language)).as_ptr());
             }
+            let version = format!(
+                "{} v{}",
+                text(TextKey::Version, s.language),
+                env!("CARGO_PKG_VERSION")
+            );
+            SetWindowTextW(GetDlgItem(hwnd, VERSION), wide(&version).as_ptr());
             SendMessageW(
                 GetDlgItem(hwnd, LANG),
                 CB_SETCURSEL,
@@ -474,6 +481,7 @@ impl UiState {
                 (STARTUP, page == GENERAL_PAGE),
                 (HINT, page == GENERAL_PAGE),
                 (EXIT, page == GENERAL_PAGE),
+                (VERSION, page == GENERAL_PAGE),
             ] {
                 let show = if visible { SW_SHOWNA } else { SW_HIDE };
                 ShowWindow(GetDlgItem(hwnd, id), show);
@@ -630,6 +638,7 @@ impl UiState {
                 (STARTUP, left, 96, width, 44),
                 (HINT, left, 154, width, 40),
                 (EXIT, left, 392, 130, 32),
+                (VERSION, left + 140, 398, width - 140, 20),
             ] {
                 let child = GetDlgItem(hwnd, id);
                 let [x, y, mut w, h] = [x, y, w, h].map(|v| self.scale(v));
@@ -639,7 +648,7 @@ impl UiState {
                 MoveWindow(child, x, y, w, h, 1);
                 let font = match id {
                     HEADING => fonts.heading,
-                    HINT => fonts.small,
+                    HINT | VERSION => fonts.small,
                     _ => fonts.body,
                 };
                 SendMessageW(child, WM_SETFONT, font as usize, 1);
@@ -1479,7 +1488,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
             };
             SetTextColor(
                 dc,
-                if id == HINT || id == EMPTY {
+                if id == HINT || id == EMPTY || id == VERSION {
                     MUTED
                 } else {
                     TEXT
@@ -1648,6 +1657,7 @@ impl SettingsWindow {
                 (STARTUP, "BUTTON", check),
                 (HINT, "STATIC", 0),
                 (EXIT, "BUTTON", push),
+                (VERSION, "STATIC", SS_RIGHT),
             ] {
                 if CreateWindowExW(
                     0,

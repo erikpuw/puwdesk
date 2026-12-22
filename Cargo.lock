@@ -267,7 +267,7 @@ dependencies = [
 
 [[package]]
 name = "puwdesk"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "bytemuck",
  "flate2",
@@ -283,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "puwdesk_pack"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "image",
  "intel_tex_2",
@@ -293,7 +293,7 @@ dependencies = [
 
 [[package]]
 name = "puwdesk_setup"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "flate2",
  "ico",

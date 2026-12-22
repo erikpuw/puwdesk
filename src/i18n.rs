@@ -44,6 +44,7 @@ pub enum TextKey {
     VideoFailed,
     ImageFailed,
     ThemeMissing,
+    Version,
 }
 
 pub fn text(key: TextKey, language: Language) -> &'static str {
@@ -116,6 +117,7 @@ pub fn text(key: TextKey, language: Language) -> &'static str {
             "Không đọc được cài đặt. Tệp cũ được giữ nguyên; ứng dụng dùng cài đặt mặc định.",
             "Could not load settings. The previous file is preserved; defaults are used for this session.",
         ),
+        TextKey::Version => ("Phiên bản", "Version"),
     };
     match language {
         Language::Vi => pair.0,

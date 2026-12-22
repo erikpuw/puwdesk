@@ -4,7 +4,7 @@ default-members = ["."]
 
 [package]
 name = "puwdesk"
-version = "1.0.1"
+version = "1.0.2"
 edition = "2024"
 rust-version = "1.95"
 description = "Original interactive floating garden wallpaper for Windows"
