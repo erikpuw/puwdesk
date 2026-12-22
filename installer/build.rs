@@ -11,7 +11,7 @@ fn main() {
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
 
     // The packaging script points PUWDESK_PAYLOAD at the verified release puwdesk.exe and
-    // PUWDESK_THEMES at the folder of .pdtheme packs. The payload is a gzip of entries:
+    // PUWDESK_THEMES at the folder of .pdtheme packs and their .png previews. The payload is a gzip of entries:
     // u32 count, then per file u16 name length, UTF-8 name, u32 size, bytes.
     println!("cargo:rerun-if-env-changed=PUWDESK_PAYLOAD");
     println!("cargo:rerun-if-env-changed=PUWDESK_THEMES");
@@ -28,7 +28,10 @@ fn main() {
         let mut packs: Vec<_> = fs::read_dir(&dir)
             .expect("read PUWDESK_THEMES")
             .map(|entry| entry.expect("theme entry").path())
-            .filter(|path| path.extension().is_some_and(|e| e == "pdtheme"))
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|e| e == "pdtheme" || e == "png")
+            })
             .collect();
         packs.sort();
         for pack in packs {

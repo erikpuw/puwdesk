@@ -1,6 +1,6 @@
 //! `pack-theme [--art <dir>] [--out <file>]`
 //!
-//! Writes the Floating Garden pack. By default it lands in `themes/` beside this tool's own
+//! Writes the Floating Garden pack and the preview picture shown in settings. By default it lands in `themes/` beside this tool's own
 //! executable, which is the same folder `cargo run` starts puwdesk.exe from.
 
 use std::path::PathBuf;
@@ -46,6 +46,10 @@ fn run() -> Result<(), String> {
     }
     std::fs::write(&out, &bytes).map_err(|e| format!("{}: {e}", out.display()))?;
     println!("Pack: {} ({} KB)", out.display(), bytes.len() / 1024);
+    let picture = out.with_extension("png");
+    puwdesk_pack::preview(&art)?
+        .save(&picture)
+        .map_err(|e| format!("{}: {e}", picture.display()))?;
 
     // The app embeds the hit masks from its source tree; keep them in step with the art.
     let masks = puwdesk_pack::workspace().join("src/themes/floating_garden");

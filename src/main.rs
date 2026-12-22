@@ -4,6 +4,7 @@ mod desktop;
 mod input;
 mod renderer;
 mod settings_window;
+mod thumbnail;
 mod tray;
 
 fn main() -> std::process::ExitCode {

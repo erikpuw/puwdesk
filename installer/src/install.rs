@@ -138,7 +138,7 @@ pub fn desktop_shortcut_path() -> Option<PathBuf> {
         .map(|home| PathBuf::from(home).join("Desktop").join(SHORTCUT_NAME))
 }
 
-/// Files carried in the installer: `puwdesk.exe` and `themes/<name>.pdtheme`, in that layout.
+/// Files carried in the installer: `puwdesk.exe` and `themes/<name>.pdtheme` with its `.png` preview.
 pub struct PayloadFile {
     pub path: String,
     pub data: Vec<u8>,
@@ -151,7 +151,7 @@ pub fn decompress_payload() -> Result<Vec<PayloadFile>, String> {
         .map_err(|e| format!("Decompress payload failed: {e}"))?;
     let files = parse_payload(&bytes)?;
     if !files.iter().any(|f| f.path == EXE_NAME)
-        || !files.iter().any(|f| f.path.starts_with("themes/"))
+        || !files.iter().any(|f| f.path.ends_with(".pdtheme"))
     {
         return Err("Installer payload is incomplete. Build it with scripts/package.ps1.".into());
     }
@@ -175,7 +175,7 @@ pub fn parse_payload(mut bytes: &[u8]) -> Result<Vec<PayloadFile>, String> {
             .map_err(|_| "Installer payload is damaged".to_string())?;
         let valid = path == EXE_NAME
             || path.strip_prefix("themes/").is_some_and(|name| {
-                name.ends_with(".pdtheme")
+                (name.ends_with(".pdtheme") || name.ends_with(".png"))
                     && !name.contains(['/', '\\', ':'])
                     && !name.starts_with('.')
             });
@@ -480,12 +480,14 @@ mod tests {
 
     #[test]
     fn payload_parses_exe_and_theme_packs_and_rejects_escaping_paths() {
-        let mut ok = 2u32.to_le_bytes().to_vec();
+        let mut ok = 3u32.to_le_bytes().to_vec();
         ok.extend(entry("puwdesk.exe", b"MZ"));
         ok.extend(entry("themes/floating-garden.pdtheme", b"PD"));
+        ok.extend(entry("themes/floating-garden.png", b"PNG"));
         let files = parse_payload(&ok).unwrap();
         assert_eq!(files[1].path, "themes/floating-garden.pdtheme");
         assert_eq!(files[1].data, b"PD");
+        assert_eq!(files[2].path, "themes/floating-garden.png");
         for bad in [
             "themes/../evil.pdtheme",
             "themes/a\\b.pdtheme",

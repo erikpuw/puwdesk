@@ -96,6 +96,26 @@ pub fn build(art: &Path) -> Result<Built, String> {
     })
 }
 
+/// The small daytime picture the settings window shows for this theme.
+pub fn preview(art: &Path) -> Result<RgbaImage, String> {
+    let open = |name: &str| {
+        let path = art.join(format!("{name}.png"));
+        image::open(&path)
+            .map(|image| image.into_rgba8())
+            .map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let mut scene = open("background")?;
+    for layer in ["ground", "tree"] {
+        imageops::overlay(&mut scene, &open(layer)?, 0, 0);
+    }
+    Ok(imageops::resize(
+        &scene,
+        448,
+        252,
+        imageops::FilterType::Lanczos3,
+    ))
+}
+
 /// Scales to a multiple of 4 pixels (BC7 blocks), then stores every mip level down to 1x1.
 /// The art is sampled by normalized coordinates, so the few pixels of rescale move nothing.
 pub fn bc7_texture(name: &str, image: &RgbaImage) -> Texture {

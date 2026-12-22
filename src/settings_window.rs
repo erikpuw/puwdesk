@@ -1,42 +1,92 @@
-use crate::desktop::wide;
+use crate::{
+    desktop::wide,
+    thumbnail::{self, Loaded, Preview},
+};
 use puwdesk::{
     i18n::{Language, TextKey, text},
-    settings::{Settings, Wallpaper, save_settings},
+    settings::{Settings, Wallpaper, save_settings, validate_video},
+    themes::floating_garden,
 };
 use std::{
     cell::{Cell, RefCell},
-    path::PathBuf,
+    collections::HashMap,
+    path::{Path, PathBuf},
     ptr::{null, null_mut},
     rc::Rc,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver},
+        mpsc::{self, Receiver, Sender},
     },
 };
 use windows_sys::Win32::{
     Foundation::*,
-    Graphics::Gdi::*,
+    Graphics::{
+        Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
+        Gdi::*,
+    },
     System::LibraryLoader::GetModuleHandleW,
     UI::{
-        Controls::{BST_CHECKED, BST_UNCHECKED, Dialogs::*},
+        Controls::{Dialogs::*, *},
         HiDpi::*,
-        Input::KeyboardAndMouse::EnableWindow,
+        Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus, VK_DELETE, VK_SPACE},
         WindowsAndMessaging::*,
     },
 };
 
+const HEADING: i32 = 100;
+const LANG_LABEL: i32 = 101;
 const LANG: i32 = 102;
 const INTERACTION: i32 = 103;
 const REDUCED: i32 = 104;
-const CLOSE: i32 = 105;
 const EXIT: i32 = 106;
+const HINT: i32 = 107;
 const STARTUP: i32 = 108;
-const SOURCE: i32 = 109;
-const BROWSE: i32 = 110;
-const SOURCE_LABEL: i32 = 111;
-const VIDEO_PATH: i32 = 112;
+const ADD: i32 = 110;
+const REMOVE: i32 = 111;
+const VIDEOS: i32 = 112;
+const EMPTY: i32 = 113;
+const THEME: i32 = 114;
+/// One navigation button per page, in page order.
+const NAV: [(i32, TextKey); 3] = [
+    (120, TextKey::Video),
+    (121, TextKey::Theme),
+    (122, TextKey::General),
+];
+const VIDEO_PAGE: usize = 0;
+const THEME_PAGE: usize = 1;
+const GENERAL_PAGE: usize = 2;
 const PICKER_DONE: u32 = WM_APP + 40;
+const PREVIEW_READY: u32 = WM_APP + 41;
+
+// Static control styles, which windows-sys does not carry.
+const SS_CENTER: u32 = 0x1;
+const SS_CENTERIMAGE: u32 = 0x200;
+const STYLE: u32 = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+// Layout in pixels at 96 DPI.
+const CLIENT: (i32, i32) = (660, 440);
+const NAV_WIDTH: i32 = 148;
+const VIDEO_TILE: (i32, i32) = (144, 81);
+const THEME_TILE: (i32, i32) = (224, 126);
+const TILE_BORDER: i32 = 3;
+const CAPTION: i32 = 24;
+
+const fn rgb(hex: u32) -> COLORREF {
+    (hex >> 16) | (hex & 0xff00) | ((hex & 0xff) << 16)
+}
+const BACKGROUND: COLORREF = rgb(0x1f2321);
+const NAV_BACKGROUND: COLORREF = rgb(0x181b1a);
+const NAV_SELECTED: COLORREF = rgb(0x263a2f);
+const SURFACE: COLORREF = rgb(0x2b312e);
+const HOVER: COLORREF = rgb(0x37403b);
+const LINE: COLORREF = rgb(0x47514c);
+const TEXT: COLORREF = rgb(0xe8ecea);
+const MUTED: COLORREF = rgb(0xa6b0ab);
+const ACCENT: COLORREF = rgb(0x2f7d4f);
+const ACCENT_HOVER: COLORREF = rgb(0x27693f);
+const ACCENT_LIGHT: COLORREF = rgb(0x5cc48a);
+const WHITE: COLORREF = rgb(0xffffff);
+
 type PickResult = Result<Option<PathBuf>, String>;
 type PendingPicker = (usize, Receiver<PickResult>, Arc<AtomicBool>);
 
@@ -98,105 +148,22 @@ unsafe extern "system" fn picker_hook(hwnd: HWND, msg: u32, _: WPARAM, param: LP
     }
     0
 }
-struct UiState {
-    settings: Rc<RefCell<Settings>>,
-    path: PathBuf,
-    controller: HWND,
-    font: Cell<HFONT>,
-    startup: Cell<bool>,
-    picker: RefCell<Option<PendingPicker>>,
-    close_pending: Cell<bool>,
+/// The three sizes of Segoe UI the window uses.
+#[derive(Clone, Copy)]
+struct Fonts {
+    body: HFONT,
+    small: HFONT,
+    heading: HFONT,
 }
-impl UiState {
-    fn refresh(&self, hwnd: HWND) {
-        unsafe {
-            let s = self.settings.borrow().clone();
-            SetWindowTextW(hwnd, wide(text(TextKey::Title, s.language)).as_ptr());
-            for (id, key) in [
-                (100, TextKey::SettingsPause),
-                (101, TextKey::Language),
-                (INTERACTION, TextKey::Interaction),
-                (REDUCED, TextKey::ReducedMotion),
-                (STARTUP, TextKey::StartWithWindows),
-                (SOURCE_LABEL, TextKey::WallpaperSource),
-                (BROWSE, TextKey::BrowseVideo),
-                (107, TextKey::Hint),
-                (CLOSE, TextKey::Close),
-                (EXIT, TextKey::Exit),
-            ] {
-                SetWindowTextW(GetDlgItem(hwnd, id), wide(text(key, s.language)).as_ptr());
-            }
-            SendMessageW(
-                GetDlgItem(hwnd, LANG),
-                CB_SETCURSEL,
-                if s.language == Language::Vi { 0 } else { 1 },
-                0,
-            );
-            SendMessageW(
-                GetDlgItem(hwnd, INTERACTION),
-                BM_SETCHECK,
-                if s.interaction {
-                    BST_CHECKED as usize
-                } else {
-                    BST_UNCHECKED as usize
-                },
-                0,
-            );
-            SendMessageW(
-                GetDlgItem(hwnd, REDUCED),
-                BM_SETCHECK,
-                if s.reduced_motion {
-                    BST_CHECKED as usize
-                } else {
-                    BST_UNCHECKED as usize
-                },
-                0,
-            );
-            SendMessageW(
-                GetDlgItem(hwnd, STARTUP),
-                BM_SETCHECK,
-                if self.startup.get() {
-                    BST_CHECKED as usize
-                } else {
-                    BST_UNCHECKED as usize
-                },
-                0,
-            );
-            SendMessageW(GetDlgItem(hwnd, SOURCE), CB_RESETCONTENT, 0, 0);
-            for key in [TextKey::Theme, TextKey::Video] {
-                SendMessageW(
-                    GetDlgItem(hwnd, SOURCE),
-                    CB_ADDSTRING,
-                    0,
-                    wide(text(key, s.language)).as_ptr() as isize,
-                );
-            }
-            let video = matches!(s.wallpaper, Wallpaper::Video { .. });
-            SendMessageW(
-                GetDlgItem(hwnd, SOURCE),
-                CB_SETCURSEL,
-                usize::from(video),
-                0,
-            );
-            let label = match &s.wallpaper {
-                Wallpaper::Video { path } => path.to_string_lossy().into_owned(),
-                Wallpaper::Theme => text(TextKey::NoVideo, s.language).to_owned(),
-            };
-            SetWindowTextW(GetDlgItem(hwnd, VIDEO_PATH), wide(&label).as_ptr());
-            EnableWindow(GetDlgItem(hwnd, INTERACTION), i32::from(!video));
-            EnableWindow(GetDlgItem(hwnd, REDUCED), i32::from(!video));
-        }
-    }
-    fn layout(&self, hwnd: HWND) {
-        unsafe {
-            let dpi = GetDpiForWindow(hwnd).max(96);
-            let scale = |v: i32| v * dpi as i32 / 96;
-            let font = CreateFontW(
-                -scale(15),
+impl Fonts {
+    fn new(dpi: i32) -> Self {
+        let font = |size: i32, weight: u32| unsafe {
+            CreateFontW(
+                -size * dpi / 96,
                 0,
                 0,
                 0,
-                FW_NORMAL as i32,
+                weight as i32,
                 0,
                 0,
                 0,
@@ -206,76 +173,667 @@ impl UiState {
                 CLEARTYPE_QUALITY as u32,
                 DEFAULT_PITCH as u32,
                 wide("Segoe UI").as_ptr(),
+            )
+        };
+        Self {
+            body: font(14, FW_NORMAL),
+            small: font(12, FW_NORMAL),
+            heading: font(18, FW_SEMIBOLD),
+        }
+    }
+    fn delete(self) {
+        for font in [self.body, self.small, self.heading] {
+            unsafe {
+                DeleteObject(font);
+            }
+        }
+    }
+}
+
+unsafe fn fill(dc: HDC, rect: &RECT, color: COLORREF) {
+    unsafe {
+        SetDCBrushColor(dc, color);
+        FillRect(dc, rect, GetStockObject(DC_BRUSH) as HBRUSH);
+    }
+}
+unsafe fn frame(dc: HDC, rect: RECT, width: i32, color: COLORREF) {
+    let RECT {
+        left,
+        top,
+        right,
+        bottom,
+    } = rect;
+    for side in [
+        (left, top, right, top + width),
+        (left, bottom - width, right, bottom),
+        (left, top, left + width, bottom),
+        (right - width, top, right, bottom),
+    ] {
+        let (left, top, right, bottom) = side;
+        unsafe {
+            fill(
+                dc,
+                &RECT {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                },
+                color,
             );
-            for (id, x, y, w, h) in [
-                (100, 20, 18, 460, 36),
-                (101, 20, 66, 130, 24),
-                (LANG, 168, 62, 292, 160),
-                (INTERACTION, 20, 108, 460, 28),
-                (REDUCED, 20, 146, 460, 28),
-                (STARTUP, 20, 184, 460, 28),
-                (SOURCE_LABEL, 20, 228, 130, 24),
-                (SOURCE, 168, 224, 292, 160),
-                (BROWSE, 20, 266, 218, 30),
-                (VIDEO_PATH, 20, 308, 460, 26),
-                (107, 20, 346, 460, 64),
-                (CLOSE, 20, 428, 218, 34),
-                (EXIT, 252, 428, 218, 34),
+        }
+    }
+}
+unsafe fn label(
+    dc: HDC,
+    text: &[u16],
+    mut rect: RECT,
+    font: HFONT,
+    color: COLORREF,
+    align: DRAW_TEXT_FORMAT,
+) {
+    unsafe {
+        let old = SelectObject(dc, font);
+        SetBkMode(dc, TRANSPARENT as _);
+        SetTextColor(dc, color);
+        DrawTextW(
+            dc,
+            text.as_ptr(),
+            -1,
+            &mut rect,
+            align | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
+        );
+        SelectObject(dc, old);
+    }
+}
+unsafe fn window_text(hwnd: HWND) -> Vec<u16> {
+    unsafe {
+        let mut buffer = vec![0u16; GetWindowTextLengthW(hwnd) as usize + 1];
+        GetWindowTextW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32);
+        buffer
+    }
+}
+unsafe fn shows_focus(hwnd: HWND) -> bool {
+    unsafe {
+        GetFocus() == hwnd && SendMessageW(hwnd, WM_QUERYUISTATE, 0, 0) as u32 & UISF_HIDEFOCUS == 0
+    }
+}
+
+struct UiState {
+    settings: Rc<RefCell<Settings>>,
+    path: PathBuf,
+    controller: HWND,
+    fonts: Cell<Option<Fonts>>,
+    dpi: Cell<i32>,
+    page: Cell<usize>,
+    startup: Cell<bool>,
+    picker: RefCell<Option<PendingPicker>>,
+    close_pending: Cell<bool>,
+    /// The videos the list control currently holds, in order.
+    listed: RefCell<Vec<PathBuf>>,
+    theme_preview: Option<PathBuf>,
+    previews: RefCell<HashMap<PathBuf, Preview>>,
+    loaded: (Sender<Loaded>, Receiver<Loaded>),
+    loading: Arc<AtomicBool>,
+}
+impl UiState {
+    fn new(
+        settings: Rc<RefCell<Settings>>,
+        path: PathBuf,
+        controller: HWND,
+        startup: bool,
+    ) -> Self {
+        Self {
+            settings,
+            path,
+            controller,
+            fonts: Cell::new(None),
+            dpi: Cell::new(96),
+            page: Cell::new(VIDEO_PAGE),
+            startup: Cell::new(startup),
+            picker: RefCell::new(None),
+            close_pending: Cell::new(false),
+            listed: RefCell::default(),
+            theme_preview: floating_garden::file("png").ok(),
+            previews: RefCell::default(),
+            loaded: mpsc::channel(),
+            loading: Arc::default(),
+        }
+    }
+    fn scale(&self, value: i32) -> i32 {
+        value * self.dpi.get() / 96
+    }
+    fn scaled(&self, (w, h): (i32, i32)) -> (i32, i32) {
+        (self.scale(w), self.scale(h))
+    }
+    fn refresh(&self, hwnd: HWND) {
+        unsafe {
+            let s = self.settings.borrow().clone();
+            let page = self.page.get();
+            SetWindowTextW(hwnd, wide(text(TextKey::Title, s.language)).as_ptr());
+            for (id, key) in NAV.into_iter().chain([
+                (HEADING, NAV[page].1),
+                (EMPTY, TextKey::NoVideos),
+                (ADD, TextKey::AddVideo),
+                (REMOVE, TextKey::RemoveVideo),
+                (INTERACTION, TextKey::Interaction),
+                (REDUCED, TextKey::ReducedMotion),
+                (LANG_LABEL, TextKey::Language),
+                (STARTUP, TextKey::StartWithWindows),
+                (HINT, TextKey::Hint),
+                (EXIT, TextKey::Exit),
+            ]) {
+                SetWindowTextW(GetDlgItem(hwnd, id), wide(text(key, s.language)).as_ptr());
+            }
+            SendMessageW(
+                GetDlgItem(hwnd, LANG),
+                CB_SETCURSEL,
+                usize::from(s.language == Language::En),
+                0,
+            );
+            for (id, on) in [
+                (INTERACTION, s.interaction),
+                (REDUCED, s.reduced_motion),
+                (STARTUP, self.startup.get()),
+                (NAV[0].0, page == 0),
+                (NAV[1].0, page == 1),
+                (NAV[2].0, page == 2),
             ] {
-                let child = GetDlgItem(hwnd, id);
-                MoveWindow(child, scale(x), scale(y), scale(w), scale(h), 1);
-                if !font.is_null() {
-                    SendMessageW(child, WM_SETFONT, font as usize, 1);
+                let state = if on { BST_CHECKED } else { BST_UNCHECKED };
+                SendMessageW(GetDlgItem(hwnd, id), BM_SETCHECK, state as usize, 0);
+            }
+            self.refresh_videos(hwnd, &s);
+            let empty = s.videos.is_empty();
+            for (id, visible) in [
+                (VIDEOS, page == VIDEO_PAGE && !empty),
+                (EMPTY, page == VIDEO_PAGE && empty),
+                (ADD, page == VIDEO_PAGE),
+                (REMOVE, page == VIDEO_PAGE),
+                (THEME, page == THEME_PAGE),
+                (INTERACTION, page == THEME_PAGE),
+                (REDUCED, page == THEME_PAGE),
+                (LANG_LABEL, page == GENERAL_PAGE),
+                (LANG, page == GENERAL_PAGE),
+                (STARTUP, page == GENERAL_PAGE),
+                (HINT, page == GENERAL_PAGE),
+                (EXIT, page == GENERAL_PAGE),
+            ] {
+                let show = if visible { SW_SHOWNA } else { SW_HIDE };
+                ShowWindow(GetDlgItem(hwnd, id), show);
+            }
+            RedrawWindow(
+                hwnd,
+                null(),
+                null_mut(),
+                RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN,
+            );
+        }
+    }
+    fn refresh_videos(&self, hwnd: HWND, settings: &Settings) {
+        unsafe {
+            let list = GetDlgItem(hwnd, VIDEOS);
+            if *self.listed.borrow() != settings.videos {
+                SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
+                *self.listed.borrow_mut() = settings.videos.clone();
+                for (index, path) in settings.videos.iter().enumerate() {
+                    let mut name = wide(&title(path));
+                    let item = LVITEMW {
+                        mask: LVIF_TEXT,
+                        iItem: index as i32,
+                        pszText: name.as_mut_ptr(),
+                        ..std::mem::zeroed()
+                    };
+                    SendMessageW(list, LVM_INSERTITEMW, 0, &raw const item as isize);
+                }
+                self.previews.borrow_mut().retain(|path, _| {
+                    settings.videos.contains(path) || Some(path) == self.theme_preview.as_ref()
+                });
+                self.load_previews(hwnd);
+            }
+            if let Wallpaper::Video { path } = &settings.wallpaper
+                && let Some(index) = settings.videos.iter().position(|v| v == path)
+            {
+                let state = LVIS_SELECTED | LVIS_FOCUSED;
+                let item = LVITEMW {
+                    state,
+                    stateMask: state,
+                    ..std::mem::zeroed()
+                };
+                SendMessageW(list, LVM_SETITEMSTATE, index, &raw const item as isize);
+            }
+            self.update_remove(hwnd);
+        }
+    }
+    fn load_previews(&self, hwnd: HWND) {
+        let mut wanted = Vec::new();
+        {
+            let previews = self.previews.borrow();
+            let videos = self.listed.borrow();
+            let theme = self.theme_preview.iter().cloned().collect();
+            for (paths, size) in [(videos.clone(), VIDEO_TILE), (theme, THEME_TILE)] {
+                let paths: Vec<_> = paths
+                    .into_iter()
+                    .filter(|p| !previews.contains_key(p))
+                    .collect();
+                if !paths.is_empty() {
+                    wanted.push((paths, self.scaled(size)));
                 }
             }
-            if !font.is_null() {
-                let old = self.font.replace(font);
-                if !old.is_null() {
-                    DeleteObject(old);
+        }
+        for (paths, size) in wanted {
+            if let Err(error) = thumbnail::load(
+                paths,
+                size,
+                hwnd,
+                PREVIEW_READY,
+                self.loaded.0.clone(),
+                self.loading.clone(),
+            ) {
+                eprintln!("Previews: {error}");
+            }
+        }
+    }
+    fn previews_ready(&self, hwnd: HWND) {
+        for loaded in self.loaded.1.try_iter() {
+            let theme = Some(&loaded.path) == self.theme_preview.as_ref();
+            let size = self.scaled(if theme { THEME_TILE } else { VIDEO_TILE });
+            // A DPI change or a removal may have overtaken this result.
+            if loaded.size == size && (theme || self.listed.borrow().contains(&loaded.path)) {
+                self.previews
+                    .borrow_mut()
+                    .insert(loaded.path, loaded.preview);
+            }
+        }
+        for id in [VIDEOS, THEME] {
+            unsafe {
+                InvalidateRect(GetDlgItem(hwnd, id), null(), 0);
+            }
+        }
+    }
+    fn selected_video(&self, hwnd: HWND) -> Option<PathBuf> {
+        let index = unsafe {
+            SendMessageW(
+                GetDlgItem(hwnd, VIDEOS),
+                LVM_GETNEXTITEM,
+                usize::MAX,
+                LVNI_SELECTED as isize,
+            )
+        };
+        self.listed
+            .borrow()
+            .get(usize::try_from(index).ok()?)
+            .cloned()
+    }
+    fn update_remove(&self, hwnd: HWND) {
+        let enabled = self.selected_video(hwnd).is_some();
+        unsafe {
+            EnableWindow(GetDlgItem(hwnd, REMOVE), i32::from(enabled));
+        }
+    }
+    fn layout(&self, hwnd: HWND) {
+        unsafe {
+            self.dpi.set(GetDpiForWindow(hwnd).max(96) as i32);
+            let fonts = Fonts::new(self.dpi.get());
+            let left = NAV_WIDTH + 20;
+            let width = CLIENT.0 - left - 20;
+            let tile = |(w, h): (i32, i32)| (w + 2 * TILE_BORDER, h + 2 * TILE_BORDER + CAPTION);
+            let theme = tile(THEME_TILE);
+            for (id, x, y, w, h) in [
+                (NAV[0].0, 8, 12, NAV_WIDTH - 16, 36),
+                (NAV[1].0, 8, 52, NAV_WIDTH - 16, 36),
+                (NAV[2].0, 8, 92, NAV_WIDTH - 16, 36),
+                (HEADING, left, 14, width, 26),
+                (VIDEOS, left - 8, 50, CLIENT.0 - left + 4, 326),
+                (EMPTY, left, 50, width, 326),
+                (ADD, left, 392, 130, 32),
+                (REMOVE, left + 138, 392, 160, 32),
+                (THEME, left - TILE_BORDER, 50, theme.0, theme.1),
+                (INTERACTION, left, 224, width, 32),
+                (REDUCED, left, 256, width, 32),
+                (LANG_LABEL, left, 62, 200, 24),
+                (LANG, left + width - 180, 58, 180, 160),
+                (STARTUP, left, 96, width, 44),
+                (HINT, left, 154, width, 40),
+                (EXIT, left, 392, 130, 32),
+            ] {
+                let child = GetDlgItem(hwnd, id);
+                let [x, y, w, h] = [x, y, w, h].map(|v| self.scale(v));
+                MoveWindow(child, x, y, w, h, 1);
+                let font = match id {
+                    HEADING => fonts.heading,
+                    HINT => fonts.small,
+                    _ => fonts.body,
+                };
+                SendMessageW(child, WM_SETFONT, font as usize, 1);
+            }
+            if let Some(old) = self.fonts.replace(Some(fonts)) {
+                old.delete();
+            }
+            // Tiles are drawn by `draw_video`; the empty image list only tells the control their size.
+            let list = GetDlgItem(hwnd, VIDEOS);
+            let (w, h) = self.scaled(VIDEO_TILE);
+            let old = SendMessageW(
+                list,
+                LVM_SETIMAGELIST,
+                LVSIL_NORMAL as usize,
+                ImageList_Create(w, h, ILC_COLOR, 0, 1),
+            );
+            if old != 0 {
+                ImageList_Destroy(old as HIMAGELIST);
+            }
+            let (cell_w, cell_h) = self.scaled((VIDEO_TILE.0 + 12, VIDEO_TILE.1 + CAPTION + 14));
+            SendMessageW(
+                list,
+                LVM_SETICONSPACING,
+                0,
+                (cell_h << 16 | cell_w) as isize,
+            );
+            SendMessageW(list, LVM_ARRANGE, LVA_DEFAULT as usize, 0);
+            self.previews.borrow_mut().clear();
+            self.load_previews(hwnd);
+        }
+    }
+    fn erase(&self, hwnd: HWND, dc: HDC) {
+        unsafe {
+            let mut rect: RECT = std::mem::zeroed();
+            GetClientRect(hwnd, &mut rect);
+            fill(dc, &rect, BACKGROUND);
+            let nav = RECT {
+                right: self.scale(NAV_WIDTH),
+                ..rect
+            };
+            fill(dc, &nav, NAV_BACKGROUND);
+            if self.page.get() == GENERAL_PAGE {
+                for y in [95, 141] {
+                    let line = RECT {
+                        left: self.scale(NAV_WIDTH + 20),
+                        top: self.scale(y),
+                        right: self.scale(CLIENT.0 - 20),
+                        bottom: self.scale(y) + 1,
+                    };
+                    fill(dc, &line, LINE);
                 }
             }
         }
     }
-    fn changed(&self, hwnd: HWND, id: i32) {
-        unsafe {
-            if id == BROWSE
-                || (id == SOURCE
-                    && SendMessageW(GetDlgItem(hwnd, SOURCE), CB_GETCURSEL, 0, 0) == 1
-                    && matches!(self.settings.borrow().wallpaper, Wallpaper::Theme))
-            {
-                self.begin_picker(hwnd);
-                return;
-            }
-            if id == STARTUP {
-                let next = SendMessageW(GetDlgItem(hwnd, STARTUP), BM_GETCHECK, 0, 0)
-                    == BST_CHECKED as isize;
-                if let Err(error) = puwdesk::autostart::set_enabled(next) {
-                    let language = self.settings.borrow().language;
-                    MessageBoxW(
-                        hwnd,
-                        wide(&format!(
-                            "{}\n\n{error}",
-                            text(TextKey::StartupFailed, language)
-                        ))
-                        .as_ptr(),
-                        wide(text(TextKey::Error, language)).as_ptr(),
-                        MB_OK | MB_ICONERROR,
-                    );
-                } else {
-                    self.startup.set(next);
+    fn draw(&self, info: &NMCUSTOMDRAW) -> LRESULT {
+        let Some(fonts) = self.fonts.get() else {
+            return CDRF_DODEFAULT as isize;
+        };
+        if info.hdr.idFrom as i32 == VIDEOS {
+            return match info.dwDrawStage {
+                CDDS_PREPAINT => CDRF_NOTIFYITEMDRAW as isize,
+                CDDS_ITEMPREPAINT => {
+                    self.draw_video(info, fonts);
+                    CDRF_SKIPDEFAULT as isize
                 }
-                self.refresh(hwnd);
-                return;
+                _ => CDRF_DODEFAULT as isize,
+            };
+        }
+        if info.dwDrawStage != CDDS_PREPAINT {
+            return CDRF_DODEFAULT as isize;
+        }
+        let id = info.hdr.idFrom as i32;
+        if id == THEME {
+            let theme = matches!(self.settings.borrow().wallpaper, Wallpaper::Theme);
+            unsafe {
+                fill(info.hdc, &info.rc, BACKGROUND);
+                self.draw_tile(
+                    info.hdc,
+                    (info.rc.left, info.rc.top),
+                    THEME_TILE,
+                    self.theme_preview.as_deref(),
+                    "Floating Garden",
+                    theme,
+                    info.uItemState & CDIS_HOT != 0,
+                    shows_focus(info.hdr.hwndFrom),
+                    fonts,
+                );
             }
-            let mut settings = self.settings.borrow().clone();
-            match id {
-                SOURCE => {
-                    if SendMessageW(GetDlgItem(hwnd, SOURCE), CB_GETCURSEL, 0, 0) == 0 {
-                        settings.wallpaper = Wallpaper::Theme;
-                    } else {
-                        return;
+        } else {
+            unsafe { self.draw_button(id, info, fonts) }
+        }
+        CDRF_SKIPDEFAULT as isize
+    }
+    unsafe fn draw_button(&self, id: i32, info: &NMCUSTOMDRAW, fonts: Fonts) {
+        unsafe {
+            let (dc, rect) = (info.hdc, info.rc);
+            let control = info.hdr.hwndFrom;
+            let is = |flag: u32| info.uItemState & flag != 0;
+            let hot = is(CDIS_HOT) || is(CDIS_SELECTED);
+            let checked = SendMessageW(control, BM_GETCHECK, 0, 0) == BST_CHECKED as isize;
+            let words = window_text(control);
+            let one = self.scale(1).max(1);
+            if NAV.iter().any(|(nav, _)| *nav == id) {
+                let (back, ink) = match (checked, hot) {
+                    (true, _) => (NAV_SELECTED, ACCENT_LIGHT),
+                    (false, true) => (SURFACE, TEXT),
+                    _ => (NAV_BACKGROUND, TEXT),
+                };
+                fill(dc, &rect, back);
+                let inner = RECT {
+                    left: rect.left + self.scale(12),
+                    ..rect
+                };
+                label(dc, &words, inner, fonts.body, ink, DT_LEFT);
+            } else if matches!(id, INTERACTION | REDUCED | STARTUP) {
+                fill(dc, &rect, BACKGROUND);
+                let side = self.scale(18);
+                let right = id == STARTUP;
+                let left = if right {
+                    rect.right - side - 2 * one
+                } else {
+                    rect.left + 2 * one
+                };
+                let top = (rect.top + rect.bottom - side) / 2;
+                let square = RECT {
+                    left,
+                    top,
+                    right: left + side,
+                    bottom: top + side,
+                };
+                let back = match (checked, hot) {
+                    (true, false) => ACCENT,
+                    (true, true) => ACCENT_HOVER,
+                    (false, true) => HOVER,
+                    _ => SURFACE,
+                };
+                fill(dc, &square, back);
+                frame(dc, square, one, if checked { ACCENT_LIGHT } else { MUTED });
+                if checked {
+                    let pen = CreatePen(PS_SOLID, self.scale(2), WHITE);
+                    let old = SelectObject(dc, pen);
+                    let points = [(4, 9), (8, 13), (14, 5)].map(|(x, y)| POINT {
+                        x: left + self.scale(x),
+                        y: top + self.scale(y),
+                    });
+                    Polyline(dc, points.as_ptr(), points.len() as i32);
+                    SelectObject(dc, old);
+                    DeleteObject(pen);
+                }
+                let inner = if right {
+                    RECT {
+                        right: left - self.scale(10),
+                        ..rect
+                    }
+                } else {
+                    RECT {
+                        left: left + side + self.scale(10),
+                        ..rect
+                    }
+                };
+                let ink = if is(CDIS_DISABLED) { MUTED } else { TEXT };
+                label(dc, &words, inner, fonts.body, ink, DT_LEFT);
+            } else {
+                let disabled = is(CDIS_DISABLED);
+                let (back, ink, edge) = match (id == ADD && !disabled, hot) {
+                    (true, false) => (ACCENT, WHITE, ACCENT),
+                    (true, true) => (ACCENT_HOVER, WHITE, ACCENT_HOVER),
+                    _ if disabled => (BACKGROUND, MUTED, LINE),
+                    (false, true) => (HOVER, TEXT, LINE),
+                    _ => (SURFACE, TEXT, LINE),
+                };
+                fill(dc, &rect, back);
+                frame(dc, rect, one, edge);
+                label(dc, &words, rect, fonts.body, ink, DT_CENTER);
+            }
+            if shows_focus(control) {
+                frame(dc, rect, 2 * one, TEXT);
+            }
+        }
+    }
+    fn draw_video(&self, info: &NMCUSTOMDRAW, fonts: Fonts) {
+        let list = info.hdr.hwndFrom;
+        let index = info.dwItemSpec;
+        let Some(path) = self.listed.borrow().get(index).cloned() else {
+            return;
+        };
+        let playing =
+            matches!(&self.settings.borrow().wallpaper, Wallpaper::Video { path: p } if *p == path);
+        unsafe {
+            let mut icon = RECT {
+                left: LVIR_ICON as i32,
+                ..std::mem::zeroed()
+            };
+            SendMessageW(list, LVM_GETITEMRECT, index, &raw mut icon as isize);
+            let states = SendMessageW(
+                list,
+                LVM_GETITEMSTATE,
+                index,
+                (LVIS_SELECTED | LVIS_FOCUSED) as isize,
+            ) as u32;
+            let border = self.scale(TILE_BORDER);
+            let left = (icon.left + icon.right - self.scale(VIDEO_TILE.0)) / 2 - border;
+            self.draw_tile(
+                info.hdc,
+                (left, icon.top),
+                VIDEO_TILE,
+                Some(&path),
+                &title(&path),
+                playing,
+                info.uItemState & CDIS_HOT != 0 || states & LVIS_SELECTED != 0,
+                states & LVIS_FOCUSED != 0 && shows_focus(list),
+                fonts,
+            );
+        }
+    }
+    /// A preview with its name below; the wallpaper in use gets a colored border and a tag.
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw_tile(
+        &self,
+        dc: HDC,
+        (x, y): (i32, i32),
+        size: (i32, i32),
+        preview: Option<&Path>,
+        name: &str,
+        in_use: bool,
+        highlighted: bool,
+        focused: bool,
+        fonts: Fonts,
+    ) {
+        unsafe {
+            let (w, h) = self.scaled(size);
+            let border = self.scale(TILE_BORDER);
+            let one = self.scale(1).max(1);
+            let outer = RECT {
+                left: x,
+                top: y,
+                right: x + w + 2 * border,
+                bottom: y + h + 2 * border,
+            };
+            let picture = RECT {
+                left: x + border,
+                top: y + border,
+                right: x + border + w,
+                bottom: y + border + h,
+            };
+            let language = self.settings.borrow().language;
+            let previews = self.previews.borrow();
+            match preview.and_then(|path| previews.get(path)) {
+                Some(Preview::Image(bitmap)) => {
+                    let memory = CreateCompatibleDC(dc);
+                    let old = SelectObject(memory, bitmap.handle());
+                    BitBlt(dc, picture.left, picture.top, w, h, memory, 0, 0, SRCCOPY);
+                    SelectObject(memory, old);
+                    DeleteDC(memory);
+                }
+                state => {
+                    fill(dc, &picture, SURFACE);
+                    let key = match state {
+                        Some(Preview::Missing) if size == VIDEO_TILE => Some(TextKey::FileMissing),
+                        Some(_) => Some(TextKey::NoPreview),
+                        None => None,
+                    };
+                    if let Some(key) = key {
+                        let words = wide(text(key, language));
+                        label(dc, &words, picture, fonts.small, MUTED, DT_CENTER);
                     }
                 }
+            }
+            if in_use {
+                frame(dc, outer, border, ACCENT_LIGHT);
+                let words = wide(text(TextKey::InUse, language));
+                let mut tag = RECT {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                };
+                let old = SelectObject(dc, fonts.small);
+                DrawTextW(
+                    dc,
+                    words.as_ptr(),
+                    -1,
+                    &mut tag,
+                    DT_CALCRECT | DT_SINGLELINE,
+                );
+                SelectObject(dc, old);
+                let tag = RECT {
+                    left: picture.left + self.scale(4),
+                    top: picture.bottom - self.scale(4 + 18),
+                    right: picture.left + self.scale(4 + 12) + tag.right,
+                    bottom: picture.bottom - self.scale(4),
+                };
+                fill(dc, &tag, ACCENT);
+                label(dc, &words, tag, fonts.small, WHITE, DT_CENTER);
+            } else if highlighted {
+                frame(dc, outer, 2 * one, MUTED);
+            }
+            if focused {
+                frame(dc, picture, 2 * one, WHITE);
+            }
+            let caption = RECT {
+                left: picture.left,
+                top: outer.bottom,
+                right: picture.right,
+                bottom: outer.bottom + self.scale(CAPTION - 2),
+            };
+            label(dc, &wide(name), caption, fonts.small, TEXT, DT_LEFT);
+        }
+    }
+    fn changed(&self, hwnd: HWND, id: i32) {
+        unsafe {
+            if let Some(page) = NAV.iter().position(|(nav, _)| *nav == id) {
+                if self.page.replace(page) != page {
+                    self.refresh(hwnd);
+                }
+                return;
+            }
+            let checked =
+                SendMessageW(GetDlgItem(hwnd, id), BM_GETCHECK, 0, 0) == BST_CHECKED as isize;
+            let mut settings = self.settings.borrow().clone();
+            match id {
+                ADD => return self.begin_picker(hwnd),
+                REMOVE => return self.remove_selected(hwnd),
+                STARTUP => {
+                    if let Err(error) = puwdesk::autostart::set_enabled(checked) {
+                        self.show_error(hwnd, TextKey::StartupFailed, &error.to_string());
+                    } else {
+                        self.startup.set(checked);
+                    }
+                    return self.refresh(hwnd);
+                }
+                THEME => settings.wallpaper = Wallpaper::Theme,
                 LANG => {
                     settings.language =
                         if SendMessageW(GetDlgItem(hwnd, LANG), CB_GETCURSEL, 0, 0) == 1 {
@@ -284,39 +842,53 @@ impl UiState {
                             Language::Vi
                         }
                 }
-                INTERACTION => {
-                    settings.interaction =
-                        SendMessageW(GetDlgItem(hwnd, INTERACTION), BM_GETCHECK, 0, 0)
-                            == BST_CHECKED as isize
-                }
-                REDUCED => {
-                    settings.reduced_motion =
-                        SendMessageW(GetDlgItem(hwnd, REDUCED), BM_GETCHECK, 0, 0)
-                            == BST_CHECKED as isize
-                }
+                INTERACTION => settings.interaction = checked,
+                REDUCED => settings.reduced_motion = checked,
                 _ => return,
             }
             self.apply(hwnd, settings);
         }
     }
-    fn apply(&self, hwnd: HWND, settings: Settings) {
+    fn use_selected(&self, hwnd: HWND) {
+        let Some(path) = self.selected_video(hwnd) else {
+            return;
+        };
+        if let Err(error) = validate_video(&path) {
+            return self.video_error(hwnd, &error.to_string());
+        }
+        let mut settings = self.settings.borrow().clone();
+        settings.use_video(path);
+        self.apply(hwnd, settings);
+    }
+    fn remove_selected(&self, hwnd: HWND) {
+        let Some(path) = self.selected_video(hwnd) else {
+            return;
+        };
+        let mut settings = self.settings.borrow().clone();
+        settings.remove_video(&path);
+        // The button is about to be disabled, so keyboard focus moves on first.
+        let next = if settings.videos.is_empty() {
+            ADD
+        } else {
+            VIDEOS
+        };
         unsafe {
-            *self.settings.borrow_mut() = settings.clone();
-            self.refresh(hwnd);
+            SetFocus(GetDlgItem(hwnd, next));
+        }
+        self.apply(hwnd, settings);
+    }
+    fn apply(&self, hwnd: HWND, settings: Settings) {
+        *self.settings.borrow_mut() = settings.clone();
+        self.refresh(hwnd);
+        unsafe {
             PostMessageW(self.controller, WM_APP + 1, 0, 0);
-            if let Err(e) = save_settings(&self.path, &settings) {
-                let message = format!(
-                    "{}\n\n{}\n{e}",
-                    text(TextKey::SaveFailed, settings.language),
-                    self.path.display()
-                );
-                MessageBoxW(
-                    hwnd,
-                    wide(&message).as_ptr(),
-                    wide(text(TextKey::Error, settings.language)).as_ptr(),
-                    MB_OK | MB_ICONERROR,
-                );
-            }
+        }
+        if let Err(e) = save_settings(&self.path, &settings) {
+            self.show_error(
+                hwnd,
+                TextKey::SaveFailed,
+                &format!("{}\n{e}", self.path.display()),
+            );
         }
     }
     fn begin_picker(&self, hwnd: HWND) {
@@ -334,7 +906,7 @@ impl UiState {
         unsafe {
             GetWindowRect(hwnd, &mut bounds);
         }
-        let title = text(TextKey::BrowseVideo, self.settings.borrow().language).to_owned();
+        let title = text(TextKey::AddVideo, self.settings.borrow().language).to_owned();
         let spawned = std::thread::Builder::new()
             .name("puwdesk-video-picker".into())
             .spawn(move || {
@@ -383,8 +955,7 @@ impl UiState {
             Ok(_) => {
                 *self.picker.borrow_mut() = Some((token, receive, cancel));
                 unsafe {
-                    EnableWindow(GetDlgItem(hwnd, SOURCE), 0);
-                    EnableWindow(GetDlgItem(hwnd, BROWSE), 0);
+                    EnableWindow(GetDlgItem(hwnd, ADD), 0);
                 }
             }
             Err(e) => self.video_error(hwnd, &e.to_string()),
@@ -411,13 +982,12 @@ impl UiState {
             return;
         }
         unsafe {
-            EnableWindow(GetDlgItem(hwnd, SOURCE), 1);
-            EnableWindow(GetDlgItem(hwnd, BROWSE), 1);
+            EnableWindow(GetDlgItem(hwnd, ADD), 1);
         }
         match result {
             Some(Ok(Some(path))) => {
                 let mut settings = self.settings.borrow().clone();
-                settings.wallpaper = Wallpaper::Video { path };
+                settings.use_video(path);
                 self.apply(hwnd, settings);
             }
             Some(Err(e)) => self.video_error(hwnd, &e),
@@ -425,32 +995,58 @@ impl UiState {
         }
     }
     fn video_error(&self, hwnd: HWND, error: &str) {
+        self.show_error(hwnd, TextKey::VideoFailed, error);
+        self.refresh(hwnd);
+    }
+    fn show_error(&self, hwnd: HWND, key: TextKey, detail: &str) {
         let language = self.settings.borrow().language;
         unsafe {
             MessageBoxW(
                 hwnd,
-                wide(&format!(
-                    "{}\n\n{error}",
-                    text(TextKey::VideoFailed, language)
-                ))
-                .as_ptr(),
-                wide("puwdesk").as_ptr(),
+                wide(&format!("{}\n\n{detail}", text(key, language))).as_ptr(),
+                wide(text(TextKey::Error, language)).as_ptr(),
                 MB_OK | MB_ICONERROR,
             );
         }
-        self.refresh(hwnd);
     }
+    fn notify(&self, hwnd: HWND, l: LPARAM) -> LRESULT {
+        unsafe {
+            let header = &*(l as *const NMHDR);
+            if header.code == NM_CUSTOMDRAW {
+                return self.draw(&*(l as *const NMCUSTOMDRAW));
+            }
+            if header.idFrom as i32 == VIDEOS {
+                match header.code {
+                    NM_CLICK if (*(l as *const NMITEMACTIVATE)).iItem >= 0 => {
+                        self.use_selected(hwnd)
+                    }
+                    LVN_KEYDOWN => match (*(l as *const NMLVKEYDOWN)).wVKey {
+                        VK_SPACE => self.use_selected(hwnd),
+                        VK_DELETE => self.remove_selected(hwnd),
+                        _ => {}
+                    },
+                    LVN_ITEMCHANGED => self.update_remove(hwnd),
+                    _ => {}
+                }
+            }
+            0
+        }
+    }
+}
+fn title(path: &Path) -> String {
+    path.file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 impl Drop for UiState {
     fn drop(&mut self) {
+        self.loading.store(true, Ordering::Release);
         if let Some((_, _, cancel)) = self.picker.get_mut().as_ref() {
             cancel.store(true, Ordering::Release);
         }
-        let font = self.font.get();
-        if !font.is_null() {
-            unsafe {
-                DeleteObject(font);
-            }
+        if let Some(fonts) = self.fonts.get() {
+            fonts.delete();
         }
     }
 }
@@ -486,7 +1082,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
         }
         WM_COMMAND if !data.is_null() => {
             let id = (w & 0xffff) as i32;
-            if id == CLOSE {
+            if id == IDCANCEL {
                 unsafe {
                     SendMessageW(hwnd, WM_CLOSE, 0, 0);
                 }
@@ -494,13 +1090,61 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                 unsafe {
                     PostQuitMessage(0);
                 }
-            } else if ((id == LANG || id == SOURCE) && (w >> 16) == CBN_SELCHANGE as usize)
-                || ((id == INTERACTION || id == REDUCED || id == STARTUP || id == BROWSE)
-                    && (w >> 16) == BN_CLICKED as usize)
+            } else if id == IDOK {
+                unsafe {
+                    if GetFocus() == GetDlgItem(hwnd, VIDEOS) {
+                        (*data).use_selected(hwnd);
+                    }
+                }
+            } else if (w >> 16) as u32
+                == if id == LANG {
+                    CBN_SELCHANGE
+                } else {
+                    BN_CLICKED
+                }
             {
                 unsafe {
                     (*data).changed(hwnd, id);
                 }
+            }
+            0
+        }
+        PREVIEW_READY if !data.is_null() => {
+            unsafe {
+                (*data).previews_ready(hwnd);
+            }
+            0
+        }
+        WM_NOTIFY if !data.is_null() => unsafe { (*data).notify(hwnd, l) },
+        WM_ERASEBKGND if !data.is_null() => {
+            unsafe {
+                (*data).erase(hwnd, w as HDC);
+            }
+            1
+        }
+        WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX | WM_CTLCOLOREDIT | WM_CTLCOLORBTN => unsafe {
+            let dc = w as HDC;
+            let id = GetDlgCtrlID(l as HWND);
+            let back = if msg == WM_CTLCOLORLISTBOX {
+                SURFACE
+            } else {
+                BACKGROUND
+            };
+            SetTextColor(
+                dc,
+                if id == HINT || id == EMPTY {
+                    MUTED
+                } else {
+                    TEXT
+                },
+            );
+            SetBkColor(dc, back);
+            SetDCBrushColor(dc, back);
+            GetStockObject(DC_BRUSH) as LRESULT
+        },
+        WM_SETFOCUS if !data.is_null() => {
+            unsafe {
+                SetFocus(GetDlgItem(hwnd, NAV[(*data).page.get()].0));
             }
             0
         }
@@ -543,21 +1187,24 @@ impl SettingsWindow {
                 lpszClassName: class.as_ptr(),
                 hIcon: LoadIconW(instance, 101usize as *const u16),
                 hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-                hbrBackground: (COLOR_WINDOW + 1) as HBRUSH,
                 ..std::mem::zeroed()
             };
             if RegisterClassW(&wc) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
                 return Err("Cannot register settings window".into());
             }
+            InitCommonControlsEx(&INITCOMMONCONTROLSEX {
+                dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
+                dwICC: ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES,
+            });
             let hwnd = CreateWindowExW(
                 WS_EX_CONTROLPARENT,
                 class.as_ptr(),
                 wide("puwdesk").as_ptr(),
-                WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
+                STYLE,
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
-                520,
-                380,
+                CLIENT.0,
+                CLIENT.1,
                 null_mut(),
                 null_mut(),
                 instance,
@@ -566,20 +1213,21 @@ impl SettingsWindow {
             if hwnd.is_null() {
                 return Err(format!("Settings window: {}", GetLastError()));
             }
+            let dark = 1i32;
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                (&raw const dark).cast(),
+                size_of::<i32>() as u32,
+            );
             let dpi = GetDpiForWindow(hwnd).max(96);
             let mut bounds = RECT {
                 left: 0,
                 top: 0,
-                right: 500 * dpi as i32 / 96,
-                bottom: 486 * dpi as i32 / 96,
+                right: CLIENT.0 * dpi as i32 / 96,
+                bottom: CLIENT.1 * dpi as i32 / 96,
             };
-            AdjustWindowRectExForDpi(
-                &mut bounds,
-                WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-                0,
-                WS_EX_CONTROLPARENT,
-                dpi,
-            );
+            AdjustWindowRectExForDpi(&mut bounds, STYLE, 0, WS_EX_CONTROLPARENT, dpi);
             SetWindowPos(
                 hwnd,
                 null_mut(),
@@ -590,55 +1238,50 @@ impl SettingsWindow {
                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
             );
             let startup = puwdesk::autostart::enabled();
+            let enabled = startup.as_ref().copied().unwrap_or(false);
             let state = Self {
                 hwnd,
-                data: Box::new(UiState {
-                    settings,
-                    path,
-                    controller,
-                    font: Cell::new(null_mut()),
-                    startup: Cell::new(startup.as_ref().copied().unwrap_or(false)),
-                    picker: RefCell::new(None),
-                    close_pending: Cell::new(false),
-                }),
+                data: Box::new(UiState::new(settings, path, controller, enabled)),
             };
             SetWindowLongPtrW(
                 hwnd,
                 GWLP_USERDATA,
                 state.data.as_ref() as *const UiState as isize,
             );
+            let nav = (BS_AUTORADIOBUTTON | BS_PUSHLIKE) as u32;
+            let push = BS_PUSHBUTTON as u32 | WS_TABSTOP;
+            let check = BS_AUTOCHECKBOX as u32 | WS_TABSTOP;
             for (id, class, style) in [
-                (100, "STATIC", 0),
-                (101, "STATIC", 0),
+                (NAV[0].0, "BUTTON", nav | WS_GROUP | WS_TABSTOP),
+                (NAV[1].0, "BUTTON", nav),
+                (NAV[2].0, "BUTTON", nav),
+                (HEADING, "STATIC", WS_GROUP),
+                (
+                    VIDEOS,
+                    "SysListView32",
+                    LVS_ICON | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_AUTOARRANGE | WS_TABSTOP,
+                ),
+                (EMPTY, "STATIC", SS_CENTER | SS_CENTERIMAGE),
+                (ADD, "BUTTON", push),
+                (REMOVE, "BUTTON", push),
+                (THEME, "BUTTON", push),
+                (INTERACTION, "BUTTON", check),
+                (REDUCED, "BUTTON", check),
+                (LANG_LABEL, "STATIC", 0),
                 (
                     LANG,
                     "COMBOBOX",
                     CBS_DROPDOWNLIST as u32 | WS_TABSTOP | WS_VSCROLL,
                 ),
-                (INTERACTION, "BUTTON", BS_AUTOCHECKBOX as u32 | WS_TABSTOP),
-                (REDUCED, "BUTTON", BS_AUTOCHECKBOX as u32 | WS_TABSTOP),
-                (STARTUP, "BUTTON", BS_AUTOCHECKBOX as u32 | WS_TABSTOP),
-                (SOURCE_LABEL, "STATIC", 0),
-                (
-                    SOURCE,
-                    "COMBOBOX",
-                    CBS_DROPDOWNLIST as u32 | WS_TABSTOP | WS_VSCROLL,
-                ),
-                (BROWSE, "BUTTON", BS_PUSHBUTTON as u32 | WS_TABSTOP),
-                (
-                    VIDEO_PATH,
-                    "EDIT",
-                    ES_READONLY as u32 | ES_AUTOHSCROLL as u32 | WS_TABSTOP,
-                ),
-                (107, "STATIC", 0),
-                (CLOSE, "BUTTON", BS_DEFPUSHBUTTON as u32 | WS_TABSTOP),
-                (EXIT, "BUTTON", BS_PUSHBUTTON as u32 | WS_TABSTOP),
+                (STARTUP, "BUTTON", check),
+                (HINT, "STATIC", 0),
+                (EXIT, "BUTTON", push),
             ] {
                 if CreateWindowExW(
                     0,
                     wide(class).as_ptr(),
                     wide("").as_ptr(),
-                    WS_CHILD | WS_VISIBLE | style,
+                    WS_CHILD | style,
                     0,
                     0,
                     0,
@@ -653,34 +1296,29 @@ impl SettingsWindow {
                     return Err("Cannot create settings controls".into());
                 }
             }
-            SendMessageW(
-                GetDlgItem(hwnd, LANG),
-                CB_ADDSTRING,
-                0,
-                wide("Tiếng Việt").as_ptr() as isize,
-            );
-            SendMessageW(
-                GetDlgItem(hwnd, LANG),
-                CB_ADDSTRING,
-                0,
-                wide("English").as_ptr() as isize,
-            );
+            for (id, _) in NAV {
+                ShowWindow(GetDlgItem(hwnd, id), SW_SHOWNA);
+            }
+            ShowWindow(GetDlgItem(hwnd, HEADING), SW_SHOWNA);
+            SetWindowTextW(GetDlgItem(hwnd, THEME), wide("Floating Garden").as_ptr());
+            let list = GetDlgItem(hwnd, VIDEOS);
+            SetWindowTheme(list, wide("DarkMode_Explorer").as_ptr(), null());
+            let extended = LVS_EX_DOUBLEBUFFER | LVS_EX_INFOTIP;
+            SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, extended as isize);
+            SendMessageW(list, LVM_SETBKCOLOR, 0, BACKGROUND as isize);
+            let languages = GetDlgItem(hwnd, LANG);
+            SetWindowTheme(languages, wide("DarkMode_CFD").as_ptr(), null());
+            for name in ["Tiếng Việt", "English"] {
+                SendMessageW(languages, CB_ADDSTRING, 0, wide(name).as_ptr() as isize);
+            }
             state.data.layout(hwnd);
             state.data.refresh(hwnd);
             state.show();
             if let Err(error) = startup {
                 EnableWindow(GetDlgItem(hwnd, STARTUP), 0);
-                let language = state.data.settings.borrow().language;
-                MessageBoxW(
-                    hwnd,
-                    wide(&format!(
-                        "{}\n\n{error}",
-                        text(TextKey::StartupFailed, language)
-                    ))
-                    .as_ptr(),
-                    wide(text(TextKey::Error, language)).as_ptr(),
-                    MB_OK | MB_ICONERROR,
-                );
+                state
+                    .data
+                    .show_error(hwnd, TextKey::StartupFailed, &error.to_string());
             }
             Ok(state)
         }
@@ -727,8 +1365,7 @@ mod tests {
             .unwrap();
             let hwnd = ui.hwnd;
             let state = &ui.data;
-            SendMessageW(GetDlgItem(hwnd, SOURCE), CB_SETCURSEL, 1, 0);
-            state.changed(hwnd, SOURCE);
+            state.changed(hwnd, ADD);
             let start = Instant::now();
             let mut disabled = false;
             let mut done = false;
@@ -760,11 +1397,7 @@ mod tests {
             );
             assert_eq!(state.settings.borrow().wallpaper, Wallpaper::Theme);
             assert!(state.picker.borrow().is_none());
-            assert_eq!(
-                SendMessageW(GetDlgItem(hwnd, SOURCE), CB_GETCURSEL, 0, 0),
-                0
-            );
-            assert_ne!(IsWindowEnabled(GetDlgItem(hwnd, BROWSE)), 0);
+            assert_ne!(IsWindowEnabled(GetDlgItem(hwnd, ADD)), 0);
             DestroyWindow(hwnd);
             assert!(
                 !disabled,
@@ -774,15 +1407,9 @@ mod tests {
     }
 
     fn state(token: usize, receive: Receiver<PickResult>, cancel: Arc<AtomicBool>) -> UiState {
-        UiState {
-            settings: Rc::new(RefCell::new(Settings::default())),
-            path: PathBuf::new(),
-            controller: null_mut(),
-            font: Cell::new(null_mut()),
-            startup: Cell::new(false),
-            picker: RefCell::new(Some((token, receive, cancel))),
-            close_pending: Cell::new(false),
-        }
+        let state = UiState::new(Rc::default(), PathBuf::new(), null_mut(), false);
+        *state.picker.borrow_mut() = Some((token, receive, cancel));
+        state
     }
 
     #[test]

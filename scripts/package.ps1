@@ -31,7 +31,7 @@ try {
     Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Path (Join-Path $stage 'themes') -Force | Out-Null
     Copy-Item -LiteralPath $binary -Destination $stage
-    Copy-Item -Path (Join-Path $themes '*.pdtheme') -Destination (Join-Path $stage 'themes')
+    Copy-Item -Path (Join-Path $themes '*') -Include '*.pdtheme', '*.png' -Destination (Join-Path $stage 'themes')
     $zipOut = Join-Path $output "puwdesk-v$pkgVersion-x64.zip"
     Remove-Item -LiteralPath $zipOut -Force -ErrorAction SilentlyContinue
     Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zipOut

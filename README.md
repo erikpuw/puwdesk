@@ -26,7 +26,11 @@ Các file chưa có chữ ký số nên Windows SmartScreen có thể cảnh bá
 
 Nhấp phải icon ở khay hệ thống để mở cài đặt hoặc thoát. Giao diện có tiếng Việt và tiếng Anh. Chạy cùng Windows là tùy chọn, mặc định tắt.
 
-Trong cài đặt, chọn theme Floating Garden hoặc một file `.mp4` làm hình nền. Video phát lặp, không tiếng, cắt từ giữa cho vừa màn hình mà không bị kéo giãn. App chỉ lưu đường dẫn chứ không sao chép video, nên hãy để file ở nguyên chỗ đã chọn. Nên dùng MP4/H.264. Codec phải được Windows hỗ trợ; Windows N cần cài Media Feature Pack. Bấm hủy ở hộp chọn video thì hình nền giữ nguyên. Hộp chọn chạy trên thread riêng nên cửa sổ cài đặt không bị khóa.
+Cửa sổ cài đặt có nền tối và chia làm ba phần: Video, Theme và Chung. Phần Chung chứa ngôn ngữ, chạy cùng Windows và nút thoát.
+
+Ở phần Video, bấm "Thêm video..." để đưa file `.mp4` vào danh sách. Mỗi video có ảnh xem trước, bấm vào ảnh là đổi hình nền ngay. "Bỏ khỏi danh sách" chỉ gỡ video đang chọn khỏi puwdesk, file gốc vẫn còn. Dùng bàn phím thì phím cách để chọn, Delete để bỏ, Esc để đóng cửa sổ. Muốn quay lại Floating Garden, bấm vào ảnh của nó ở phần Theme.
+
+Video phát lặp, không tiếng, cắt từ giữa cho vừa màn hình mà không bị kéo giãn. App chỉ lưu đường dẫn chứ không sao chép video, nên hãy để file ở nguyên chỗ đã chọn. Nên dùng MP4/H.264. Codec phải được Windows hỗ trợ; Windows N cần cài Media Feature Pack. Bấm hủy ở hộp chọn video thì hình nền giữ nguyên. Hộp chọn chạy trên thread riêng nên cửa sổ cài đặt không bị khóa.
 
 Animation tạm dừng khi một cửa sổ phóng to hoặc toàn màn hình che kín màn hình, khi khóa máy hoặc khi tắt màn hình. Cửa sổ thường và menu chuột phải không làm cảnh dừng.
 
@@ -50,7 +54,7 @@ Tranh luôn vừa chiều cao màn hình và bám đáy, nên đảo không bị
 
 Cần Windows x64, Rust MSVC và Microsoft C++ Build Tools có Windows SDK.
 
-App không nhúng tranh. Mỗi theme là một gói `.pdtheme` (texture nén BC7 kèm mipmap và shader đã biên dịch), app đọc từ thư mục `themes` cạnh `puwdesk.exe`. Thiếu gói thì app báo lỗi, hình nền video vẫn chạy.
+App không nhúng tranh. Mỗi theme là một gói `.pdtheme` (texture nén BC7 kèm mipmap và shader đã biên dịch), app đọc từ thư mục `themes` cạnh `puwdesk.exe`. Cạnh mỗi gói có một ảnh `.png` cùng tên để xem trước trong cài đặt. Thiếu gói thì app báo lỗi, hình nền video vẫn chạy.
 
 Bản clone từ GitHub build và test được app ngay. Riêng gói theme cần tranh và shader gốc trong `assets/themes/`, phần này không có trong repo. `pack-theme` ghi gói vào `themes` cạnh file chạy nên `cargo run` thấy được luôn:
 

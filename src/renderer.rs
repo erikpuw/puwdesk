@@ -4,7 +4,7 @@ use puwdesk::themes::floating_garden::{
     scene::{Scene, SceneUniform},
 };
 use puwdesk::{settings::Wallpaper, video::VideoPlayer};
-use std::{cell::RefCell, mem::size_of, path::PathBuf, rc::Rc};
+use std::{cell::RefCell, mem::size_of, rc::Rc};
 use windows::{
     Win32::{
         Foundation::{DXGI_STATUS_OCCLUDED, E_FAIL, E_INVALIDARG, HMODULE, HWND},
@@ -48,16 +48,8 @@ struct ThemeGpu {
     textures: Vec<Option<ID3D11ShaderResourceView>>,
 }
 impl ThemeGpu {
-    fn path() -> std::result::Result<PathBuf, String> {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        Ok(exe
-            .parent()
-            .ok_or("Cannot locate the puwdesk folder")?
-            .join("themes")
-            .join(format!("{}.{}", theme::PACK, theme_pack::EXTENSION)))
-    }
     fn load(device: &ID3D11Device) -> std::result::Result<Self, String> {
-        let path = Self::path()?;
+        let path = theme::file(theme_pack::EXTENSION)?;
         let bytes = std::fs::read(&path).map_err(|e| {
             format!(
                 "{}

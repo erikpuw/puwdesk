@@ -39,6 +39,7 @@ fn first_run_defaults_to_vietnamese_and_roundtrips_english_and_options() {
         interaction: false,
         reduced_motion: true,
         wallpaper: Wallpaper::Theme,
+        videos: vec!["C:/clips/one.mp4".into()],
     };
     save_settings(&f.file(), &s).unwrap();
     assert_eq!(load_settings(&f.file()).unwrap(), s);
@@ -60,10 +61,8 @@ fn old_settings_keep_theme_and_video_path_roundtrips_without_copying_the_clip() 
     );
     let clip = f.0.join("vườn trên mây.MP4");
     fs::write(&clip, b"test path only").unwrap();
-    let s = Settings {
-        wallpaper: Wallpaper::Video { path: clip.clone() },
-        ..Settings::default()
-    };
+    let mut s = Settings::default();
+    s.use_video(clip.clone());
     save_settings(&f.file(), &s).unwrap();
     assert_eq!(load_settings(&f.file()).unwrap(), s);
     assert!(puwdesk::settings::validate_video(&clip).is_ok());
@@ -74,6 +73,48 @@ fn old_settings_keep_theme_and_video_path_roundtrips_without_copying_the_clip() 
     fs::write(&wrong, b"not a video").unwrap();
     assert!(puwdesk::settings::validate_video(&wrong).is_err());
 }
+
+#[test]
+fn a_video_saved_before_the_list_existed_is_listed_on_load() {
+    let f = Fixture::new();
+    fs::write(
+        f.file(),
+        br#"{"wallpaper":{"kind":"video","path":"C:/clips/old.mp4"}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        load_settings(&f.file()).unwrap().videos,
+        [PathBuf::from("C:/clips/old.mp4")]
+    );
+}
+
+#[test]
+fn videos_are_listed_once_and_removing_the_playing_one_returns_to_the_theme() {
+    let (a, b) = (PathBuf::from("C:/a.mp4"), PathBuf::from("C:/b.mp4"));
+    let mut s = Settings::default();
+    s.use_video(a.clone());
+    s.use_video(b.clone());
+    s.use_video(a.clone());
+    assert_eq!(s.videos, [a.clone(), b.clone()]);
+    s.remove_video(&b);
+    assert_eq!(s.wallpaper, Wallpaper::Video { path: a.clone() });
+    s.remove_video(&a);
+    assert_eq!(s.wallpaper, Wallpaper::Theme);
+    assert!(s.videos.is_empty());
+}
+
+#[test]
+fn a_list_too_long_to_read_back_is_not_saved() {
+    let f = Fixture::new();
+    save_settings(&f.file(), &Settings::default()).unwrap();
+    let s = Settings {
+        videos: vec!["x".repeat(70000).into()],
+        ..Settings::default()
+    };
+    assert!(save_settings(&f.file(), &s).is_err());
+    assert_eq!(load_settings(&f.file()).unwrap(), Settings::default());
+}
+
 #[test]
 fn malformed_and_future_language_config_are_preserved() {
     let f = Fixture::new();
@@ -112,18 +153,18 @@ fn ui_has_readable_distinct_translations_in_both_languages() {
         TextKey::StartWithWindows,
         TextKey::StartupFailed,
         TextKey::Hint,
-        TextKey::SettingsPause,
+        TextKey::General,
         TextKey::OpenSettings,
         TextKey::Exit,
-        TextKey::Close,
         TextKey::Error,
         TextKey::SaveFailed,
         TextKey::LoadFailed,
-        TextKey::WallpaperSource,
-        TextKey::Theme,
-        TextKey::Video,
-        TextKey::BrowseVideo,
-        TextKey::NoVideo,
+        TextKey::AddVideo,
+        TextKey::RemoveVideo,
+        TextKey::NoVideos,
+        TextKey::InUse,
+        TextKey::FileMissing,
+        TextKey::NoPreview,
         TextKey::VideoFailed,
     ] {
         assert!(!text(key, Language::Vi).is_empty());
