@@ -54,7 +54,7 @@ pub fn text(key: TextKey, language: Language) -> &'static str {
         TextKey::General => ("Chung", "General"),
         TextKey::Theme => ("Theme", "Theme"),
         TextKey::Video => ("Video", "Video"),
-        TextKey::Image => ("Ảnh", "Pictures"),
+        TextKey::Image => ("Hình nền", "Pictures"),
         TextKey::AddVideo => ("Thêm video...", "Add video..."),
         TextKey::AddImage => ("Thêm ảnh...", "Add picture..."),
         TextKey::AddFolder => ("Thêm thư mục...", "Add folder..."),

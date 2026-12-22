@@ -355,6 +355,7 @@ struct D2dUi {
     small: IDWriteTextFormat,
     small_wrap: IDWriteTextFormat,
     heading: IDWriteTextFormat,
+    icon: IDWriteTextFormat,
     dpi: i32,
 }
 impl D2dUi {
@@ -393,6 +394,17 @@ impl D2dUi {
                 make_text_format(&dwrite, 12.0 * scale, DWRITE_FONT_WEIGHT_NORMAL, true)?;
             let heading =
                 make_text_format(&dwrite, 18.0 * scale, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)?;
+            let icon = dwrite.CreateTextFormat(
+                w!("Segoe MDL2 Assets"),
+                None,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                15.0 * scale,
+                w!(""),
+            )?;
+            icon.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            icon.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
             Ok(Self {
                 dwrite,
                 target,
@@ -402,6 +414,7 @@ impl D2dUi {
                 small,
                 small_wrap,
                 heading,
+                icon,
                 dpi: dpi.max(96),
             })
         }
@@ -412,7 +425,23 @@ impl D2dUi {
             return;
         }
         let scale = dpi as f32 / 96.0;
-        if let (Ok(body), Ok(small), Ok(small_wrap), Ok(heading)) = (
+        let icon = unsafe {
+            let f = self.dwrite.CreateTextFormat(
+                w!("Segoe MDL2 Assets"),
+                None,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                15.0 * scale,
+                w!(""),
+            );
+            f.and_then(|fmt| {
+                fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+                Ok(fmt)
+            })
+        };
+        if let (Ok(body), Ok(small), Ok(small_wrap), Ok(heading), Ok(icon)) = (
             make_text_format(&self.dwrite, 14.0 * scale, DWRITE_FONT_WEIGHT_NORMAL, false),
             make_text_format(&self.dwrite, 12.0 * scale, DWRITE_FONT_WEIGHT_NORMAL, false),
             make_text_format(&self.dwrite, 12.0 * scale, DWRITE_FONT_WEIGHT_NORMAL, true),
@@ -422,11 +451,13 @@ impl D2dUi {
                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
                 false,
             ),
+            icon,
         ) {
             self.body = body;
             self.small = small;
             self.small_wrap = small_wrap;
             self.heading = heading;
+            self.icon = icon;
             self.dpi = dpi;
         }
     }
@@ -711,6 +742,13 @@ impl UiState {
             }
             if let Some(media) = media {
                 self.refresh_files(hwnd, &s, media);
+            } else if page == THEME_PAGE
+                && self
+                    .theme_preview
+                    .as_ref()
+                    .is_some_and(|p| !self.previews.borrow().contains_key(p))
+            {
+                self.load_previews(hwnd);
             }
             let files = media.is_some();
             let empty = media.is_some_and(|media| s.files(media).is_empty());
@@ -1045,16 +1083,44 @@ impl UiState {
                 };
                 if let Some(back) = pill {
                     let pr = D2D_RECT_F {
-                        left: 6.0 * scale,
+                        left: 2.0 * scale,
                         top: 2.0 * scale,
-                        right: r.right - 6.0 * scale,
+                        right: r.right - 2.0 * scale,
                         bottom: r.bottom - 2.0 * scale,
                     };
                     d2d.fill_rounded(pr, 6.0 * scale, back);
                 }
-                let inner = D2D_RECT_F {
+                let glyph = if id == NAV[0].0 {
+                    "\u{E714}"
+                } else if id == NAV[1].0 {
+                    "\u{EB9F}"
+                } else if id == NAV[2].0 {
+                    "\u{E790}"
+                } else {
+                    "\u{E713}"
+                };
+                let icon_ink = if checked {
+                    ACCENT_LIGHT
+                } else if hot {
+                    TEXT
+                } else {
+                    MUTED
+                };
+                let icon_rect = D2D_RECT_F {
                     left: 12.0 * scale,
-                    right: r.right - 8.0 * scale,
+                    right: 30.0 * scale,
+                    ..r
+                };
+                d2d.draw_text(
+                    &wide(glyph),
+                    icon_rect,
+                    &d2d.icon,
+                    DWRITE_TEXT_ALIGNMENT_CENTER,
+                    icon_ink,
+                );
+                let inner = D2D_RECT_F {
+                    left: 36.0 * scale,
+                    right: r.right - 10.0 * scale,
                     ..r
                 };
                 d2d.draw_text(&words, inner, &d2d.body, DWRITE_TEXT_ALIGNMENT_LEADING, ink);
@@ -1325,9 +1391,7 @@ impl UiState {
         unsafe {
             if let Some(page) = NAV.iter().position(|(nav, _)| *nav == id) {
                 if self.page.replace(page) != page {
-                    if page == GENERAL_PAGE {
-                        self.previews.borrow_mut().clear();
-                    } else if page == THEME_PAGE {
+                    if matches!(page, GENERAL_PAGE | THEME_PAGE) {
                         let theme = self.theme_preview.as_ref();
                         self.previews
                             .borrow_mut()
