@@ -1,0 +1,67 @@
+<p align="center">
+  <img src="assets/icon.png" width="112" alt="Biểu tượng puwdesk">
+</p>
+
+<h1 align="center">puwdesk</h1>
+
+<p align="center"><b>Hình nền động cho Windows, có sẵn một khu vườn nổi trên mây.</b></p>
+
+<p align="center">
+  Dùng theme Floating Garden, hoặc lấy video và ảnh của bạn làm hình nền.<br>
+  Viết bằng Rust, tự tạm dừng khi bạn chơi game hay mở cửa sổ toàn màn hình.
+</p>
+
+<p align="center"><b>Tiếng Việt</b> · <a href="README.md">English</a> · <a href="https://github.com/erikpuw/puwdesk/releases/latest"><img src="https://img.shields.io/github/v/release/erikpuw/puwdesk?label=B%E1%BA%A3n%20m%E1%BB%9Bi%20nh%E1%BA%A5t" alt="Bản mới nhất" valign="middle"></a></p>
+
+> **Chỉ tải từ nguồn của tác giả.** puwdesk chỉ phát hành tại [github.com/erikpuw/puwdesk](https://github.com/erikpuw/puwdesk). Bản tải từ nơi khác có thể đã bị chỉnh sửa.
+
+## Tính năng
+
+| Tính năng | Làm gì |
+|---|---|
+| **Floating Garden** | Khu vườn trên mây có ngày và đêm theo giờ máy, thời tiết tự đổi. Bấm vào chim, chọc ong hay rung cây đều có phản ứng. |
+| **Video** | Phát lặp file MP4 hoặc MKV, không tiếng. |
+| **Hình nền** | Dùng file JPG hoặc PNG. Có bốn kiểu hiển thị: Fill, Fit, Stretch và Center. |
+| **Danh sách** | Thêm từng file hoặc cả thư mục, có ảnh xem trước. File trùng nội dung tự được bỏ qua. |
+| **Tự tạm dừng** | Hình nền động dừng về ảnh tĩnh và giải phóng bộ nhớ khi có cửa sổ phóng to, chơi game, khóa máy hay tắt màn hình. |
+| **Song ngữ** | Tiếng Việt và tiếng Anh, đổi ngay trong cài đặt. |
+
+## Cài đặt
+
+Tải bộ cài ở [Releases](https://github.com/erikpuw/puwdesk/releases/latest) rồi mở lên. Cần Windows 10 hoặc 11 bản 64-bit.
+
+Bộ cài chưa có chữ ký số nên Windows SmartScreen có thể cảnh báo. Muốn gỡ, vào Settings → Apps; các tùy chọn của bạn được giữ lại.
+
+## Cách dùng
+
+Nhấp phải vào icon puwdesk ở khay hệ thống để mở cài đặt hoặc thoát.
+
+Chọn mục Video hoặc Hình nền, bấm nút thêm file hay "Thêm thư mục...", rồi bấm vào ảnh xem trước để đổi hình nền. Muốn quay lại khu vườn thì vào mục Theme. Ngôn ngữ và chạy cùng Windows nằm ở mục Chung.
+
+Vài điều nên biết:
+
+- puwdesk chỉ nhớ vị trí file. Nếu bạn chuyển file đi chỗ khác thì cần thêm lại.
+- "Thêm thư mục..." không tìm trong thư mục con.
+- "Bỏ khỏi danh sách" không xóa file gốc.
+- Nếu video không phát được, hãy thử bản H.264. Windows N cần cài thêm Media Feature Pack.
+
+## Floating Garden
+
+Ban ngày có chim, bướm và ong, ban đêm có đom đóm và sao băng. Trời lúc quang, lúc gió, lúc mưa hay giông, tất cả tự chạy trên máy và không cần mạng.
+
+Rung cây có thể làm rơi một trong 100 món đồ để bạn kéo hoặc ném, trong đó có vài món đùa dành cho người lớn. Nếu thấy cảnh chuyển động nhiều quá, bật Giảm chuyển động trong cài đặt.
+
+## Build
+
+Cần Rust (MSVC) và Microsoft C++ Build Tools.
+
+```powershell
+cargo test --locked
+cargo build --release --locked
+```
+
+Tranh của Floating Garden không có trong repo, nên bản tự build chỉ dùng được video và ảnh. Xem thêm [nội dung đưa lên GitHub](docs/github-content.md).
+
+## Giấy phép
+
+Mã nguồn theo giấy phép [MIT](LICENSE). Giấy phép của các thư viện dùng kèm nằm trong [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

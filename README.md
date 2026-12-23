@@ -1,67 +1,67 @@
 <p align="center">
-  <img src="assets/icon.png" width="112" alt="Biểu tượng puwdesk">
+  <img src="assets/icon.png" width="112" alt="puwdesk icon">
 </p>
 
 <h1 align="center">puwdesk</h1>
 
-<p align="center"><b>Hình nền động cho Windows, có sẵn một khu vườn nổi trên mây.</b></p>
+<p align="center"><b>Live wallpapers for Windows, with a garden above the clouds built in.</b></p>
 
 <p align="center">
-  Dùng theme Floating Garden, hoặc lấy video và ảnh của bạn làm hình nền.<br>
-  Viết bằng Rust, tự tạm dừng khi bạn chơi game hay mở cửa sổ toàn màn hình.
+  Use the Floating Garden theme, or set your own videos and pictures as the wallpaper.<br>
+  Written in Rust. It pauses by itself while you play a game or use a fullscreen window.
 </p>
 
-<p align="center"><b>Tiếng Việt</b> · <a href="readme.en.md">English</a> · <a href="https://github.com/erikpuw/puwdesk/releases/latest"><img src="https://img.shields.io/github/v/release/erikpuw/puwdesk?label=B%E1%BA%A3n%20m%E1%BB%9Bi%20nh%E1%BA%A5t" alt="Bản mới nhất" valign="middle"></a></p>
+<p align="center"><a href="readme.vi.md">Tiếng Việt</a> · <b>English</b> · <a href="https://github.com/erikpuw/puwdesk/releases/latest"><img src="https://img.shields.io/github/v/release/erikpuw/puwdesk?label=latest" alt="Latest release" valign="middle"></a></p>
 
-> **Chỉ tải từ nguồn của tác giả.** puwdesk chỉ phát hành tại [github.com/erikpuw/puwdesk](https://github.com/erikpuw/puwdesk). Bản tải từ nơi khác có thể đã bị chỉnh sửa.
+> **Only download from the author.** puwdesk is released only at [github.com/erikpuw/puwdesk](https://github.com/erikpuw/puwdesk). Copies from other places may have been modified.
 
-## Tính năng
+## Features
 
-| Tính năng | Làm gì |
+| Feature | What it does |
 |---|---|
-| **Floating Garden** | Khu vườn trên mây có ngày và đêm theo giờ máy, thời tiết tự đổi. Bấm vào chim, chọc ong hay rung cây đều có phản ứng. |
-| **Video** | Phát lặp file MP4 hoặc MKV, không tiếng. |
-| **Ảnh** | Dùng file JPG hoặc PNG. Có bốn kiểu hiển thị: Fill, Fit, Stretch và Center. |
-| **Danh sách** | Thêm từng file hoặc cả thư mục, có ảnh xem trước. File trùng nội dung tự được bỏ qua. |
-| **Tự tạm dừng** | Hình nền động dừng về ảnh tĩnh và giải phóng bộ nhớ khi có cửa sổ phóng to, chơi game, khóa máy hay tắt màn hình. |
-| **Song ngữ** | Tiếng Việt và tiếng Anh, đổi ngay trong cài đặt. |
+| **Floating Garden** | A garden above the clouds that follows your clock for day and night, with changing weather. Click a bird, poke a bee or shake the tree and it reacts. |
+| **Video** | Loops MP4 or MKV files without sound. |
+| **Pictures** | Uses JPG or PNG files, with four display modes: Fill, Fit, Stretch and Center. |
+| **Lists** | Add single files or a whole folder, with previews. Files with the same content are skipped. |
+| **Auto pause** | Live wallpapers freeze to a still image and free up memory for maximized or fullscreen windows, games, lock screen and display off. |
+| **Two languages** | Vietnamese and English, switched in settings. |
 
-## Cài đặt
+## Install
 
-Tải bộ cài ở [Releases](https://github.com/erikpuw/puwdesk/releases/latest) rồi mở lên. Cần Windows 10 hoặc 11 bản 64-bit.
+Download the installer from [Releases](https://github.com/erikpuw/puwdesk/releases/latest) and open it. You need 64-bit Windows 10 or 11.
 
-Bộ cài chưa có chữ ký số nên Windows SmartScreen có thể cảnh báo. Muốn gỡ, vào Settings → Apps; các tùy chọn của bạn được giữ lại.
+The installer is not code signed, so Windows SmartScreen may warn you. To uninstall, go to Settings → Apps; your preferences are kept.
 
-## Cách dùng
+## Use
 
-Nhấp phải vào icon puwdesk ở khay hệ thống để mở cài đặt hoặc thoát.
+Right-click the puwdesk icon in the system tray to open settings or quit.
 
-Chọn mục Video hoặc Ảnh, bấm nút thêm file hay "Thêm thư mục...", rồi bấm vào ảnh xem trước để đổi hình nền. Muốn quay lại khu vườn thì vào mục Theme. Ngôn ngữ và chạy cùng Windows nằm ở mục Chung.
+Go to Video or Pictures, add a file or click "Add folder...", then click a preview to change the wallpaper. The garden is under Theme. Language and Start with Windows are under General.
 
-Vài điều nên biết:
+Good to know:
 
-- puwdesk chỉ nhớ vị trí file. Nếu bạn chuyển file đi chỗ khác thì cần thêm lại.
-- "Thêm thư mục..." không tìm trong thư mục con.
-- "Bỏ khỏi danh sách" không xóa file gốc.
-- Nếu video không phát được, hãy thử bản H.264. Windows N cần cài thêm Media Feature Pack.
+- puwdesk only remembers where a file is. If you move it, add it again.
+- "Add folder..." does not look inside subfolders.
+- "Remove from list" does not delete the original file.
+- If a video won't play, try an H.264 version. Windows N also needs the Media Feature Pack.
 
 ## Floating Garden
 
-Ban ngày có chim, bướm và ong, ban đêm có đom đóm và sao băng. Trời lúc quang, lúc gió, lúc mưa hay giông, tất cả tự chạy trên máy và không cần mạng.
+Birds, butterflies and bees visit by day, fireflies and shooting stars by night. The weather moves between clear, windy, rainy and stormy. It all runs on your PC, with no internet needed.
 
-Rung cây có thể làm rơi một trong 100 món đồ để bạn kéo hoặc ném, trong đó có vài món đùa dành cho người lớn. Nếu thấy cảnh chuyển động nhiều quá, bật Giảm chuyển động trong cài đặt.
+Shaking the tree may drop one of 100 items to drag or throw, including a few adult joke items. If there is too much movement, turn on Reduce motion in settings.
 
 ## Build
 
-Cần Rust (MSVC) và Microsoft C++ Build Tools.
+You need Rust (MSVC) and the Microsoft C++ Build Tools.
 
 ```powershell
 cargo test --locked
 cargo build --release --locked
 ```
 
-Tranh của Floating Garden không có trong repo, nên bản tự build chỉ dùng được video và ảnh. Xem thêm [nội dung đưa lên GitHub](docs/github-content.md).
+The Floating Garden artwork is not in this repository, so your own build can only show videos and pictures. See also [what goes on GitHub](docs/github-content.md) (Vietnamese).
 
-## Giấy phép
+## License
 
-Mã nguồn theo giấy phép [MIT](LICENSE). Giấy phép của các thư viện dùng kèm nằm trong [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The source code is under the [MIT](LICENSE) license. Licenses for bundled libraries are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
