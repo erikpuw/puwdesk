@@ -1,6 +1,6 @@
 use puwdesk::{
     mood::Sky,
-    themes::floating_garden::weather::{CHANGE, FLASH_GAP, Kind, QUICK_CHANGE, Weather},
+    themes::weather::{CHANGE, FLASH_GAP, Kind, QUICK_CHANGE, Weather},
 };
 
 #[test]

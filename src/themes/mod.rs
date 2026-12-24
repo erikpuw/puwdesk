@@ -1,5 +1,6 @@
 pub mod fishing_island;
 pub mod floating_garden;
+pub mod weather;
 
 use crate::{audio::Heard, i18n::Language, settings::ThemeOptions};
 use serde::{Deserialize, Serialize};

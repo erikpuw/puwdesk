@@ -110,7 +110,9 @@ struct ThemeCard {
     reduced: i32,
     /// What its interaction option says.
     interact: TextKey,
-    mood: Option<MoodControls>,
+    /// Whether its old man looks for work by himself.
+    auto_work: Option<i32>,
+    mood: MoodControls,
 }
 /// Dropdowns with their labels, and the two sound checkboxes.
 struct MoodControls {
@@ -121,14 +123,22 @@ struct MoodControls {
     music: i32,
     sound: i32,
 }
-const GARDEN: MoodControls = MoodControls {
-    time_label: 128,
-    time: 129,
-    sky_label: 130,
-    sky: 131,
-    music: 132,
-    sound: 133,
-};
+impl MoodControls {
+    /// Six controls numbered from `first`.
+    const fn new(first: i32) -> Self {
+        Self {
+            time_label: first,
+            time: first + 1,
+            sky_label: first + 2,
+            sky: first + 3,
+            music: first + 4,
+            sound: first + 5,
+        }
+    }
+}
+const GARDEN: MoodControls = MoodControls::new(128);
+const ISLAND: MoodControls = MoodControls::new(134);
+const AUTO_WORK: i32 = 140;
 const CARDS: [ThemeCard; ThemeId::ALL.len()] = [
     ThemeCard {
         theme: ThemeId::FloatingGarden,
@@ -136,7 +146,8 @@ const CARDS: [ThemeCard; ThemeId::ALL.len()] = [
         interaction: 103,
         reduced: 104,
         interact: TextKey::Interaction,
-        mood: Some(GARDEN),
+        auto_work: None,
+        mood: GARDEN,
     },
     ThemeCard {
         theme: ThemeId::FishingIsland,
@@ -144,33 +155,32 @@ const CARDS: [ThemeCard; ThemeId::ALL.len()] = [
         interaction: 126,
         reduced: 127,
         interact: TextKey::IslandInteraction,
-        mood: None,
+        auto_work: Some(AUTO_WORK),
+        mood: ISLAND,
     },
 ];
 impl ThemeCard {
     fn owns(&self, id: i32) -> bool {
-        self.tile == id
-            || self.has_checkbox(id)
-            || self
-                .mood
-                .as_ref()
-                .is_some_and(|m| m.time == id || m.sky == id)
+        self.has_checkbox(id) || [self.tile, self.mood.time, self.mood.sky].contains(&id)
     }
     fn has_checkbox(&self, id: i32) -> bool {
-        self.interaction == id
-            || self.reduced == id
-            || self
-                .mood
-                .as_ref()
-                .is_some_and(|m| m.music == id || m.sound == id)
+        self.auto_work == Some(id)
+            || [
+                self.interaction,
+                self.reduced,
+                self.mood.music,
+                self.mood.sound,
+            ]
+            .contains(&id)
     }
 }
-/// The dropdowns and labels of every theme.
-fn moods() -> impl Iterator<Item = MoodControls> {
-    CARDS.into_iter().filter_map(|card| card.mood)
-}
 fn is_dropdown(id: i32) -> bool {
-    matches!(id, LANG | FIT) || moods().any(|m| m.time == id || m.sky == id)
+    matches!(id, LANG | FIT) || CARDS.iter().any(|c| c.mood.time == id || c.mood.sky == id)
+}
+fn is_mood_label(id: i32) -> bool {
+    CARDS
+        .iter()
+        .any(|c| c.mood.time_label == id || c.mood.sky_label == id)
 }
 fn time_name(time: TimeOfDay) -> TextKey {
     match time {
@@ -205,13 +215,13 @@ const PREVIEW_READY: u32 = WM_APP + 41;
 const SS_OWNERDRAW: u32 = 0xD;
 const STYLE: u32 = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
 // Layout in pixels at 96 DPI.
-const CLIENT: (i32, i32) = (660, 440);
+const CLIENT: (i32, i32) = (660, 468);
 const NAV_WIDTH: i32 = 148;
 const FILE_TILE: (i32, i32) = (144, 81);
 const THEME_TILE: (i32, i32) = (204, 115);
 /// Left, top, width and height of the full-width row of the theme at `index`.
 fn card_rect(index: usize) -> (i32, i32, i32, i32) {
-    const HEIGHTS: [i32; CARDS.len()] = [180, 165];
+    const HEIGHTS: [i32; CARDS.len()] = [180, 211];
     let top = 50 + HEIGHTS[..index].iter().map(|h| h + 12).sum::<i32>();
     (
         NAV_WIDTH + 20,
@@ -850,76 +860,54 @@ impl UiState {
             };
             for card in CARDS {
                 let options = s.options(card.theme);
-                if let Some(controls) = card.mood {
-                    let MoodControls {
-                        time_label,
-                        time,
-                        sky_label,
-                        sky,
-                        music,
-                        sound,
-                    } = controls;
-                    let mood = options.mood;
-                    choose(
-                        time,
-                        &mut TimeOfDay::ALL
-                            .iter()
-                            .map(|t| (time_name(*t), *t == mood.time)),
-                    );
-                    choose(
-                        sky,
-                        &mut Sky::ALL.iter().map(|k| (sky_name(*k), *k == mood.sky)),
-                    );
-                    for (id, words) in [(time_label, TextKey::TimeOfDay), (sky_label, TextKey::Sky)]
-                    {
-                        let words = wide(text(words, s.language));
-                        SetWindowTextW(GetDlgItem(hwnd, id), words.as_ptr());
-                    }
-                    for (id, words, on) in [
-                        (music, TextKey::Music, mood.music),
-                        (sound, TextKey::Sound, mood.sound),
-                    ] {
-                        let control = GetDlgItem(hwnd, id);
-                        SetWindowTextW(control, wide(text(words, s.language)).as_ptr());
-                        let state = if on { BST_CHECKED } else { BST_UNCHECKED };
-                        SendMessageW(control, BM_SETCHECK, state as usize, 0);
-                    }
-                    let show = if page == THEME_PAGE {
-                        SW_SHOWNA
-                    } else {
-                        SW_HIDE
-                    };
-                    for id in [time_label, time, sky_label, sky, music, sound] {
-                        ShowWindow(GetDlgItem(hwnd, id), show);
-                    }
+                let (controls, mood) = (card.mood, options.mood);
+                choose(
+                    controls.time,
+                    &mut TimeOfDay::ALL
+                        .iter()
+                        .map(|t| (time_name(*t), *t == mood.time)),
+                );
+                choose(
+                    controls.sky,
+                    &mut Sky::ALL.iter().map(|k| (sky_name(*k), *k == mood.sky)),
+                );
+                let show = if page == THEME_PAGE {
+                    SW_SHOWNA
+                } else {
+                    SW_HIDE
+                };
+                for id in [controls.time, controls.sky] {
+                    ShowWindow(GetDlgItem(hwnd, id), show);
                 }
-                for (id, words, on) in [
-                    (card.tile, theme_name(card.theme, s.language), false),
+                let labels = [
+                    (card.tile, theme_name(card.theme, s.language)),
+                    (controls.time_label, text(TextKey::TimeOfDay, s.language)),
+                    (controls.sky_label, text(TextKey::Sky, s.language)),
+                ];
+                let checks = [
+                    (Some(card.interaction), card.interact, options.interaction),
+                    (Some(controls.music), TextKey::Music, mood.music),
+                    (Some(controls.sound), TextKey::Sound, mood.sound),
+                    (card.auto_work, TextKey::AutoWork, options.auto_work),
                     (
-                        card.interaction,
-                        text(card.interact, s.language),
-                        options.interaction,
-                    ),
-                    (
-                        card.reduced,
-                        text(TextKey::ReducedMotion, s.language),
+                        Some(card.reduced),
+                        TextKey::ReducedMotion,
                         options.reduced_motion,
                     ),
-                ] {
+                ]
+                .into_iter()
+                .filter_map(|(id, key, on)| Some((id?, text(key, s.language), on)));
+                for (id, _, on) in checks.clone() {
+                    let state = if on { BST_CHECKED } else { BST_UNCHECKED };
+                    SendMessageW(GetDlgItem(hwnd, id), BM_SETCHECK, state as usize, 0);
+                }
+                for (id, words) in labels
+                    .into_iter()
+                    .chain(checks.map(|(id, words, _)| (id, words)))
+                {
                     let control = GetDlgItem(hwnd, id);
                     SetWindowTextW(control, wide(words).as_ptr());
-                    let state = if on { BST_CHECKED } else { BST_UNCHECKED };
-                    if id != card.tile {
-                        SendMessageW(control, BM_SETCHECK, state as usize, 0);
-                    }
-                    ShowWindow(
-                        control,
-                        if page == THEME_PAGE {
-                            SW_SHOWNA
-                        } else {
-                            SW_HIDE
-                        },
-                    );
+                    ShowWindow(control, show);
                 }
             }
             let version = format!(
@@ -1148,35 +1136,28 @@ impl UiState {
             let width = CLIENT.0 - left - 20;
             let tile = |(w, h): (i32, i32)| (w + 2 * TILE_BORDER, h + 2 * TILE_BORDER + CAPTION);
             let theme = tile(THEME_TILE);
-            let moods = CARDS.into_iter().enumerate().filter_map(|(index, card)| {
-                let (x, y, w, _) = card_rect(index);
-                let (left, list) = (x + 10 + theme.0 + 16, x + w - 152);
-                card.mood.map(|m| {
-                    [
-                        (m.time_label, left, y + 14, list - left - 8, 24),
-                        (m.time, list, y + 12, 140, 200),
-                        (m.sky_label, left, y + 50, list - left - 8, 24),
-                        (m.sky, list, y + 48, 140, 200),
-                        (m.music, left, y + 113, 110, 30),
-                        (m.sound, left + 112, y + 113, 110, 30),
-                    ]
-                })
-            });
             let cards = CARDS.iter().enumerate().flat_map(|(index, card)| {
-                let (x, y, w, _) = card_rect(index);
-                // The options sit right of the picture, centered on its height.
-                let options = 10 + theme.0 + 16;
-                // The dropdowns come first.
-                let (tile, first, last) = match card.mood {
-                    Some(_) => (y + 17, y + 82, y + 144),
-                    None => (y + 10, y + 38, y + 70),
-                };
+                let (x, y, w, h) = card_rect(index);
+                // The options sit right of the picture, which is centered on their height.
+                let (left, list) = (x + 10 + theme.0 + 16, x + w - 152);
+                let (label, wide) = (list - left - 8, x + w - 12 - left);
+                let m = &card.mood;
                 [
-                    (card.tile, x + 10, tile, theme.0, theme.1),
-                    (card.interaction, x + options, first, w - options - 12, 30),
-                    (card.reduced, x + options, last, w - options - 12, 30),
+                    (card.tile, x + 10, y + (h - theme.1) / 2, theme.0, theme.1),
+                    (m.time_label, left, y + 14, label, 24),
+                    (m.time, list, y + 12, 140, 200),
+                    (m.sky_label, left, y + 50, label, 24),
+                    (m.sky, list, y + 48, 140, 200),
+                    (card.interaction, left, y + 82, wide, 30),
+                    (m.music, left, y + 113, 110, 30),
+                    (m.sound, left + 112, y + 113, 110, 30),
+                    (card.reduced, left, y + h - 36, wide, 30),
                 ]
+                .into_iter()
+                .chain(card.auto_work.map(|id| (id, left, y + 144, wide, 30)))
             });
+            // The row of buttons along the bottom edge.
+            let bottom = CLIENT.1 - 48;
             let others = [
                 (NAV[0].0, 8, 12, NAV_WIDTH - 16, 36),
                 (NAV[1].0, 8, 52, NAV_WIDTH - 16, 36),
@@ -1189,18 +1170,18 @@ impl UiState {
                 (FILES, left - 8, 46, CLIENT.0 - left + 8, 338),
                 (SCROLL, CLIENT.0 - 14, 46, 10, 338),
                 (EMPTY, left, 50, width, 326),
-                (ADD, left, 392, 130, 32),
-                (ADD_FOLDER, left + 138, 392, 150, 32),
-                (REMOVE, left + 296, 392, 160, 32),
+                (ADD, left, bottom, 130, 32),
+                (ADD_FOLDER, left + 138, bottom, 150, 32),
+                (REMOVE, left + 296, bottom, 160, 32),
                 (LANG_LABEL, left, 62, 200, 24),
                 (LANG, left + width - 180, 58, 180, 160),
                 (STARTUP, left, 96, width, 44),
                 (HINT, left, 154, width, 40),
                 (WIN_WALLPAPER, left, 212, width, 114),
-                (EXIT, left, 392, 130, 32),
-                (VERSION, left + 140, 398, width - 140, 20),
+                (EXIT, left, bottom, 130, 32),
+                (VERSION, left + 140, bottom + 6, width - 140, 20),
             ];
-            for (id, x, y, w, h) in others.into_iter().chain(cards).chain(moods.flatten()) {
+            for (id, x, y, w, h) in others.into_iter().chain(cards) {
                 let child = GetDlgItem(hwnd, id);
                 let [x, y, mut w, h] = [x, y, w, h].map(|v| self.scale(v));
                 if id == FILES {
@@ -1504,7 +1485,7 @@ impl UiState {
         d2d.fill_rect(r, BACKGROUND);
         match id {
             HEADING => d2d.draw_text(&words, r, &d2d.heading, DWRITE_TEXT_ALIGNMENT_LEADING, TEXT),
-            id if id == LANG_LABEL || moods().any(|m| m.time_label == id || m.sky_label == id) => {
+            id if id == LANG_LABEL || is_mood_label(id) => {
                 d2d.draw_text(&words, r, &d2d.body, DWRITE_TEXT_ALIGNMENT_LEADING, TEXT)
             }
             FIT_LABEL => d2d.draw_text(&words, r, &d2d.body, DWRITE_TEXT_ALIGNMENT_TRAILING, TEXT),
@@ -1859,8 +1840,10 @@ impl UiState {
                         options.interaction = checked;
                     } else if id == card.reduced {
                         options.reduced_motion = checked;
-                    } else if let Some(controls) = &card.mood {
-                        let mood = &mut options.mood;
+                    } else if card.auto_work == Some(id) {
+                        options.auto_work = checked;
+                    } else {
+                        let (controls, mood) = (&card.mood, &mut options.mood);
                         if id == controls.time {
                             mood.time = TimeOfDay::ALL.get(picked(id)).copied().unwrap_or_default();
                         } else if id == controls.music {
@@ -2570,7 +2553,14 @@ impl SettingsWindow {
                 (GARDEN.sound, "BUTTON", check),
                 (CARDS[0].reduced, "BUTTON", check),
                 (CARDS[1].tile, "BUTTON", push),
+                (ISLAND.time_label, "STATIC", SS_OWNERDRAW),
+                (ISLAND.time, "COMBOBOX", list),
+                (ISLAND.sky_label, "STATIC", SS_OWNERDRAW),
+                (ISLAND.sky, "COMBOBOX", list),
                 (CARDS[1].interaction, "BUTTON", check),
+                (ISLAND.music, "BUTTON", check),
+                (ISLAND.sound, "BUTTON", check),
+                (AUTO_WORK, "BUTTON", check),
                 (CARDS[1].reduced, "BUTTON", check),
                 (LANG_LABEL, "STATIC", SS_OWNERDRAW),
                 (LANG, "COMBOBOX", list),
@@ -2611,7 +2601,7 @@ impl SettingsWindow {
             SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, extended as isize);
             SendMessageW(list, LVM_SETBKCOLOR, 0, BACKGROUND as isize);
             let languages = GetDlgItem(hwnd, LANG);
-            let dropdowns = moods().flat_map(|m| [m.time, m.sky]);
+            let dropdowns = CARDS.iter().flat_map(|c| [c.mood.time, c.mood.sky]);
             for id in [LANG, FIT].into_iter().chain(dropdowns) {
                 SetWindowTheme(GetDlgItem(hwnd, id), wide("DarkMode_CFD").as_ptr(), null());
             }
@@ -2730,19 +2720,18 @@ mod tests {
         assert!(top + height <= CLIENT.1 - 12);
         let mut ids: Vec<i32> = CARDS
             .iter()
-            .flat_map(|c| [c.tile, c.interaction, c.reduced])
-            .chain(
-                moods().flat_map(|m| [m.time_label, m.time, m.sky_label, m.sky, m.music, m.sound]),
-            )
+            .flat_map(|c| {
+                let m = &c.mood;
+                let mood = [m.time_label, m.time, m.sky_label, m.sky, m.music, m.sound];
+                [c.tile, c.interaction, c.reduced].into_iter().chain(mood)
+            })
+            .chain([AUTO_WORK])
             .chain(NAV.map(|(id, _)| id))
             .chain([WIN_WALLPAPER])
             .collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(
-            ids.len(),
-            CARDS.len() * 3 + moods().count() * 6 + NAV.len() + 1
-        );
+        assert_eq!(ids.len(), CARDS.len() * 9 + 1 + NAV.len() + 1);
     }
 
     #[test]

@@ -699,22 +699,20 @@ impl Drop for Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use puwdesk::themes::fishing_island::{
-        game::{Board, Game, Now},
-        save::Progress,
-        view,
+    use puwdesk::{
+        mood::{Sky, TimeOfDay},
+        themes::fishing_island::{
+            game::{Board, Game, Now},
+            save::Progress,
+            view,
+        },
     };
     use windows_sys::Win32::{
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_POPUP},
     };
 
-    /// `PUWDESK_PACK` names the pack, `PUWDESK_SHOTS` the folder for raw BGRA pictures.
-    #[test]
-    #[ignore = "needs a GPU and the built theme pack; writes pictures for a person to look at"]
-    fn draw_the_island_through_the_day() {
-        let pack = Pack::decode(&std::fs::read(std::env::var("PUWDESK_PACK").unwrap()).unwrap());
-        let folder = std::path::PathBuf::from(std::env::var("PUWDESK_SHOTS").unwrap());
+    fn hidden_window() -> windows_sys::Win32::Foundation::HWND {
         let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
         let hwnd = unsafe {
             CreateWindowExW(
@@ -733,6 +731,16 @@ mod tests {
             )
         };
         assert!(!hwnd.is_null());
+        hwnd
+    }
+
+    /// `PUWDESK_PACK` names the pack, `PUWDESK_SHOTS` the folder for raw BGRA pictures.
+    #[test]
+    #[ignore = "needs a GPU and the built theme pack; writes pictures for a person to look at"]
+    fn draw_the_island_through_the_day() {
+        let pack = Pack::decode(&std::fs::read(std::env::var("PUWDESK_PACK").unwrap()).unwrap());
+        let folder = std::path::PathBuf::from(std::env::var("PUWDESK_SHOTS").unwrap());
+        let hwnd = hidden_window();
         let pack = pack.unwrap();
         for (size, fast) in [[1920, 1080], [3440, 1440], [1080, 1920]]
             .into_iter()
@@ -754,18 +762,34 @@ mod tests {
                 )
                 .unwrap();
             };
-            for (name, hour, seconds, board, pointer) in [
-                ("morning", 9.5, 24., None, None),
-                ("noon-hover", 12., 40., None, Some([1484., 740.])),
-                ("sunset", 17.8, 50., None, None),
-                ("evening", 20., 30., None, None),
-                ("night", 23., 30., None, None),
-                ("fish-board", 10., 200., Some(Board::Fish), None),
-                ("crop-board", 10., 20., Some(Board::Goods), None),
+            for (name, hour, seconds, sky, board, pointer) in [
+                ("morning", 9.5, 24., Sky::Clear, None, None),
+                (
+                    "noon-hover",
+                    12.,
+                    40.,
+                    Sky::Clear,
+                    None,
+                    Some([1484., 740.]),
+                ),
+                ("sunset", 17.8, 50., Sky::Clear, None, None),
+                ("evening", 20., 30., Sky::Clear, None, None),
+                ("night", 23., 30., Sky::Clear, None, None),
+                ("wind", 10., 30., Sky::Windy, None, None),
+                ("rain", 12., 30., Sky::Rain, None, None),
+                // In the light of its first lightning.
+                ("storm", 14., 10., Sky::Storm, None, None),
+                ("storm-night", 23., 40., Sky::Storm, None, None),
+                ("fish-board", 10., 200., Sky::Clear, Some(Board::Fish), None),
+                ("crop-board", 10., 20., Sky::Clear, Some(Board::Goods), None),
             ] {
                 let now = Now { unix: 0., hour };
                 let mut game = Game::new(Progress::default(), now, 5);
+                game.sky = sky;
                 for _ in 0..(seconds * 30.) as usize {
+                    game.update(1. / 30., now);
+                }
+                while name == "storm" && game.air()[3] < 0.5 {
                     game.update(1. / 30., now);
                 }
                 game.board = board;
@@ -778,7 +802,7 @@ mod tests {
                     )
                     .unwrap();
                 }
-                if name == "morning" {
+                if matches!(name, "morning" | "storm") {
                     let start = std::time::Instant::now();
                     for _ in 0..60 {
                         paint(&mut renderer, &mut game, pointer);
@@ -786,10 +810,51 @@ mod tests {
                     renderer.read_back().unwrap();
                     let each = start.elapsed().as_secs_f32() * 1000. / 60.;
                     eprintln!(
-                        "{}, {size:?}: {each:.1} ms per frame",
+                        "{}, {size:?}, {name}: {each:.1} ms per frame",
                         renderer.adapter_name
                     );
                 }
+            }
+        }
+        unsafe { DestroyWindow(hwnd) };
+    }
+
+    /// Same variables as the island's; also prints what a frame costs each graphics chip.
+    #[test]
+    #[ignore = "needs a GPU and the built theme pack; writes pictures for a person to look at"]
+    fn draw_the_garden_through_the_day() {
+        let pack = Pack::decode(&std::fs::read(std::env::var("PUWDESK_PACK").unwrap()).unwrap());
+        let folder = std::path::PathBuf::from(std::env::var("PUWDESK_SHOTS").unwrap());
+        let pack = pack.unwrap();
+        let hwnd = hidden_window();
+        for fast in [true, false] {
+            let size = [1920, 1080];
+            let renderer =
+                unsafe { Renderer::new(hwnd as isize, size[0], size[1], None, fast) }.unwrap();
+            let art = GardenGpu::create(&renderer.gpu.device, &pack).unwrap();
+            for (name, time, sky) in [
+                ("noon", TimeOfDay::Noon, Sky::Clear),
+                ("evening", TimeOfDay::Evening, Sky::Clear),
+                ("night", TimeOfDay::Night, Sky::Clear),
+                ("rain", TimeOfDay::Noon, Sky::Rain),
+                ("storm-night", TimeOfDay::Night, Sky::Storm),
+            ] {
+                let mut scene = garden::scene::Scene::new();
+                scene.mood.time = time;
+                scene.mood.sky = sky;
+                for _ in 0..200 {
+                    scene.update(std::time::Duration::from_millis(33), None);
+                }
+                unsafe { renderer.draw_garden(&art, &scene) }.unwrap();
+                let (_, _, pixels) = renderer.read_back().unwrap();
+                std::fs::write(folder.join(format!("garden-{name}-{fast}.bgra")), pixels).unwrap();
+                let start = std::time::Instant::now();
+                for _ in 0..120 {
+                    unsafe { renderer.draw_garden(&art, &scene) }.unwrap();
+                }
+                renderer.read_back().unwrap();
+                let each = start.elapsed().as_secs_f32() * 1000. / 120.;
+                eprintln!("{}, {name}: {each:.2} ms per frame", renderer.adapter_name);
             }
         }
         unsafe { DestroyWindow(hwnd) };

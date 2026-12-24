@@ -189,6 +189,8 @@ impl PictureFit {
 pub struct ThemeOptions {
     pub interaction: bool,
     pub reduced_motion: bool,
+    /// The old man of Fishing Island finds work by himself; other themes have no use for it.
+    pub auto_work: bool,
     pub mood: Mood,
 }
 impl Default for ThemeOptions {
@@ -196,6 +198,7 @@ impl Default for ThemeOptions {
         Self {
             interaction: true,
             reduced_motion: false,
+            auto_work: true,
             mood: Mood::default(),
         }
     }
@@ -233,6 +236,7 @@ impl Settings {
                 interaction: self.interaction,
                 reduced_motion: self.reduced_motion,
                 mood: self.floating_garden,
+                ..ThemeOptions::default()
             },
             ThemeId::FishingIsland => self.fishing_island,
         }

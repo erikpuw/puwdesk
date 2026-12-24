@@ -26,7 +26,7 @@ fn windows_local_time_drives_day_twilight_and_moon() {
 #[test]
 fn fireflies_only_draw_at_night_and_leave_click_particle_capacity_unchanged() {
     use puwdesk::themes::floating_garden::scene::{FIREFLY_COUNT, Scene};
-    use puwdesk::themes::floating_garden::weather::{Kind, Weather};
+    use puwdesk::themes::weather::{Kind, Weather};
     let mut scene = Scene::new();
     // Fireflies shelter from rain, so this checks them under a clear sky.
     scene.set_weather(Weather::starting(1, Kind::Clear));

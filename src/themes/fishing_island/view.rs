@@ -11,7 +11,7 @@ use super::{
         LAND_RECT, PALMS, PIER, POND, Point, SHORE_RECT, TREES, W, lerp, smooth,
     },
 };
-use crate::i18n::Language;
+use crate::{i18n::Language, themes::random_unit};
 use std::f32::consts::{FRAC_PI_4, PI, TAU};
 
 type Rgb = [f32; 3];
@@ -21,6 +21,8 @@ pub type Color = [f32; 4];
 pub const SEA_ROWS: u32 = 540;
 /// Atlas pixels of the ground per scene pixel.
 const LAND_DETAIL: f32 = 2.;
+/// The most raindrops at once, which leaves room for the scene in the renderer's buffer.
+const MAX_DROPS: f32 = 780.;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -39,6 +41,8 @@ pub struct Uniform {
     land: [f32; 4],
     shore: [f32; 4],
     lamp_at: [f32; 4],
+    /// Wind, rain and storm strength, and the light of a lightning flash.
+    weather: [f32; 4],
 }
 /// One picture: a corner and two edges in scene points, a part of the atlas, and a tint.
 #[repr(C)]
@@ -197,6 +201,21 @@ fn sunlight(hour: f32) -> [Rgb; 3] {
     let mix = |a: Rgb, b: Rgb| [0, 1, 2].map(|i| lerp(a[i], b[i], q));
     [mix(a.1, b.1), mix(a.2, b.2), mix(a.3, b.3)]
 }
+/// The same light under rain clouds: grey, dim and without sunshine; lightning whitens it.
+fn overcast([sky, sun, low]: [Rgb; 3], [_, rain, storm, flash]: [f32; 4]) -> [Rgb; 3] {
+    let luma = |c: Rgb| c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
+    let gray = rain * 0.8 + storm * 0.2;
+    let dark = 1. - rain * 0.1 - storm * 0.25;
+    let scattered = luma(sky) + luma(sun) * 0.2 + luma(low) * 0.18;
+    [
+        [0, 1, 2].map(|i| {
+            lerp(sky[i], scattered * [0.95, 1., 1.08][i], gray) * dark
+                + flash * [0.5, 0.56, 0.72][i]
+        }),
+        sun.map(|v| v * (1. - gray * 0.9) * dark),
+        low.map(|v| v * (1. - gray * 0.85) * dark),
+    ]
+}
 fn nightness(hour: f32) -> f32 {
     if hour < 12. {
         1. - smooth(5., 6.6, hour)
@@ -263,6 +282,9 @@ struct Painter<'a> {
     quads: Vec<Quad>,
     runs: Vec<Run>,
     ink: Vec<Ink>,
+    air: [f32; 4],
+    /// Left, top, width and height of what the screen shows, in scene points.
+    view: [f32; 4],
 }
 
 /// `measure` tells how wide a text will be.
@@ -276,7 +298,9 @@ pub fn draw(
     let hover = pointer.and_then(|p| outline(game, p));
     let calm = game.reduced_motion;
     let sway = if calm { 0. } else { game.time };
-    let [sky, sun, low] = sunlight(game.hour);
+    let air = game.air();
+    let [wind, rain, storm, _] = air;
+    let [sky, sun, low] = overcast(sunlight(game.hour), air);
     let night = nightness(game.hour);
     let lamp = [2.3, 1.12, 0.42].map(|v| v * night);
     let shine = [0, 1, 2].map(|i| {
@@ -288,17 +312,24 @@ pub fn draw(
     let sea = size.map(|v| ((v as f32 * sea_scale).ceil() as u32).max(1));
     let detail = |scale: f32| (LAND_DETAIL / scale).log2().clamp(0., 2.);
 
+    let view = [
+        -corner[0] / scale,
+        -corner[1] / scale,
+        size[0] as f32 / scale,
+        size[1] as f32 / scale,
+    ];
+    // The sea mirrors a deep blue sky, or grey clouds.
+    let mirror = |i: usize| {
+        let blue = lerp([0.5, 0.72, 0.92][i], [0.64, 0.72, 0.78][i], rain);
+        sky[i] * blue * 0.9 + low[i] * 0.22
+    };
+
     let mut uniform = Uniform {
-        frame: [
-            -corner[0] / scale,
-            -corner[1] / scale,
-            size[0] as f32 / scale,
-            size[1] as f32 / scale,
-        ],
+        frame: view,
         time: [
             if calm { game.time * 0.3 } else { game.time },
             0.66,
-            1.,
+            1. - rain,
             sway,
         ],
         light: [sky, sun, lamp, low].map(wide),
@@ -309,10 +340,14 @@ pub fn draw(
             detail(scale * sea_scale),
         ],
         sky: [
-            (sky[0] * 0.5 * 0.9) + low[0] * 0.22,
-            (sky[1] * 0.72 * 0.9) + low[1] * 0.22,
-            (sky[2] * 0.92 * 0.9) + low[2] * 0.22,
-            if calm { 0. } else { 1. },
+            mirror(0),
+            mirror(1),
+            mirror(2),
+            if calm {
+                0.
+            } else {
+                1. + wind * 0.25 + storm * 0.35
+            },
         ],
         rings: [[0.; 4]; RINGS],
         shoal: game.shoal.map(|f| [f.at[0], f.at[1], f.heading, f.size]),
@@ -331,6 +366,7 @@ pub fn draw(
             0.,
             0.,
         ],
+        weather: air,
     };
     for (slot, ring) in uniform.rings.iter_mut().zip(&game.rings) {
         *slot = [ring.at[0], ring.at[1], ring.strength, ring.age];
@@ -345,6 +381,7 @@ pub fn draw(
         time: [0., 0.72, 0., 0.],
         light: [sky, sun, [0.; 3], low].map(wide),
         lamps: [0.; 4],
+        weather: [0.; 4],
         ..uniform
     };
 
@@ -356,6 +393,8 @@ pub fn draw(
         quads: Vec::with_capacity(256),
         runs: Vec::new(),
         ink: Vec::new(),
+        air,
+        view,
     };
     let pictures = painter.scene(hover, measure);
     let Painter {
@@ -415,7 +454,11 @@ impl Painter<'_> {
     }
     fn wind(&self, i: usize) -> f32 {
         let i = i as f32;
-        (self.sway * 0.9 + i * 2.1).sin() * 0.010 + (self.sway * 2.3 + i).sin() * 0.004
+        let blow = self.air[0] + self.air[2] * 0.4;
+        let swing = (self.sway * 0.9 + i * 2.1).sin() * 0.010 * (1. + blow * 1.2)
+            + (self.sway * 2.3 + i).sin() * 0.004 * (1. + blow * 2.5);
+        // Gusts come in from the sea and bend everything to the right.
+        swing + blow * (0.075 + 0.030 * (self.sway * 0.5 + i * 0.4).sin())
     }
     fn push(&mut self, kind: Kind, quad: Quad) {
         let first = self.quads.len() as u32;
@@ -488,6 +531,8 @@ impl Painter<'_> {
         self.flying();
         self.lights();
         self.smoke();
+        self.rain();
+        self.lightning();
         self.line(&pose, hand);
         self.drops();
         if let Some(points) = hover {
@@ -880,6 +925,106 @@ impl Painter<'_> {
             let color = [0, 1, 2].map(|i| hex(0xf0eeea)[i] * (self.shine[i] + light).min(1.));
             let alpha = (PI * (q * 1.4 + 0.05).min(1.)).sin() * thick * (1. - q);
             self.glow(at, (6. + q * spread) * puff.size * 1.5, color, alpha);
+        }
+    }
+
+    // ---------- Rain ----------
+
+    /// A soft stroke around the point: `along` and `across` reach from its middle to its edges.
+    fn streak(&mut self, at: Point, along: Point, across: Point, color: Color) {
+        self.push(
+            Kind::Glow,
+            Quad {
+                origin: [0, 1].map(|i| at[i] - along[i] - across[i]),
+                ex: across.map(|v| v * 2.),
+                ey: along.map(|v| v * 2.),
+                uv: [-1., -1., 1., 1.],
+                color,
+            },
+        );
+    }
+    /// Every drop falls onto a point of its own and splashes there; on the sea the shader draws
+    /// rings instead. Which point it is follows from the drop's number and the time alone.
+    fn rain(&mut self) {
+        let [wind, rain, storm, _] = self.air;
+        if rain < 0.01 || self.game.reduced_motion {
+            return;
+        }
+        const FALL: f32 = 560.;
+        /// The part of its time a drop spends falling.
+        const AIR: f32 = 0.78;
+        let [left, top, width, height] = self.view;
+        let slant = 0.1 + wind * 0.3;
+        let share = width * height / (W * H);
+        let count = ((rain * 420. + storm * 220.) * share).min(MAX_DROPS);
+        let light = [0.86, 0.91, 1.];
+        let color = |shine: Rgb, alpha: f32| {
+            let [r, g, b] = [0, 1, 2].map(|i| light[i] * (shine[i] + 0.2).min(1.));
+            [r, g, b, alpha]
+        };
+        for i in 1..=count as u32 {
+            let mut seed = i.wrapping_mul(0x9e37_79b1);
+            let mut unit = || random_unit(&mut seed);
+            unit();
+            let (period, phase, far) = (0.62 + unit() * 0.22, unit(), unit());
+            let turn = self.game.time / period + phase;
+            let mut seed = (i ^ (turn as u32).wrapping_mul(0x85eb_ca6b)).max(1);
+            let mut unit = || random_unit(&mut seed);
+            unit();
+            let end = [
+                left + unit() * (width + slant * FALL),
+                top + unit() * (height + FALL),
+            ];
+            let q = turn.fract() / AIR;
+            if q < 1. {
+                let up = (1. - q) * FALL + 32.;
+                let at = [end[0] - slant * up, end[1] - up];
+                let half = 30. + far * 18.;
+                self.streak(
+                    at,
+                    [slant * half, half],
+                    [2. + far * 0.9, 0.],
+                    color(self.shine, 0.5 + far * 0.4),
+                );
+            } else if end[1] < top + height && land::shore_distance(end[0], end[1] / KZ) > 0. {
+                let k = (turn.fract() - AIR) / (1. - AIR);
+                let r = 3. + k * 8.;
+                self.streak(
+                    end,
+                    [0., r * KZ],
+                    [r, 0.],
+                    color(self.shine, (1. - k) * 0.55),
+                );
+            }
+        }
+    }
+    /// A bolt that strikes the open sea.
+    fn lightning(&mut self) {
+        let game = self.game;
+        let [x, shape, age, _] = game.weather.bolt(game.time, game.reduced_motion);
+        if age < 0. {
+            return;
+        }
+        let alpha = 1. - smooth(0.4, 1., age);
+        let [left, top, ..] = self.view;
+        let hit = [lerp(left + 90., 880., x), lerp(170., 330., shape.fract())];
+        self.glow(hit, 90., [0.8, 0.88, 1.], alpha * 0.7);
+        let mut seed = 1 + (shape * 1000.) as u32;
+        let mut unit = || random_unit(&mut seed);
+        const BENDS: usize = 10;
+        let start = [hit[0] + 70. - unit() * 140., top - 12.];
+        let points: Vec<Point> = (0..=BENDS)
+            .map(|i| {
+                let q = i as f32 / BENDS as f32;
+                let stray = if i == BENDS { 0. } else { 44. * (unit() - 0.5) };
+                [lerp(start[0], hit[0], q) + stray, lerp(start[1], hit[1], q)]
+            })
+            .collect();
+        for (width, strength) in [(9., 0.16), (4.5, 0.3), (1.8, 1.)] {
+            for pair in points.windows(2) {
+                let color = paint(0xeaf1ff, alpha * strength);
+                self.straight(pair[0], pair[1], width, color);
+            }
         }
     }
 

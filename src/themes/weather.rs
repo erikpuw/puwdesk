@@ -1,7 +1,7 @@
 //! Local weather cycle: clear, windy, rain and storm spells of 8-20 minutes that cross-fade over a
 //! minute. Nothing is fetched; the cycle runs from a seed on this machine.
 
-use super::habitat::random_unit;
+use super::random_unit;
 use crate::mood::Sky;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,6 +125,18 @@ impl Weather {
                 random_unit(&mut self.seed) * 100.,
             ];
             self.next_flash = time + FLASH_GAP.0 + random_unit(&mut self.seed) * FLASH_GAP.1;
+        }
+    }
+
+    /// Follows a clock that was set back by `seconds`.
+    pub fn rewind(&mut self, seconds: f32) {
+        for at in [
+            &mut self.started,
+            &mut self.ends,
+            &mut self.next_flash,
+            &mut self.flash_started,
+        ] {
+            *at -= seconds;
         }
     }
 

@@ -58,9 +58,11 @@ Music and Sounds are off until you turn them on there. Sounds follow the weather
 
 ## Fishing Island
 
-The old man fishes by himself during the day. Click the pier, a vegetable bed, a fruit tree or the pond to give him another job. The two stalls on the beach open the fish board and the crop board, and puwdesk remembers what he has caught and picked.
+By day the old man looks after the island himself. He picks and sows the vegetable beds, shakes ripe fruit off the trees and tends the pond, then goes back to fishing. Click the pier, a bed, a tree or the pond and he does that first. If you would rather he only fished, turn off "Old man works on his own" under Theme. The two stalls on the beach open the fish board and the crop board, and puwdesk remembers what he has caught and picked.
 
-The island follows your clock. In the evening he goes home and smoke rises from the chimney while he cooks. At night he sleeps, and clicking won't wake him.
+The island follows your clock. In the evening he goes home and smoke rises from the chimney while he cooks. At night he sleeps, and clicking won't wake him. He works through rain but stays indoors during a storm.
+
+The Time and Weather lists next to Fishing Island keep one time of day or one kind of weather. Plants still grow by the real clock.
 
 It runs at 30 frames per second to stay light. Its own Reduce motion option is next to it under Theme.
 

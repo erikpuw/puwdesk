@@ -1,7 +1,7 @@
 use puwdesk::themes::floating_garden::scene::{
     PointerInput, Scene, SceneUniform, art_rect, scene_uv,
 };
-use puwdesk::themes::floating_garden::weather::{Kind, Weather};
+use puwdesk::themes::weather::{Kind, Weather};
 use puwdesk::{
     audio::Cue,
     mood::{Sky, TimeOfDay},

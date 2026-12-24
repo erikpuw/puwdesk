@@ -77,7 +77,7 @@ pub struct Scene {
     firefly_visibility: [f32; 3],
     game: super::game::Game,
     events: super::sky::Events,
-    weather: super::weather::Weather,
+    weather: crate::themes::weather::Weather,
     /// Cloud drift clock: runs faster while the wind blows.
     cloud_time: f32,
     /// Seconds until the wind tears the next leaf off the canopy.
@@ -110,7 +110,7 @@ impl Scene {
             firefly_visibility: [1.; 3],
             game: super::game::Game::default(),
             events: super::sky::Events::new(seed.rotate_left(7)),
-            weather: super::weather::Weather::new(seed.rotate_left(21)),
+            weather: crate::themes::weather::Weather::new(seed.rotate_left(21)),
             cloud_time: 0.,
             next_leaf: 3.,
             cues: Vec::new(),
@@ -308,7 +308,7 @@ impl Scene {
         }
     }
     /// Replaces the weather cycle, for a scene that must open on a chosen spell.
-    pub fn set_weather(&mut self, weather: super::weather::Weather) {
+    pub fn set_weather(&mut self, weather: crate::themes::weather::Weather) {
         self.weather = weather;
     }
     pub fn release(&mut self, position: Option<[f32; 2]>) {

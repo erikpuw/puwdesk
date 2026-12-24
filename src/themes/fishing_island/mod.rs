@@ -10,7 +10,7 @@ pub mod terrain;
 pub mod view;
 
 use super::Touch;
-use crate::{i18n::Language, settings::ThemeOptions};
+use crate::{i18n::Language, mood::TimeOfDay, settings::ThemeOptions};
 use game::{Game, Now};
 use save::Progress;
 use std::{
@@ -98,7 +98,12 @@ impl Scene {
         shared.clock = self.clock;
         shared.game.language = language;
         shared.game.reduced_motion = options.reduced_motion;
-        shared.game.update(ahead as f32, now());
+        shared.game.auto_work = options.auto_work;
+        shared.game.sky = options.mood.sky;
+        let mut now = now();
+        // Only the light and his day follow the choice; plants keep to the real clock.
+        now.hour = hour(options.mood.time).unwrap_or(now.hour);
+        shared.game.update(ahead as f32, now);
         if shared.game.unsaved {
             shared.save();
         }
@@ -133,6 +138,19 @@ impl Shared {
         if let Err(error) = self.game.progress.save(&self.file) {
             eprintln!("Fishing island: {error}");
         }
+    }
+}
+
+/// The hour a chosen time of day stands still at; none while it follows the clock. In the evening
+/// he is home cooking, at night he sleeps.
+fn hour(time: TimeOfDay) -> Option<f32> {
+    match time {
+        TimeOfDay::Clock => None,
+        TimeOfDay::Morning => Some(8.),
+        TimeOfDay::Noon => Some(12.),
+        TimeOfDay::Afternoon => Some(17.2),
+        TimeOfDay::Evening => Some(19.2),
+        TimeOfDay::Night => Some(23.),
     }
 }
 

@@ -52,6 +52,7 @@ fn first_run_defaults_to_vietnamese_and_roundtrips_english_and_options() {
         fishing_island: ThemeOptions {
             interaction: true,
             reduced_motion: true,
+            auto_work: false,
             mood: Mood::default(),
         },
         wallpaper: Wallpaper::theme(ThemeId::FishingIsland),
@@ -83,11 +84,26 @@ fn a_theme_saved_before_there_was_a_second_one_is_floating_garden() {
 }
 
 #[test]
+fn an_island_saved_before_the_old_man_worked_by_himself_lets_him_work() {
+    let f = Fixture::new();
+    fs::write(
+        f.file(),
+        br#"{"fishing_island":{"interaction":false,"reduced_motion":true}}"#,
+    )
+    .unwrap();
+    let options = load_settings(&f.file())
+        .unwrap()
+        .options(ThemeId::FishingIsland);
+    assert!(options.auto_work && options.reduced_motion && !options.interaction);
+}
+
+#[test]
 fn each_theme_keeps_its_own_options() {
     let mut s = Settings::default();
     let calm = ThemeOptions {
         interaction: false,
         reduced_motion: true,
+        auto_work: false,
         mood: Mood {
             sky: Sky::Rain,
             ..Mood::default()

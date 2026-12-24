@@ -10,7 +10,7 @@ use super::{
         PIER, PLANT_SPOTS, POND, Point, TREES, lerp, smooth,
     },
 };
-use crate::i18n::Language;
+use crate::{i18n::Language, mood::Sky, themes::weather::Weather};
 use std::f32::consts::{PI, TAU};
 
 /// Seconds a vegetable bed or a school of pond fish needs for each stage.
@@ -277,6 +277,8 @@ pub struct Puff {
     pub supper: bool,
 }
 pub const PUFF_LIFE: f32 = 4.5;
+/// Seconds after which the scene's clock starts over, to stay precise.
+const TIME_LOOP: f32 = 4. * 3600.;
 pub const RINGS: usize = 12;
 
 #[derive(Clone, Copy, Default)]
@@ -299,7 +301,12 @@ impl Swimmer {
 pub struct Game {
     pub language: Language,
     pub reduced_motion: bool,
-    /// Seconds the scene has been moving; starts over every four hours to stay precise.
+    /// He looks for work by himself instead of only fishing.
+    pub auto_work: bool,
+    /// The weather the user asked for.
+    pub sky: Sky,
+    pub weather: Weather,
+    /// Seconds the scene has been moving, up to `TIME_LOOP`.
     pub time: f32,
     pub hour: f32,
     /// When the garden last grew.
@@ -334,6 +341,9 @@ impl Game {
         let mut game = Self {
             language: Language::default(),
             reduced_motion: false,
+            auto_work: false,
+            sky: Sky::default(),
+            weather: Weather::new(seed.rotate_left(21)),
             time: 0.,
             hour: now.hour,
             grown_at: progress.saved_at.map(|at| at as f64),
@@ -414,7 +424,38 @@ impl Game {
         self.man.inside && !(5.5..21.).contains(&self.hour)
     }
 
+    /// Wind, rain and storm strength, and the light of a lightning flash.
+    pub fn air(&self) -> [f32; 4] {
+        let [wind, rain, storm] = self.weather.levels(self.time);
+        let flash = self.weather.flash(self.time, self.reduced_motion);
+        [wind, rain, storm, flash]
+    }
+    /// At night and in a storm he keeps to the house; rain alone does not stop him.
+    fn stays_home(&self) -> bool {
+        let [_, _, storm] = self.weather.levels(self.time);
+        self.is_home_time() || storm > 0.5
+    }
+
     // ---------- What he does ----------
+
+    /// The next thing on the island that waits for a hand.
+    fn chore(&self) -> Option<Job> {
+        if !self.auto_work {
+            return None;
+        }
+        let Progress {
+            beds, trees, pond, ..
+        } = &self.progress;
+        let ready = |plot: &Plot| matches!(plot.stage, 0 | RIPE);
+        let bed = beds.iter().position(ready).map(Job::Bed);
+        let tree = trees
+            .iter()
+            .position(|t| t.plot.stage == 0 || t.plot.stage == RIPE && t.fruit >= FULL_TREE)
+            .map(Job::Tree);
+        let hungry = pond.care == 0.;
+        bed.or(tree)
+            .or((ready(pond) || hungry).then_some(Job::Pond))
+    }
 
     /// Sends him to do `job`, dropping what he is doing.
     pub fn order(&mut self, job: Job) {
@@ -790,7 +831,11 @@ impl Game {
                     self.ring([x + self.reel_wiggle(), y], 0.8);
                 }
             }
-            Phase::Show if since > 3.2 => self.cast(self.line.float),
+            // Between two fish he looks after the island.
+            Phase::Show if since > 3.2 => match self.chore() {
+                Some(_) => self.line.on = false,
+                None => self.cast(self.line.float),
+            },
             _ => {}
         }
     }
@@ -899,8 +944,8 @@ impl Game {
             }
             _ => {}
         }
-        if self.is_home_time() {
-            // Nobody calls him out at night, but the boards can still be read.
+        if self.stays_home() {
+            // Nobody calls him out at night or in a storm, but the boards can still be read.
             if let Hit::Job(Job::Board(board)) = hit {
                 self.board = Some(board);
                 return;
@@ -910,6 +955,11 @@ impl Game {
             }
             let text = if self.is_asleep() {
                 self.say("Suỵt, ông đang ngủ", "Shh, he is asleep")
+            } else if !self.is_home_time() {
+                self.say(
+                    "Bão lớn, ông trú trong nhà",
+                    "He is sheltering from the storm",
+                )
             } else {
                 self.say("Tối rồi, ông nghỉ tay", "It is late, he is done for today")
             };
@@ -957,7 +1007,13 @@ impl Game {
     // ---------- Time ----------
 
     pub fn update(&mut self, dt: f32, now: Now) {
-        self.time = (self.time + dt) % 14400.;
+        self.time += dt;
+        if self.time >= TIME_LOOP {
+            self.time -= TIME_LOOP;
+            self.weather.rewind(TIME_LOOP);
+        }
+        self.weather.choose(self.sky, self.time);
+        self.weather.update(self.time, self.reduced_motion);
         self.idle += dt;
         self.hour = now.hour;
         self.grow(now);
@@ -1069,7 +1125,7 @@ impl Game {
             }
             _ => {}
         }
-        if self.man.since >= act.length() && !(act == Act::Rest && self.is_home_time()) {
+        if self.man.since >= act.length() && !(act == Act::Rest && self.stays_home()) {
             self.man.act = None;
             self.finish(act);
         }
@@ -1195,14 +1251,15 @@ impl Game {
             self.smoke.push(puff);
         }
     }
-    /// After dark he finishes what he is doing and goes home; by day idle hands go fishing.
+    /// After dark or in a storm he finishes what he is doing and goes home; otherwise idle hands
+    /// find work or go fishing.
     fn keep_day(&mut self) {
         let landing =
             self.line.on && matches!(self.line.phase, Phase::Bite | Phase::Reel | Phase::Show);
         if self.man.act.is_some() || self.board.is_some() || landing {
             return;
         }
-        if self.is_home_time() {
+        if self.stays_home() {
             if !self.man.inside && self.man.task != Some(Job::House) {
                 self.order(Job::House);
             }
@@ -1210,7 +1267,7 @@ impl Game {
             && !self.line.on
             && self.idle > if self.ordered { 12. } else { 0.6 }
         {
-            self.order(Job::Fish);
+            self.order(self.chore().unwrap_or(Job::Fish));
             self.ordered = false;
         }
     }
@@ -1261,9 +1318,13 @@ const _: () = assert!(POND_FISH + POND_KINDS == FISH.len());
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::themes::weather::Kind;
     const DAY: f32 = 10.;
     fn game(hour: f32) -> Game {
-        Game::new(Progress::default(), Now { unix: 0., hour }, 7)
+        let mut game = Game::new(Progress::default(), Now { unix: 0., hour }, 7);
+        game.weather = Weather::starting(7, Kind::Clear);
+        game.sky = Sky::Clear;
+        game
     }
     /// Plays `seconds` at 30 frames per second, at a fixed hour.
     fn play(game: &mut Game, seconds: f32, hour: f32) {
@@ -1303,6 +1364,67 @@ mod tests {
         assert_eq!(game.progress.goods[0], PLANT_SPOTS.len() as u32);
         assert_eq!(game.progress.beds[0].stage, 0);
         assert!(game.unsaved);
+    }
+    #[test]
+    fn left_alone_he_tends_the_island_and_then_goes_fishing() {
+        let mut game = game(DAY);
+        game.auto_work = true;
+        play(&mut game, 240., DAY);
+        assert!(game.progress.goods[..CROPS].iter().any(|n| *n > 0));
+        assert!(game.progress.goods[CROPS..COCONUT].iter().all(|n| *n > 0));
+        assert!(
+            game.progress
+                .beds
+                .iter()
+                .all(|b| (1..RIPE).contains(&b.stage))
+        );
+        assert!(game.progress.trees.iter().all(|t| t.plot.stage > 0));
+        assert!(game.progress.pond.care > 0.);
+        assert!(game.line.on, "{:?}", game.man.act);
+        // A bed that ripens meanwhile brings him back after the next catch.
+        game.progress.beds[4].stage = RIPE;
+        play(&mut game, 240., DAY);
+        assert!(game.progress.beds[4].stage < RIPE);
+    }
+    #[test]
+    fn a_click_comes_before_the_work_he_finds_himself() {
+        let mut game = game(DAY);
+        game.auto_work = true;
+        play(&mut game, 5., DAY);
+        assert_ne!(game.man.task, Some(Job::Pond));
+        game.order(Job::Pond);
+        play(&mut game, 3., DAY);
+        assert_eq!(game.man.task, Some(Job::Pond));
+    }
+    #[test]
+    fn rain_does_not_stop_him_but_a_storm_sends_him_home() {
+        let mut game = game(DAY);
+        game.sky = Sky::Rain;
+        play(&mut game, 60., DAY);
+        assert!(game.line.on);
+        game.sky = Sky::Storm;
+        play(&mut game, 60., DAY);
+        assert!(game.man.inside && !game.is_asleep());
+        game.press(land::foot(BEDS[0]));
+        play(&mut game, 20., DAY);
+        assert!(game.man.inside && !game.smoke.is_empty());
+        game.sky = Sky::Clear;
+        play(&mut game, 60., DAY);
+        assert!(game.line.on);
+    }
+    #[test]
+    fn the_weather_goes_on_when_the_clock_starts_over() {
+        let mut game = game(DAY);
+        game.sky = Sky::Storm;
+        play(&mut game, 10., DAY);
+        game.weather.rewind(game.time - TIME_LOOP + 1.);
+        game.time = TIME_LOOP - 1.;
+        play(&mut game, 60., DAY);
+        assert!(game.time < 60. && game.air()[2] == 1.);
+        assert!(
+            game.weather.struck() > 0.,
+            "no lightning after the clock started over"
+        );
     }
     #[test]
     fn every_job_can_be_reached_from_the_door() {

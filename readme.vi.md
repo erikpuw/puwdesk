@@ -58,9 +58,11 @@ Nhạc nền và Âm thanh cũng nằm ở đó, mặc định tắt. Âm thanh 
 
 ## Câu cá
 
-Ban ngày ông lão tự ngồi câu. Bấm vào cầu câu, luống rau, cây ăn quả hay ao cá để giao việc khác cho ông. Hai sạp nhỏ gần bãi cát mở bảng cá và bảng rau củ quả, puwdesk nhớ những gì ông đã câu và hái được.
+Ban ngày ông lão tự lo việc trên đảo: hái rồi gieo lại luống rau, rung cây lấy quả chín, chăm ao cá, xong lại ra cầu ngồi câu. Bấm vào cầu câu, luống rau, cây ăn quả hay ao cá thì ông làm việc đó trước. Nếu chỉ muốn ông ngồi câu, tắt "Ông lão tự làm việc" ở mục Theme. Hai sạp nhỏ gần bãi cát mở bảng cá và bảng rau củ quả, puwdesk nhớ những gì ông đã câu và hái được.
 
-Đảo chạy theo giờ máy. Buổi tối ông về nhà, ống khói có khói nấu cơm. Đêm ông ngủ, bấm cũng không dậy.
+Đảo chạy theo giờ máy. Buổi tối ông về nhà, ống khói có khói nấu cơm. Đêm ông ngủ, bấm cũng không dậy. Trời mưa ông vẫn làm, có bão thì ông trú trong nhà.
+
+Muốn giữ một buổi trong ngày hay một kiểu thời tiết, chọn ở ô Thời gian và Thời tiết cạnh Câu cá. Cây vẫn lớn theo giờ thật.
 
 Cảnh chạy 30 hình mỗi giây cho nhẹ máy. Tùy chọn Giảm chuyển động riêng của đảo nằm cạnh nó ở mục Theme.
 
