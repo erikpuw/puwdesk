@@ -7,7 +7,7 @@
 <p align="center"><b>Hình nền động cho Windows, có sẵn khu vườn nổi trên mây và hòn đảo câu cá.</b></p>
 
 <p align="center">
-  Dùng theme Floating Garden hay Câu cá, hoặc lấy video và ảnh của bạn làm hình nền.<br>
+  Dùng theme Đảo nổi hay Câu cá, hoặc lấy video và ảnh của bạn làm hình nền.<br>
   Viết bằng Rust, tự tạm dừng khi bạn chơi game hay mở cửa sổ toàn màn hình.
 </p>
 
@@ -19,7 +19,7 @@
 
 | Tính năng | Làm gì |
 |---|---|
-| **Floating Garden** | Khu vườn trên mây có ngày và đêm theo giờ máy, thời tiết tự đổi. Bấm vào chim, chọc ong hay rung cây đều có phản ứng. |
+| **Đảo nổi** | Khu vườn trên mây có ngày và đêm theo giờ máy, thời tiết tự đổi. Bấm vào chim, chọc ong hay rung cây đều có phản ứng. |
 | **Câu cá** | Ông lão câu cá, làm vườn và nuôi cá trong ao bên bờ biển. Bấm vào thứ gì trên đảo thì ông đi tới làm việc đó. Bên trái là mặt biển trống để chừa chỗ cho icon desktop. |
 | **Video** | Phát lặp file MP4 hoặc MKV, không tiếng. |
 | **Hình nền** | Dùng file JPG hoặc PNG. Có bốn kiểu hiển thị: Fill, Fit, Stretch và Center. Lần đầu mở puwdesk đã có sẵn một bức tranh Sài Gòn trong danh sách. |
@@ -37,7 +37,7 @@ Bộ cài chưa có chữ ký số nên Windows SmartScreen có thể cảnh bá
 
 Nhấp phải vào icon puwdesk ở khay hệ thống để mở cài đặt hoặc thoát.
 
-Chọn mục Video hoặc Hình nền, bấm nút thêm file hay "Thêm thư mục...", rồi bấm vào ảnh xem trước để đổi hình nền. Floating Garden và Câu cá nằm ở mục Theme. Ngôn ngữ và chạy cùng Windows nằm ở mục Chung.
+Chọn mục Video hoặc Hình nền, bấm nút thêm file hay "Thêm thư mục...", rồi bấm vào ảnh xem trước để đổi hình nền. Đảo nổi và Câu cá nằm ở mục Theme. Ngôn ngữ và chạy cùng Windows nằm ở mục Chung.
 
 Vài điều nên biết:
 
@@ -46,13 +46,13 @@ Vài điều nên biết:
 - "Bỏ khỏi danh sách" không xóa file gốc.
 - Nếu video không phát được, hãy thử bản H.264. Windows N cần cài thêm Media Feature Pack.
 
-## Floating Garden
+## Đảo nổi
 
 Ban ngày có chim, bướm và ong, ban đêm có đom đóm và sao băng. Trời lúc quang, lúc gió, lúc mưa hay giông, tất cả tự chạy trên máy và không cần mạng.
 
-Rung cây có thể làm rơi một trong 100 món đồ để bạn kéo hoặc ném, trong đó có vài món đùa dành cho người lớn. Nếu thấy cảnh chuyển động nhiều quá, bật Giảm chuyển động cạnh Floating Garden ở mục Theme.
+Rung cây có thể làm rơi một trong 100 món đồ để bạn kéo hoặc ném, trong đó có vài món đùa dành cho người lớn. Nếu thấy cảnh chuyển động nhiều quá, bật Giảm chuyển động cạnh Đảo nổi ở mục Theme.
 
-Muốn giữ một buổi trong ngày hay một kiểu thời tiết, chọn ở ô Thời gian và Thời tiết cạnh Floating Garden trong mục Theme.
+Muốn giữ một buổi trong ngày hay một kiểu thời tiết, chọn ở ô Thời gian và Thời tiết cạnh Đảo nổi trong mục Theme.
 
 Nhạc nền và Âm thanh cũng nằm ở đó, mặc định tắt. Âm thanh đi theo thời tiết và chỗ bạn bấm: gió, mưa, sấm, ban ngày có chim, ban đêm có dế. Khi game hay ứng dụng che kín desktop thì tiếng tự dừng.
 

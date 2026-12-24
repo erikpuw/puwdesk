@@ -203,7 +203,7 @@ fn sky_name(sky: Sky) -> TextKey {
 }
 fn theme_name(theme: ThemeId, language: Language) -> &'static str {
     match theme {
-        ThemeId::FloatingGarden => "Floating Garden",
+        ThemeId::FloatingGarden => text(TextKey::FloatingGarden, language),
         ThemeId::FishingIsland => text(TextKey::FishingIsland, language),
     }
 }
