@@ -5,7 +5,10 @@ use super::{
     atlas,
     data::{FISH, GOODS, Name, Rarity, SAILFISH, say},
     frame,
-    game::{Act, BitKind, Board, FULL_TREE, Game, Hit, Job, PUFF_LIFE, Phase, RINGS, TAG_LIFE},
+    game::{
+        Act, BitKind, Board, FIGHT, FULL_TREE, Game, Hit, Job, LANDED, LEAP, PUFF_LIFE, Phase,
+        RINGS, TAG_LIFE,
+    },
     terrain::{
         self as land, BAMBOO, BED, BEDS, BUCKET, FENCE_Y, FRUIT_SPOTS, H, HOUSE, KY, KZ, LAMP_OUT,
         LAMP_UP, LAND_RECT, PALMS, PIER, POND, Point, SHORE_RECT, TREES, W, lerp, smooth,
@@ -37,6 +40,10 @@ pub struct Uniform {
     rings: [[f32; 4]; RINGS],
     shoal: [[f32; 4]; 8],
     school: [[f32; 4]; 8],
+    /// Point on the water, heading, speed.
+    ducks: [[f32; 4]; 3],
+    /// How the path behind each duck bends, and how hard it rocks.
+    wakes: [[f32; 4]; 3],
     fish_color: [f32; 4],
     piles: [[f32; 4]; 12],
     land: [f32; 4],
@@ -356,6 +363,8 @@ pub fn draw(
         rings: [[0.; 4]; RINGS],
         shoal: game.shoal.map(|f| [f.at[0], f.at[1], f.heading, f.size]),
         school: [[0.; 4]; 8],
+        ducks: [[0.; 4]; 3],
+        wakes: [[0.; 4]; 3],
         fish_color: [
             [0.13, 0.17, 0.13, 0.],
             [0.60, 0.30, 0.05, 0.],
@@ -379,6 +388,12 @@ pub fn draw(
     for (slot, fish) in uniform.school.iter_mut().zip(&game.school) {
         let [x, y] = land::pool(fish.at);
         *slot = [x, y, fish.heading, grown];
+    }
+    for (i, duck) in game.yard.ducks.iter().enumerate() {
+        let ([x, y], speed) = (land::pool(duck.body.at), duck.body.speed);
+        uniform.ducks[i] = [x, y, duck.body.heading, speed];
+        let bend = (duck.turning / speed.max(4.)).clamp(-0.03, 0.03);
+        uniform.wakes[i] = [bend, duck.heave.abs().min(1.5), 0., 0.];
     }
     let [sky, sun, low] = sunlight(12.);
     let noon = Uniform {
@@ -590,7 +605,9 @@ impl Painter<'_> {
                     format!("reel_{}", cycle(time * 9., 4)),
                     [
                         lerp(0.5, 1.08, smooth(0., 0.5, since)),
-                        34. * (1. - smooth(1., 1.5, since)) + 4.,
+                        (34. + (line.pull[0] * 0.09 + time * 19.).sin() * 6.)
+                            * (1. - smooth(FIGHT + 0.5, LANDED, since))
+                            + 4.,
                     ],
                 ),
                 Phase::Show => return still("show_0".into()),
@@ -793,9 +810,19 @@ impl Painter<'_> {
                     let duck = &yard.ducks[i];
                     let [side, pose] = duck.picture();
                     let [x, y] = land::pool(duck.body.at);
-                    let bob = (self.sway * 1.7 + i as f32 * 2.).sin() * 0.7;
+                    // It rides the pond's small waves and rocks with its strokes.
+                    let clock = self.sway * 1.9 + i as f32 * 2.;
+                    let bob = (clock + x * 0.05).sin() * 0.8 - duck.heave;
+                    let turn = (clock * 0.8 + 1.).sin() * 0.035 + duck.turning * 0.05;
                     let name = format!("duck{}{side}_{pose}", duck.kind);
-                    self.put(&name, [x, y + bob]);
+                    let mirrored = Put {
+                        grow: [1., -0.55],
+                        lean: (self.sway * 2.6 + i as f32).sin() * 0.10,
+                        alpha: 0.20,
+                        ..PUT
+                    };
+                    self.put_with(&name, [x, y - bob * 0.5 + 2.], mirrored);
+                    self.put_with(&name, [x, y + bob], Put { turn, ..PUT });
                 }
                 Thing::Bucket => self.bucket(),
                 Thing::Lantern => {
@@ -909,18 +936,35 @@ impl Painter<'_> {
             }
             self.put_with(&name, bit.at, put);
         }
-        if game.line.on && game.line.phase == Phase::Reel && game.line.since > 0.55 {
-            self.put_with(
-                &format!("fish{}", game.line.fish),
-                self.line_end([0.; 2]),
-                Put {
-                    grow: [fish_length(game.line.size) / 130.; 2],
-                    turn: -1.2 + (game.time * 20.).sin() * 0.25,
-                    pivot: [59., 0.],
-                    ..PUT
-                },
-            );
+        let line = &game.line;
+        if !line.on || line.phase != Phase::Reel {
+            return;
         }
+        let name = format!("fish{}", line.fish);
+        let grow = fish_length(line.size) / 130.;
+        let put = if line.since > FIGHT {
+            Put {
+                grow: [grow; 2],
+                turn: -1.2 + (game.time * 20.).sin() * 0.25,
+                pivot: [59., 0.],
+                ..PUT
+            }
+        } else if line.leap < LEAP {
+            // Out of the water head first, back in the same way.
+            let q = line.leap / LEAP;
+            let steep = 0.9 * (q * PI).cos() + (game.time * 34.).sin() * 0.16;
+            let left = line.side < 0.;
+            Put {
+                grow: [if left { -grow } else { grow }, grow],
+                turn: if left { steep } else { -steep },
+                alpha: smooth(0., 0.12, q) * (1. - smooth(0.86, 1., q)),
+                pivot: [59., 0.],
+                ..PUT
+            }
+        } else {
+            return;
+        };
+        self.put_with(&name, self.line_end([0.; 2]), put);
     }
 
     // ---------- Light and smoke ----------
@@ -1123,7 +1167,7 @@ impl Painter<'_> {
     fn line_end(&self, tip: Point) -> Point {
         let game = self.game;
         let line = &game.line;
-        let [x, y] = line.float;
+        let [x, y] = game.hook_at();
         match line.phase {
             Phase::Cast if line.since < 0.72 => [tip[0], tip[1] + 16.],
             Phase::Cast => {
@@ -1135,11 +1179,12 @@ impl Painter<'_> {
             }
             Phase::Bite => [x, y + 5. + (game.time * 20.).sin() * 4.],
             Phase::Reel => {
-                let q = smooth(0.55, 1.5, line.since);
+                let q = smooth(FIGHT, LANDED, line.since);
                 let man = land::lift(game.man.at, 0.);
+                let jump = (line.leap / LEAP).min(1.);
                 [
-                    lerp(x + game.reel_wiggle(), man[0] - 34., q),
-                    lerp(y, man[1] - 62., q) - (q * PI).sin() * 96.,
+                    lerp(x, man[0] - 34., q),
+                    lerp(y, man[1] - 62., q) - (q * PI).sin() * 96. - (jump * PI).sin() * 34.,
                 ]
             }
             Phase::Wait | Phase::Show => [x, y + (game.time * 1.8).sin() * 1.6],
@@ -1184,7 +1229,7 @@ impl Painter<'_> {
         let water = if line.phase == Phase::Cast {
             by + 9.
         } else {
-            line.float[1] + 3.
+            self.game.hook_at()[1] + 3.
         };
         let white = [self.dim(0xffffff, 1.), self.dim(0xb9c3cc, 1.)];
         let red = [self.dim(0xff8f77, 1.), self.dim(0xb32a20, 1.)];
@@ -1204,7 +1249,11 @@ impl Painter<'_> {
         for bit in &self.game.bits {
             let alpha = (bit.life * 3.).clamp(0., 1.);
             let (radius, color) = match bit.kind {
-                BitKind::Drop => ([1.7, 2.5], self.dim(0xe9fbff, alpha * 0.9)),
+                // The turn of a drop, which is round, is its size instead.
+                BitKind::Drop => (
+                    [1.7, 2.5].map(|v| v * bit.turn),
+                    self.dim(0xe9fbff, alpha * 0.9),
+                ),
                 BitKind::Pellet => ([1.7, 2.5], self.dim(0x7a4a26, alpha)),
                 BitKind::Leaf => ([6., 2.2], self.dim(0x86a850, alpha)),
                 _ => continue,
@@ -1535,7 +1584,7 @@ mod tests {
         for side in 0..8 {
             for kind in 0..2 {
                 add(&format!("hen{kind}{side}_"), 5);
-                add(&format!("duck{kind}{side}_"), 3);
+                add(&format!("duck{kind}{side}_"), 4);
             }
         }
         for (stem, count) in [

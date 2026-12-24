@@ -235,6 +235,16 @@ pub struct Angling {
     /// Seconds into the phase.
     pub since: f32,
     pub float: Point,
+    /// How far the fish has pulled the float from its place, and where it is running to.
+    pub pull: Point,
+    run: Point,
+    /// Seconds before it turns, and the side it runs to: 1 or -1.
+    turns: f32,
+    pub side: f32,
+    /// Seconds since it last jumped out of the water.
+    pub leap: f32,
+    /// Seconds before the float sends out its next ring.
+    ripple: f32,
     /// Seconds of waiting before the next bite.
     pub bite: f32,
     pub fish: usize,
@@ -285,6 +295,11 @@ pub const PUFF_LIFE: f32 = 4.5;
 /// Seconds after which the scene's clock starts over, to stay precise.
 const TIME_LOOP: f32 = 4. * 3600.;
 pub const RINGS: usize = 12;
+/// Seconds a hooked fish fights in the water, and until it hangs from the rod on the pier.
+pub const FIGHT: f32 = 2.6;
+pub const LANDED: f32 = 3.6;
+/// Seconds a jump of the hooked fish takes.
+pub const LEAP: f32 = 0.5;
 
 #[derive(Clone, Copy, Default)]
 pub struct Swimmer {
@@ -748,13 +763,13 @@ impl Game {
                 at,
                 speed: [self.between(-60., 60.) * k, self.between(-150., -60.) * k],
                 pull: 420.,
-                life: self.between(0.4, 0.7),
-                turn: 0.,
+                life: self.between(0.4, 0.7) * k.max(1.),
+                turn: self.between(0.6, 1.5),
                 floor: None,
             };
             self.bits.push(bit);
         }
-        self.ring(at, 1.3 * k);
+        self.ring(at, 1.3 * k.min(1.));
     }
     fn ring(&mut self, at: Point, strength: f32) {
         self.rings.push(Ring {
@@ -768,12 +783,16 @@ impl Game {
 
     fn cast(&mut self, float: Point) {
         self.line.float = float;
+        self.line.pull = [0.; 2];
         self.line.bite = self.between(3.5, 8.);
         self.phase(Phase::Cast);
     }
     fn phase(&mut self, phase: Phase) {
         self.line.phase = phase;
         self.line.since = 0.;
+        self.line.turns = 0.;
+        self.line.ripple = 0.;
+        self.line.leap = LEAP;
     }
     /// Which fish is on the hook. A quick pull doubles the chance of the rare ones.
     fn roll(&mut self, quick: bool) -> usize {
@@ -806,7 +825,7 @@ impl Game {
         let [small, large] = FISH[self.line.fish].size;
         self.line.size = lerp(small, large, self.unit().powf(1.6)).round() as u32;
         self.phase(Phase::Reel);
-        self.splash(self.line.float, 16, 1.);
+        self.splash(self.hook_at(), 26, 1.6);
         self.cues.push(Cue::Splash);
     }
     fn fish(&mut self, dt: f32) {
@@ -825,10 +844,13 @@ impl Game {
                 self.phase(Phase::Bite);
                 self.ring(self.line.float, 1.);
             }
+            Phase::Wait => {
+                self.line.pull = self.line.pull.map(|v| v * (1. - dt * 4.).max(0.));
+                self.lap(dt, 0.7, 0.32);
+            }
             Phase::Bite => {
-                if self.chance(dt * 5.) {
-                    self.ring(self.line.float, 0.8);
-                }
+                self.tug(dt, false);
+                self.lap(dt, 0.3, 0.5);
                 if since > 2.6 {
                     if self.chance(0.5) {
                         self.hook(false);
@@ -840,18 +862,17 @@ impl Game {
                     }
                 }
             }
-            Phase::Reel if since > 1.5 => {
+            Phase::Reel if since > LANDED => {
                 self.phase(Phase::Show);
                 let caught = &mut self.progress.caught[self.line.fish];
                 self.line.fresh = caught.count == 0;
                 caught.add(self.line.size);
                 self.unsaved = true;
             }
-            Phase::Reel if since < 0.6 => {
-                if self.chance(dt * 9.) {
-                    let [x, y] = self.line.float;
-                    self.ring([x + self.reel_wiggle(), y], 0.8);
-                }
+            Phase::Reel if since < FIGHT => self.tug(dt, true),
+            Phase::Reel if before < FIGHT => {
+                self.splash(self.hook_at(), 30, 1.8);
+                self.cues.push(Cue::Splash);
             }
             // Between two fish he looks after the island.
             Phase::Show if since > 3.2 => match self.chore() {
@@ -861,9 +882,58 @@ impl Game {
             _ => {}
         }
     }
-    /// How far the hooked fish pulls the line sideways.
-    pub fn reel_wiggle(&self) -> f32 {
-        (self.time * 15.).sin() * (1. - smooth(0.4, 0.6, self.line.since)) * 14.
+    /// Where the line meets the water.
+    pub fn hook_at(&self) -> Point {
+        [0, 1].map(|k| self.line.float[k] + self.line.pull[k])
+    }
+    /// The float bobs and sends out small rings, one every `every` seconds.
+    fn lap(&mut self, dt: f32, every: f32, strength: f32) {
+        self.line.ripple -= dt;
+        if self.line.ripple < 0. {
+            self.line.ripple = every;
+            self.ring(self.hook_at(), strength);
+        }
+    }
+    /// The fish runs from side to side with the line, nibbling at first and thrashing once hooked.
+    fn tug(&mut self, dt: f32, hooked: bool) {
+        self.line.leap += dt;
+        self.line.turns -= dt;
+        if self.line.turns < 0. {
+            let [x, y] = self.line.float;
+            let (dx, dy) = (x - PIER.end[0], y - PIER.end[1]);
+            let far = dx.hypot(dy).max(1.);
+            let away = [dx / far, dy / far];
+            self.line.side = if self.line.side > 0. { -1. } else { 1. };
+            let (out, across);
+            if hooked {
+                // Every run ends a little closer to the pier.
+                let tired = self.line.since / FIGHT;
+                out = self.between(8., 26.) - tired * 44.;
+                across = self.between(30., 48.) * self.line.side;
+                self.line.turns = self.between(0.5, 0.75);
+                self.line.leap = 0.;
+                self.splash(self.hook_at(), 26, 1.7);
+                self.cues.push(Cue::Splash);
+            } else {
+                out = self.between(8., 20.);
+                across = self.between(5., 14.) * self.line.side;
+                self.line.turns = self.between(0.3, 0.5);
+                self.splash(self.hook_at(), 4, 0.5);
+            }
+            // Left and right as it is seen, and a little nearer or farther.
+            let deep = self.between(-14., 14.);
+            self.line.run = [away[0] * out + across, (away[1] * out + deep) * KZ];
+        }
+        let quick = (dt * if hooked { 5. } else { 9. }).min(1.);
+        for k in 0..2 {
+            self.line.pull[k] += (self.line.run[k] - self.line.pull[k]) * quick;
+        }
+        if hooked && self.chance(dt * 7.) {
+            let [x, y] = self.hook_at();
+            let at = [x + self.between(-16., 16.), y + self.between(-7., 7.)];
+            let strength = self.between(0.8, 1.5);
+            self.splash(at, 8, strength);
+        }
     }
 
     // ---------- The mouse ----------
@@ -1058,6 +1128,9 @@ impl Game {
         self.swim_pond(dt);
         self.swim_sea(dt);
         self.yard.update(dt, self.stays_home());
+        for (at, strength) in std::mem::take(&mut self.yard.splashes) {
+            self.ring(land::pool(at), strength);
+        }
         self.fly(dt);
         if self.board.is_some() && self.idle > BOARD_TIME {
             self.close_board();
@@ -1125,7 +1198,7 @@ impl Game {
                     speed: [self.between(6., 26.), self.between(-24., 6.)],
                     pull: 300.,
                     life: 0.42,
-                    turn: 0.,
+                    turn: 1.,
                     floor: None,
                 };
                 self.bits.push(bit);
@@ -1227,9 +1300,11 @@ impl Game {
         let tempted = self.line.on
             && match self.line.phase {
                 Phase::Wait => self.line.bite - self.line.since < 2.4,
-                Phase::Bite => true,
                 _ => false,
             };
+        let caught = self.line.on
+            && (self.line.phase == Phase::Bite
+                || self.line.phase == Phase::Reel && self.line.since < FIGHT);
         for i in 0..self.shoal.len() {
             let mut fish = self.shoal[i];
             fish.next -= dt;
@@ -1238,9 +1313,23 @@ impl Game {
                 fish.want = fish.heading + self.between(-1.3, 1.3);
             }
             let [x, y] = fish.at;
-            if i == 0 && tempted {
-                fish.want = (float[1] + 8. - y).atan2(float[0] - x);
-                let speed = ((float[0] - x).hypot(float[1] - y) * 1.6).min(110.);
+            if i == 0 && caught {
+                // It heads where it runs, its mouth at the hook and its tail beating.
+                let ([hx, hy], [rx, ry]) = (self.hook_at(), self.line.run);
+                let [px, py] = self.line.pull;
+                if (rx - px).hypot(ry - py) > 4. {
+                    fish.want = ((ry - py) / KZ).atan2(rx - px);
+                }
+                fish.heading += angle(fish.want - fish.heading) * (dt * 9.).min(1.);
+                let (sin, cos) = (fish.heading + (self.time * 17.).sin() * 0.22).sin_cos();
+                let mouth = 27. * fish.size;
+                let to = [hx - cos * mouth, hy - sin * mouth * KZ];
+                fish.at = [0, 1].map(|k| lerp(fish.at[k], to[k], (dt * 14.).min(1.)));
+            } else if i == 0 && tempted {
+                // It comes up to the bait and stops in front of it.
+                let (dx, dy) = (float[0] - x, float[1] - y);
+                fish.want = (dy / 0.7).atan2(dx);
+                let speed = ((dx.hypot(dy) - 30. * fish.size) * 1.6).clamp(0., 110.);
                 fish.swim(dt, 5., speed, 0.7);
             } else {
                 if !(360. ..).contains(&x)
@@ -1406,6 +1495,42 @@ mod tests {
         assert_eq!(game.progress.goods[0], PLANT_SPOTS.len() as u32);
         assert_eq!(game.progress.beds[0].stage, 0);
         assert!(game.unsaved);
+    }
+    #[test]
+    fn a_hooked_fish_pulls_the_line_about_and_never_circles_the_float() {
+        let mut game = game(DAY);
+        game.line.on = true;
+        game.cast([560., 640.]);
+        let (mut sides, mut drops, mut leaps) = ([0f32; 2], 0, 0);
+        let mut phases = Vec::new();
+        for _ in 0..30 * 40 {
+            let (heading, leap) = (game.shoal[0].heading, game.line.leap);
+            game.fish(1. / 30.);
+            game.swim_sea(1. / 30.);
+            game.fly(1. / 30.);
+            game.time += 1. / 30.;
+            if phases.last() != Some(&game.line.phase) {
+                phases.push(game.line.phase);
+            }
+            match game.line.phase {
+                Phase::Reel if game.line.since < FIGHT => {
+                    let pull = game.line.pull;
+                    assert!(pull[0].hypot(pull[1]) < 90., "{pull:?}");
+                    sides = [sides[0].min(pull[0]), sides[1].max(pull[0])];
+                    drops = drops.max(game.bits.len());
+                    leaps += usize::from(game.line.leap < leap);
+                }
+                Phase::Show => break,
+                Phase::Wait if game.line.bite - game.line.since < 0.4 => {
+                    // In front of the bait it holds still.
+                    assert!(angle(game.shoal[0].heading - heading).abs() < 0.2);
+                }
+                _ => {}
+            }
+        }
+        assert!(phases.ends_with(&[Phase::Bite, Phase::Reel, Phase::Show]));
+        assert!(sides[0] < -15. && sides[1] > 15., "{sides:?}");
+        assert!(drops > 20 && leaps >= 3, "{drops} drops, {leaps} leaps");
     }
     #[test]
     fn left_alone_he_tends_the_island_and_then_goes_fishing() {
