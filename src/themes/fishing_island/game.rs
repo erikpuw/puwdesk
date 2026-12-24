@@ -2,6 +2,7 @@
 
 use super::{
     atlas,
+    crabs::Crabs,
     data::{COCONUT, CROPS, FISH, GOODS, Name, POND_FISH, POND_KINDS, Rarity, TREE_GOODS, say},
     route::Walk,
     save::{Catch, Progress},
@@ -351,6 +352,7 @@ pub struct Game {
     pub school: [Swimmer; 6],
     pub shoal: [Swimmer; 8],
     pub yard: Yard,
+    pub crabs: Crabs,
     pub bits: Vec<Bit>,
     pub rings: Vec<Ring>,
     pub tags: Vec<Tag>,
@@ -392,6 +394,7 @@ impl Game {
             school: Default::default(),
             shoal: Default::default(),
             yard: Yard::new(seed.rotate_left(9)),
+            crabs: Crabs::new(seed.rotate_left(17)),
             bits: Vec::new(),
             rings: Vec::new(),
             tags: Vec::new(),
@@ -456,6 +459,11 @@ impl Game {
         let [wind, rain, storm] = self.weather.levels(self.time);
         let flash = self.weather.flash(self.time, self.reduced_motion);
         [wind, rain, storm, flash]
+    }
+    /// It rains or storms.
+    fn is_wet(&self) -> bool {
+        let [_, rain, storm] = self.weather.levels(self.time);
+        rain.max(storm) > 0.3
     }
     /// At night and in a storm he keeps to the house; rain alone does not stop him.
     fn stays_home(&self) -> bool {
@@ -1129,7 +1137,11 @@ impl Game {
         }
         self.swim_pond(dt);
         self.swim_sea(dt);
-        self.yard.update(dt, self.stays_home());
+        let man = (!self.man.inside).then_some(self.man.at);
+        let resting = self.stays_home();
+        let hiding = self.is_home_time() || self.is_wet();
+        self.crabs.update(dt, resting, man);
+        self.yard.update(dt, resting, hiding, man, &mut self.walk);
         for (at, strength) in std::mem::take(&mut self.yard.splashes) {
             self.ring(land::pool(at), strength);
         }

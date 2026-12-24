@@ -1,6 +1,7 @@
 //! "Câu cá": an old man, his pier, his garden and his pond on an island.
 
 pub mod atlas;
+mod crabs;
 pub mod data;
 pub mod game;
 pub mod maps;

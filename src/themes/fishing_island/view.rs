@@ -277,7 +277,8 @@ enum Thing {
     Board(Board),
     Reed(usize),
     Bamboo(usize),
-    Hen(usize),
+    Animal(usize),
+    Crab(usize),
     Duck(usize),
     Bucket,
     Lantern,
@@ -670,8 +671,12 @@ impl Painter<'_> {
         for (i, at) in BAMBOO.iter().enumerate() {
             self.put(&format!("bambooShadow{i}"), land::foot(*at));
         }
-        for hen in &game.yard.hens {
-            self.put(&format!("henShadow{}", hen.kind), land::foot(hen.body.at));
+        for animal in game.yard.herd.iter().filter(|a| !a.on_porch()) {
+            self.put(&animal.names()[1], land::foot(animal.body.at));
+        }
+        for crab in &game.crabs.all {
+            let alpha = crab.visible();
+            self.put_with("crabShadow", land::foot(crab.body.at), Put { alpha, ..PUT });
         }
         let beds = BEDS.map(land::foot);
         for at in beds {
@@ -738,7 +743,17 @@ impl Painter<'_> {
         );
         let row = |bird: &Bird| bird.body.at[1];
         let yard = &game.yard;
-        things.extend((yard.hens.iter().enumerate()).map(|(i, b)| (row(b), Thing::Hen(i))));
+        things.extend((yard.herd.iter().enumerate()).map(|(i, b)| {
+            let y = if b.on_porch() {
+                row(b).max(house + 1.)
+            } else {
+                row(b)
+            };
+            (y, Thing::Animal(i))
+        }));
+        things.extend(
+            (game.crabs.all.iter().enumerate()).map(|(i, c)| (c.body.at[1], Thing::Crab(i))),
+        );
         things.extend((yard.ducks.iter().enumerate()).map(|(i, b)| (row(b), Thing::Duck(i))));
         if !game.man.inside {
             let [x, y] = game.man.at;
@@ -800,11 +815,19 @@ impl Painter<'_> {
                     let put = Put { lean, ..PUT };
                     self.put_with(&format!("bamboo{i}"), land::foot(BAMBOO[i]), put);
                 }
-                Thing::Hen(i) => {
-                    let hen = &yard.hens[i];
-                    let [side, pose] = hen.picture();
-                    let name = format!("hen{}{side}_{pose}", hen.kind);
-                    self.put(&name, land::foot(hen.body.at));
+                Thing::Animal(i) => {
+                    let animal = &yard.herd[i];
+                    let ([name, shadow], at) = (animal.names(), land::lift(animal.body.at, 0.));
+                    if animal.on_porch() {
+                        self.put(&shadow, at); // The boards would hide it below.
+                    }
+                    self.put(&name, at);
+                }
+                Thing::Crab(i) => {
+                    let crab = &game.crabs.all[i];
+                    let ([side, pose], alpha) = (crab.picture(), crab.visible());
+                    let name = format!("crab{side}_{pose}");
+                    self.put_with(&name, land::foot(crab.body.at), Put { alpha, ..PUT });
                 }
                 Thing::Duck(i) => {
                     let duck = &yard.ducks[i];
@@ -1565,7 +1588,7 @@ mod tests {
         let mut names: Vec<String> =
             "pondShadow pond deck pierShadow pier houseShadow fenceShadow \
             boardShadow_fish boardShadow_crop bedShadow bed bedWet house fence bucket lantern nut \
-            door_front door_eave nap_0"
+            door_front door_eave crabShadow nap_0"
                 .split_whitespace()
                 .map(|n| if n == "nap_0" { "act_nap_0" } else { n }.into())
                 .collect();
@@ -1582,6 +1605,10 @@ mod tests {
         add("bambooShadow", BAMBOO.len());
         add("henShadow", 2);
         for side in 0..8 {
+            add(&format!("crab{side}_"), 3);
+            for pet in ["dog", "cat"] {
+                add(&format!("{pet}{side}_"), 7);
+            }
             for kind in 0..2 {
                 add(&format!("hen{kind}{side}_"), 5);
                 add(&format!("duck{kind}{side}_"), 4);
@@ -1607,6 +1634,9 @@ mod tests {
         for side in 0..8 {
             add(&format!("act_walk{side}_"), 8);
             add(&format!("act_idle{side}_"), 1);
+        }
+        for (side, pose) in (0..8).flat_map(|side| [0, 5, 6].map(|pose| (side, pose))) {
+            names.extend(["dog", "cat"].map(|pet| format!("{pet}Shadow{side}_{pose}")));
         }
         for kind in 0..CROPS {
             for stage in 1..=3 {

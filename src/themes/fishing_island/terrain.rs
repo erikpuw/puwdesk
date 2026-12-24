@@ -534,8 +534,11 @@ pub fn is_free(x: f32, y: f32) -> bool {
     if ground.shore < 34. || (!way && ground.step > 0.03 && ground.step < 0.985) {
         return false;
     }
-    let blocked = BEDS
-        .iter()
+    !is_blocked(x, y)
+}
+/// Something stands on this ground point: a bed, a trunk, a rock, a board or the fence.
+pub fn is_blocked(x: f32, y: f32) -> bool {
+    BEDS.iter()
         .any(|b| (x - b[0]).abs() < BED[0] + 13. && (y - b[1]).abs() < BED[1] + 12.)
         || TREES.iter().any(|t| near(x, y, *t, 24., 15.))
         || PALMS.iter().any(|p| near(x, y, p.at, 24., 15.))
@@ -545,8 +548,7 @@ pub fn is_free(x: f32, y: f32) -> bool {
             .any(|[rx, ry, r]| near(x, y, [*rx, *ry], r + 11., (r + 11.) * KZ))
         || near(x, y, FISH_BOARD, 50., 15.)
         || near(x, y, [CROP_BOARD[0], CROP_BOARD[1] + 8.], 50., 24.)
-        || (x > FENCE_X - 12. && (y - FENCE_Y).abs() < 11.);
-    !blocked
+        || (x > FENCE_X - 12. && (y - FENCE_Y).abs() < 11.)
 }
 
 pub fn is_near(p: Point, middle: Point, rx: f32, ry: f32) -> bool {

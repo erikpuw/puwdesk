@@ -62,6 +62,8 @@ By day the old man looks after the island himself. He picks and sows the vegetab
 
 Five kinds of fruit tree grow here: mango, orange, rose apple, pomelo and star apple. Bamboo stands behind the house, chickens scratch about on the lawn and ducks swim in the pond. The birds settle down at night and during storms.
 
+A dog and a cat wander around the yard. When it gets dark or starts to rain, they run to the porch and stay there until it is light and dry. Crabs climb out of the sea, scuttle over the sand and go back in. Chickens, dog and cat step aside when the old man walks past.
+
 The island follows your clock. In the evening he goes home and smoke rises from the chimney while he cooks. At night he sleeps, and clicking won't wake him. He works through rain but stays indoors during a storm.
 
 The Time and Weather lists next to Fishing Island keep one time of day or one kind of weather. Plants still grow by the real clock.

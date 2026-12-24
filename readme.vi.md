@@ -62,6 +62,8 @@ Ban ngày ông lão tự lo việc trên đảo: hái rồi gieo lại luống r
 
 Trên đảo có năm loại cây ăn quả: xoài, cam, mận, bưởi và vú sữa. Sau nhà có mấy bụi tre, gà kiếm ăn trên bãi cỏ, vịt bơi trong ao. Đêm xuống hay lúc có bão thì gà vịt nằm nghỉ.
 
+Quanh sân có một con chó và một con mèo đi dạo. Trời tối hay đổ mưa là chúng chạy về hiên nhà núp, sáng và tạnh mới ra. Cua từ biển bò lên bãi cát một lúc rồi lại xuống nước. Ông lão đi ngang thì gà, chó, mèo tự né sang bên.
+
 Đảo chạy theo giờ máy. Buổi tối ông về nhà, ống khói có khói nấu cơm. Đêm ông ngủ, bấm cũng không dậy. Trời mưa ông vẫn làm, có bão thì ông trú trong nhà.
 
 Muốn giữ một buổi trong ngày hay một kiểu thời tiết, chọn ở ô Thời gian và Thời tiết cạnh Câu cá. Cây vẫn lớn theo giờ thật.
