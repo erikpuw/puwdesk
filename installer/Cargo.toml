@@ -1,6 +1,6 @@
 [package]
 name = "puwdesk_setup"
-version = "1.0.2"
+version = "1.0.3"
 edition = "2024"
 rust-version = "1.95"
 description = "puwdesk Setup: installer & uninstaller for Windows"
