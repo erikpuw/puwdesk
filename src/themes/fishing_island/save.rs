@@ -1,7 +1,7 @@
 //! What has been caught and grown, kept in a file of its own beside the settings.
 
 use super::{
-    data::{COCONUT, CROPS, FISH, GOODS, POND_KINDS, TREE_KINDS},
+    data::{CROPS, FISH, GOODS, POND_KINDS, TREE_KINDS},
     game::{FULL_TREE, Plot, RIPE},
     terrain::{BEDS, TREES},
 };
@@ -56,7 +56,16 @@ impl Default for Progress {
             beds: beds
                 .map(|[kind, stage]| Plot::new(kind, stage as u8))
                 .into(),
-            trees: vec![ripe(0), ripe(1), Tree::default()],
+            trees: vec![
+                ripe(0),
+                ripe(1),
+                Tree {
+                    plot: Plot::new(2, 0),
+                    fruit: 0.,
+                },
+                ripe(3),
+                ripe(4),
+            ],
             pond: Plot::new(0, 2),
             saved_at: None,
         }
@@ -87,6 +96,8 @@ impl Progress {
     }
     /// Files from before a fish or a crop was added are shorter; anything else odd is damage.
     fn checked(mut self) -> Option<Self> {
+        const OLD_TREES: usize = 3;
+        const COUNT: usize = TREES.len();
         let good = |plot: &Plot, kinds: usize| {
             plot.kind < kinds
                 && plot.stage <= RIPE
@@ -96,14 +107,20 @@ impl Progress {
         let sound = self.caught.len() <= FISH.len()
             && self.goods.len() <= GOODS.len()
             && self.beds.len() == BEDS.len()
-            && self.trees.len() == TREES.len()
+            && matches!(self.trees.len(), OLD_TREES | COUNT)
             && self.beds.iter().all(|bed| good(bed, CROPS))
             && self.trees.iter().all(|tree| {
                 good(&tree.plot, TREE_KINDS) && (0. ..=FULL_TREE).contains(&tree.fruit)
             })
             && good(&self.pond, POND_KINDS);
+        if self.trees.len() == OLD_TREES {
+            // The third was a second mango until every kind got a place of its own.
+            self.trees[2].plot.kind = 2;
+            self.trees
+                .extend_from_slice(&Self::default().trees[OLD_TREES..]);
+        }
         self.caught.resize(FISH.len(), Catch::default());
-        self.goods.resize(COCONUT + 1, 0);
+        self.goods.resize(GOODS.len(), 0);
         sound.then_some(self)
     }
 }
@@ -111,6 +128,22 @@ impl Progress {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_island_from_before_the_new_trees_keeps_its_harvest() {
+        let mut old = Progress::default();
+        old.trees.truncate(3);
+        old.trees[2].plot = Plot::new(0, 2);
+        old.goods.truncate(8);
+        old.goods[7] = 4;
+        let new = old.checked().unwrap();
+        assert_eq!(new.goods[7..], [4, 0, 0, 0]);
+        let kinds: Vec<_> = new.trees.iter().map(|t| t.plot.kind).collect();
+        assert_eq!(kinds, [0, 1, 2, 3, 4]);
+        assert_eq!(
+            (new.trees[2].plot.stage, new.trees[4].plot.stage),
+            (2, RIPE)
+        );
+    }
     #[test]
     fn progress_survives_a_restart_and_damage_is_set_aside() {
         let folder = std::env::temp_dir().join(format!("puwdesk-island-{}", std::process::id()));

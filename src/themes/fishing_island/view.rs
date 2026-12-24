@@ -7,9 +7,10 @@ use super::{
     frame,
     game::{Act, BitKind, Board, FULL_TREE, Game, Hit, Job, PUFF_LIFE, Phase, RINGS, TAG_LIFE},
     terrain::{
-        self as land, BED, BEDS, BUCKET, FENCE_Y, FRUIT_SPOTS, H, HOUSE, KY, KZ, LAMP_OUT, LAMP_UP,
-        LAND_RECT, PALMS, PIER, POND, Point, SHORE_RECT, TREES, W, lerp, smooth,
+        self as land, BAMBOO, BED, BEDS, BUCKET, FENCE_Y, FRUIT_SPOTS, H, HOUSE, KY, KZ, LAMP_OUT,
+        LAMP_UP, LAND_RECT, PALMS, PIER, POND, Point, SHORE_RECT, TREES, W, lerp, smooth,
     },
+    yard::Bird,
 };
 use crate::{i18n::Language, themes::random_unit};
 use std::f32::consts::{FRAC_PI_4, PI, TAU};
@@ -268,6 +269,9 @@ enum Thing {
     Fence,
     Board(Board),
     Reed(usize),
+    Bamboo(usize),
+    Hen(usize),
+    Duck(usize),
     Bucket,
     Lantern,
     Man,
@@ -646,6 +650,12 @@ impl Painter<'_> {
             let name = game.tree_picture(i).replace("tree", "treeShadow");
             self.put(&name, land::foot(*tree));
         }
+        for (i, at) in BAMBOO.iter().enumerate() {
+            self.put(&format!("bambooShadow{i}"), land::foot(*at));
+        }
+        for hen in &game.yard.hens {
+            self.put(&format!("henShadow{}", hen.kind), land::foot(hen.body.at));
+        }
         let beds = BEDS.map(land::foot);
         for at in beds {
             self.put("bedShadow", at);
@@ -703,6 +713,16 @@ impl Painter<'_> {
                 .enumerate()
                 .map(|(i, r)| (r[1], Thing::Reed(i))),
         );
+        things.extend(
+            BAMBOO
+                .iter()
+                .enumerate()
+                .map(|(i, b)| (b[1], Thing::Bamboo(i))),
+        );
+        let row = |bird: &Bird| bird.body.at[1];
+        let yard = &game.yard;
+        things.extend((yard.hens.iter().enumerate()).map(|(i, b)| (row(b), Thing::Hen(i))));
+        things.extend((yard.ducks.iter().enumerate()).map(|(i, b)| (row(b), Thing::Duck(i))));
         if !game.man.inside {
             let [x, y] = game.man.at;
             let [u, v] = land::house_local(x, y);
@@ -758,6 +778,25 @@ impl Painter<'_> {
                     let name = ["reed0", "reed1", "reed2"][i];
                     self.put_with(name, land::pool(reeds[i]), Put { lean, ..PUT });
                 }
+                Thing::Bamboo(i) => {
+                    let lean = self.wind(i + 14) * 1.5;
+                    let put = Put { lean, ..PUT };
+                    self.put_with(&format!("bamboo{i}"), land::foot(BAMBOO[i]), put);
+                }
+                Thing::Hen(i) => {
+                    let hen = &yard.hens[i];
+                    let [side, pose] = hen.picture();
+                    let name = format!("hen{}{side}_{pose}", hen.kind);
+                    self.put(&name, land::foot(hen.body.at));
+                }
+                Thing::Duck(i) => {
+                    let duck = &yard.ducks[i];
+                    let [side, pose] = duck.picture();
+                    let [x, y] = land::pool(duck.body.at);
+                    let bob = (self.sway * 1.7 + i as f32 * 2.).sin() * 0.7;
+                    let name = format!("duck{}{side}_{pose}", duck.kind);
+                    self.put(&name, [x, y + bob]);
+                }
                 Thing::Bucket => self.bucket(),
                 Thing::Lantern => {
                     let [x, y] = PIER.lantern;
@@ -780,11 +819,12 @@ impl Painter<'_> {
         if tree.plot.stage < 3 {
             return;
         }
+        let fruit = format!("fruit{}", tree.plot.kind);
         for (j, [x, y]) in FRUIT_SPOTS.into_iter().enumerate() {
             let size = (tree.fruit.min(FULL_TREE) - j as f32).clamp(0., 1.);
             if size > 0.12 {
                 self.put_with(
-                    ["fruit0", "fruit1"][tree.plot.kind],
+                    &fruit,
                     [at[0] + x - y * lean, at[1] + y],
                     Put {
                         grow: [size; 2],
@@ -1464,7 +1504,7 @@ const _: () = assert!(size_of::<Uniform>().is_multiple_of(16) && size_of::<Quad>
 #[cfg(test)]
 mod tests {
     use super::super::{
-        data::{COCONUT, CROPS},
+        data::{CROPS, TREE_KINDS},
         game::Now,
         save::Progress,
     };
@@ -1486,9 +1526,18 @@ mod tests {
         add("fish", FISH.len());
         add("good", GOODS.len());
         add("item", CROPS);
-        add("fruit", COCONUT - CROPS);
+        add("fruit", TREE_KINDS);
         add("reed", 3);
         add("palmShadow", 2);
+        add("bamboo", BAMBOO.len());
+        add("bambooShadow", BAMBOO.len());
+        add("henShadow", 2);
+        for side in 0..8 {
+            for kind in 0..2 {
+                add(&format!("hen{kind}{side}_"), 5);
+                add(&format!("duck{kind}{side}_"), 3);
+            }
+        }
         for (stem, count) in [
             ("sit", 4),
             ("bite", 2),
@@ -1516,8 +1565,12 @@ mod tests {
                 names.push(format!("cropShadow{kind}{stage}"));
             }
         }
-        for tree in ["tree00", "tree03", "tree13", "treeShadow00", "treeShadow13"] {
-            names.push(tree.into());
+        names.extend(["tree00".into(), "treeShadow00".into()]);
+        for kind in 0..TREE_KINDS {
+            for stage in 1..=3 {
+                names.push(format!("tree{kind}{stage}"));
+                names.push(format!("treeShadow{kind}{stage}"));
+            }
         }
         names.extend((1..=4).map(|i| format!("door{i}")));
         let missing: Vec<_> = names

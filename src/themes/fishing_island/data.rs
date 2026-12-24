@@ -114,10 +114,11 @@ pub const POND_FISH: usize = 17;
 pub const POND_KINDS: usize = 3;
 
 pub const CROPS: usize = 5;
-/// Trees bear the goods after the vegetables: mango and orange.
-pub const TREE_KINDS: usize = 2;
-pub const COCONUT: usize = CROPS + TREE_KINDS;
-pub const GOODS: [Name; 8] = [
+/// What each kind of fruit tree bears, by place in `GOODS`.
+pub const TREE_GOODS: [usize; 5] = [5, 6, 8, 9, 10];
+pub const TREE_KINDS: usize = TREE_GOODS.len();
+pub const COCONUT: usize = 7;
+pub const GOODS: [Name; 11] = [
     ("cà rốt", "carrot"),
     ("cà chua", "tomato"),
     ("bắp cải", "cabbage"),
@@ -126,4 +127,7 @@ pub const GOODS: [Name; 8] = [
     ("xoài", "mango"),
     ("cam", "orange"),
     ("dừa", "coconut"),
+    ("mận", "rose apple"),
+    ("bưởi", "pomelo"),
+    ("vú sữa", "star apple"),
 ];

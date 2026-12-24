@@ -60,6 +60,8 @@ Music and Sounds are off until you turn them on there. Sounds follow the weather
 
 By day the old man looks after the island himself. He picks and sows the vegetable beds, shakes ripe fruit off the trees and tends the pond, then goes back to fishing. Click the pier, a bed, a tree or the pond and he does that first. If you would rather he only fished, turn off "Old man works on his own" under Theme. The two stalls on the beach open the fish board and the crop board, and puwdesk remembers what he has caught and picked.
 
+Five kinds of fruit tree grow here: mango, orange, rose apple, pomelo and star apple. Bamboo stands behind the house, chickens scratch about on the lawn and ducks swim in the pond. The birds settle down at night and during storms.
+
 The island follows your clock. In the evening he goes home and smoke rises from the chimney while he cooks. At night he sleeps, and clicking won't wake him. He works through rain but stays indoors during a storm.
 
 The Time and Weather lists next to Fishing Island keep one time of day or one kind of weather. Plants still grow by the real clock.

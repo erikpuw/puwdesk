@@ -58,7 +58,16 @@ pub const HOUSE: House = House {
     porch: 56.,
     wall: 122.,
 };
-pub const TREES: [Point; 3] = [[1664., 606.], [1778., 584.], [1884., 608.]];
+/// One tree of every kind, clear of the edges of the screen.
+pub const TREES: [Point; 5] = [
+    [1664., 606.],
+    [1778., 584.],
+    [1430., 532.],
+    [1216., 969.],
+    [1366., 411.],
+];
+/// Clumps of bamboo behind the house, clear of its roof.
+pub const BAMBOO: [Point; 3] = [[1862., 206.], [1776., 152.], [1470., 200.]];
 pub struct Palm {
     pub at: Point,
     pub height: f32,
@@ -530,6 +539,7 @@ pub fn is_free(x: f32, y: f32) -> bool {
         .any(|b| (x - b[0]).abs() < BED[0] + 13. && (y - b[1]).abs() < BED[1] + 12.)
         || TREES.iter().any(|t| near(x, y, *t, 24., 15.))
         || PALMS.iter().any(|p| near(x, y, p.at, 24., 15.))
+        || BAMBOO.iter().any(|b| near(x, y, *b, 32., 20.))
         || ROCKS
             .iter()
             .any(|[rx, ry, r]| near(x, y, [*rx, *ry], r + 11., (r + 11.) * KZ))

@@ -8,6 +8,7 @@ mod route;
 pub mod save;
 pub mod terrain;
 pub mod view;
+mod yard;
 
 use super::Touch;
 use crate::{

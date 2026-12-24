@@ -2,13 +2,14 @@
 
 use super::{
     atlas,
-    data::{COCONUT, CROPS, FISH, GOODS, Name, POND_FISH, POND_KINDS, Rarity, TREE_KINDS, say},
+    data::{COCONUT, CROPS, FISH, GOODS, Name, POND_FISH, POND_KINDS, Rarity, TREE_GOODS, say},
     route::Walk,
     save::{Catch, Progress},
     terrain::{
         self as land, BED, BEDS, CROP_BOARD, DECK, FISH_BOARD, FRUIT_SPOTS, HOUSE, KY, KZ, PALMS,
         PIER, PLANT_SPOTS, POND, Point, TREES, lerp, smooth,
     },
+    yard::Yard,
 };
 use crate::{audio::Cue, i18n::Language, mood::Sky, themes::weather::Weather};
 use std::f32::consts::{PI, TAU};
@@ -213,7 +214,7 @@ impl Man {
     }
 }
 /// The same angle between -PI and PI.
-fn angle(a: f32) -> f32 {
+pub fn angle(a: f32) -> f32 {
     (a + PI).rem_euclid(TAU) - PI
 }
 
@@ -289,13 +290,13 @@ pub const RINGS: usize = 12;
 pub struct Swimmer {
     pub at: Point,
     pub heading: f32,
-    want: f32,
-    next: f32,
+    pub want: f32,
+    pub next: f32,
     pub speed: f32,
     pub size: f32,
 }
 impl Swimmer {
-    fn swim(&mut self, dt: f32, eager: f32, speed: f32, squash: f32) {
+    pub fn swim(&mut self, dt: f32, eager: f32, speed: f32, squash: f32) {
         self.heading += angle(self.want - self.heading) * (dt * eager).min(1.);
         self.at[0] += self.heading.cos() * speed * dt;
         self.at[1] += self.heading.sin() * speed * dt * squash;
@@ -332,6 +333,7 @@ pub struct Game {
     food: f32,
     pub school: [Swimmer; 6],
     pub shoal: [Swimmer; 8],
+    pub yard: Yard,
     pub bits: Vec<Bit>,
     pub rings: Vec<Ring>,
     pub tags: Vec<Tag>,
@@ -372,6 +374,7 @@ impl Game {
             food: 0.,
             school: Default::default(),
             shoal: Default::default(),
+            yard: Yard::new(seed.rotate_left(9)),
             bits: Vec::new(),
             rings: Vec::new(),
             tags: Vec::new(),
@@ -597,7 +600,7 @@ impl Game {
             Act::PlantTree(i) => {
                 let plot = &mut self.progress.trees[i].plot;
                 *plot = Plot::new(plot.kind, 1);
-                let name = self.good(CROPS + self.progress.trees[i].plot.kind);
+                let name = self.good(TREE_GOODS[self.progress.trees[i].plot.kind]);
                 let text = match self.language {
                     Language::Vi => format!("Trồng cây {name}"),
                     Language::En => format!("Planted: {name} tree"),
@@ -606,7 +609,7 @@ impl Game {
             }
             Act::WaterTree(i) => {
                 self.progress.trees[i].plot.care = 1.;
-                let name = self.good(CROPS + self.progress.trees[i].plot.kind);
+                let name = self.good(TREE_GOODS[self.progress.trees[i].plot.kind]);
                 let text = match self.language {
                     Language::Vi => format!("Đã tưới cây {name}"),
                     Language::En => format!("Watered the {name} tree"),
@@ -695,7 +698,7 @@ impl Game {
             };
             self.bits.push(bit);
         }
-        self.earn(CROPS + kind, count as u32, [x, y - 130.]);
+        self.earn(TREE_GOODS[kind], count as u32, [x, y - 130.]);
     }
     fn empty_pond(&mut self) {
         let fish = POND_FISH + self.progress.pond.kind;
@@ -908,7 +911,7 @@ impl Game {
                 return Hit::Job(Job::Palm(i));
             }
         }
-        for i in [2, 0, 1] {
+        for i in [3, 0, 1, 2, 4] {
             let foot = land::foot(TREES[i]);
             if land::is_near(p, foot, 34., 20.) || atlas::covers(&self.tree_picture(i), foot, p) {
                 return Hit::Job(Job::Tree(i));
@@ -1054,6 +1057,7 @@ impl Game {
         }
         self.swim_pond(dt);
         self.swim_sea(dt);
+        self.yard.update(dt, self.stays_home());
         self.fly(dt);
         if self.board.is_some() && self.idle > BOARD_TIME {
             self.close_board();
@@ -1349,7 +1353,8 @@ fn raise([x, y]: Point, by: f32) -> Point {
     [x, y - by]
 }
 
-const _: () = assert!(COCONUT + 1 == GOODS.len() && CROPS + TREE_KINDS == COCONUT);
+const _: () = assert!(CROPS + TREE_GOODS.len() + 1 == GOODS.len());
+const _: () = assert!(TREES.len() == TREE_GOODS.len());
 const _: () = assert!(POND_FISH + POND_KINDS == FISH.len());
 
 #[cfg(test)]
@@ -1408,7 +1413,9 @@ mod tests {
         game.auto_work = true;
         play(&mut game, 240., DAY);
         assert!(game.progress.goods[..CROPS].iter().any(|n| *n > 0));
-        assert!(game.progress.goods[CROPS..COCONUT].iter().all(|n| *n > 0));
+        // Every kind but the one that still has to be planted.
+        let picked = TREE_GOODS.map(|good| game.progress.goods[good] > 0);
+        assert_eq!(picked, [true, true, false, true, true]);
         assert!(
             game.progress
                 .beds
