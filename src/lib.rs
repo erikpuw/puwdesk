@@ -6,6 +6,7 @@ pub mod mood;
 pub mod portable;
 pub mod run_state;
 pub mod settings;
+mod theme_cipher;
 pub mod theme_pack;
 pub mod themes;
 pub mod tray_event;

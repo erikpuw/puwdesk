@@ -1,15 +1,18 @@
 //! `.pdtheme` files: a theme's GPU-ready textures and compiled shaders, loaded at run time.
 //!
-//! Layout: `PDTHEME\0`, format version (u32 LE), then a gzip stream (its CRC guards the body)
-//! holding the theme id, textures with every mip level, and shader bytecode.
+//! Layout: `PDTHEME\0`, format version (u32 LE), nonce, tag, then an encrypted gzip stream (see
+//! `theme_cipher`) holding the theme id, textures with every mip level, and shader bytecode.
 //! Packs come from outside the executable, so `decode` checks every length and size.
 
+use crate::theme_cipher::{self as cipher, NONCE, TAG};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use std::io::{Read, Write};
 
 pub const MAGIC: &[u8; 8] = b"PDTHEME\0";
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const EXTENSION: &str = "pdtheme";
+/// Magic, version and nonce: readable, but guarded by the tag that follows them.
+const HEADER: usize = 12 + NONCE;
 const MAX_BODY: u64 = 512 << 20;
 const MAX_SIDE: u32 = 16384;
 const MAX_NAME: usize = 64;
@@ -49,6 +52,11 @@ impl Format {
         };
         self.row_pitch(width) * rows as usize
     }
+}
+
+/// Whether packs made by this build can be read only by apps with the author's key.
+pub fn has_private_key() -> bool {
+    cipher::has_private_key()
 }
 
 pub fn level_extent(size: u32, level: usize) -> u32 {
@@ -114,11 +122,17 @@ impl Pack {
             body.extend((shader.bytecode.len() as u32).to_le_bytes());
             body.extend(&shader.bytecode);
         }
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::best());
+        encoder.write_all(&body).map_err(|e| e.to_string())?;
+        let mut sealed = encoder.finish().map_err(|e| e.to_string())?;
+        let nonce = cipher::nonce()?;
         let mut out = Vec::from(&MAGIC[..]);
         out.extend(VERSION.to_le_bytes());
-        let mut encoder = GzEncoder::new(out, Compression::best());
-        encoder.write_all(&body).map_err(|e| e.to_string())?;
-        encoder.finish().map_err(|e| e.to_string())
+        out.extend(nonce);
+        let tag = cipher::seal(&mut sealed, &nonce, &out)?;
+        out.extend(tag);
+        out.extend(sealed);
+        Ok(out)
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
@@ -132,14 +146,26 @@ impl Pack {
                 "Theme file version {version} is not supported (this puwdesk reads version {VERSION})"
             ));
         }
+        let (header, rest) = bytes
+            .split_at_checked(HEADER)
+            .ok_or("Theme file is truncated")?;
+        let (tag, sealed) = rest
+            .split_first_chunk::<TAG>()
+            .ok_or("Theme file is truncated")?;
+        let nonce = header[12..].try_into().unwrap();
+        let mut packed = sealed.to_vec();
+        cipher::open(&mut packed, nonce, header, tag).map_err(|e| {
+            format!("Theme file is damaged or made for another build of puwdesk ({e})")
+        })?;
         let mut body = Vec::new();
-        GzDecoder::new(&bytes[12..])
+        GzDecoder::new(&packed[..])
             .take(MAX_BODY + 1)
             .read_to_end(&mut body)
             .map_err(|e| format!("Theme file is damaged: {e}"))?;
         if body.len() as u64 > MAX_BODY {
             return Err("Theme file is too large".into());
         }
+        drop(packed);
         let mut r = Reader(&body);
         let theme = r.name()?;
         let mut textures = Vec::new();

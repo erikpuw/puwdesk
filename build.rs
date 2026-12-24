@@ -2,6 +2,25 @@ fn main() {
     let root = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
     println!("cargo:rerun-if-changed=app.manifest");
     println!("cargo:rerun-if-changed=assets/icon.png");
+    println!("cargo:rerun-if-changed=private/theme.key");
+    // The key of the theme packs: 64 hex digits that never leave the author's machine. Without it
+    // the app builds and runs, but cannot read the released packs.
+    let key = match std::fs::read_to_string(root.join("private/theme.key")) {
+        Ok(text) => {
+            let text = text.trim();
+            assert!(
+                text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit()),
+                "private/theme.key must hold 64 hex digits"
+            );
+            (0..32)
+                .map(|i| u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).unwrap())
+                .collect()
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![0; 32],
+        Err(e) => panic!("Read private/theme.key: {e}"),
+    };
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    std::fs::write(out.join("theme.key"), key).expect("Write the theme key");
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         let source = image::open(root.join("assets/icon.png"))
             .expect("Decode application icon")
