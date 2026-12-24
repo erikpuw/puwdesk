@@ -117,7 +117,9 @@ const STYLE: u32 = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS
 const CLIENT: (i32, i32) = (660, 440);
 const NAV_WIDTH: i32 = 148;
 const FILE_TILE: (i32, i32) = (144, 81);
-const THEME_TILE: (i32, i32) = (224, 126);
+const THEME_TILE: (i32, i32) = (204, 115);
+/// Left, top, width and height of the full-width row holding Floating Garden and its own options.
+const GARDEN_CARD: (i32, i32, i32, i32) = (NAV_WIDTH + 20, 50, CLIENT.0 - NAV_WIDTH - 40, 165);
 const WIN_TILE: (i32, i32) = (160, 90);
 const TILE_BORDER: i32 = 3;
 const CAPTION: i32 = 24;
@@ -956,6 +958,9 @@ impl UiState {
             let width = CLIENT.0 - left - 20;
             let tile = |(w, h): (i32, i32)| (w + 2 * TILE_BORDER, h + 2 * TILE_BORDER + CAPTION);
             let theme = tile(THEME_TILE);
+            let (card_x, card_y, card_w, _) = GARDEN_CARD;
+            // The options sit right of the picture, centered on its height.
+            let options = 10 + theme.0 + 16;
             for (id, x, y, w, h) in [
                 (NAV[0].0, 8, 12, NAV_WIDTH - 16, 36),
                 (NAV[1].0, 8, 52, NAV_WIDTH - 16, 36),
@@ -971,9 +976,9 @@ impl UiState {
                 (ADD, left, 392, 130, 32),
                 (ADD_FOLDER, left + 138, 392, 150, 32),
                 (REMOVE, left + 296, 392, 160, 32),
-                (THEME, left - TILE_BORDER, 50, theme.0, theme.1),
-                (INTERACTION, left, 224, width, 32),
-                (REDUCED, left, 256, width, 32),
+                (THEME, card_x + 10, card_y + 10, theme.0, theme.1),
+                (INTERACTION, card_x + options, card_y + 38, card_w - options - 12, 32),
+                (REDUCED, card_x + options, card_y + 70, card_w - options - 12, 32),
                 (LANG_LABEL, left, 62, 200, 24),
                 (LANG, left + width - 180, 58, 180, 160),
                 (STARTUP, left, 96, width, 44),
@@ -1045,6 +1050,29 @@ impl UiState {
                         bottom: self.scale(y) + 1,
                     };
                     fill(dc, &line, LINE);
+                }
+            } else if self.page.get() == THEME_PAGE {
+                let (x, y, w, h) = GARDEN_CARD;
+                let card = RECT {
+                    left: self.scale(x),
+                    top: self.scale(y),
+                    right: self.scale(x + w),
+                    bottom: self.scale(y + h),
+                };
+                let d2d_ref = self.d2d.borrow();
+                let Some(d2d) = d2d_ref.as_ref() else {
+                    return;
+                };
+                if d2d.bind(dc, card) {
+                    let scale = self.dpi.get() as f32 / 96.0;
+                    let edge = D2D_RECT_F {
+                        left: 0.0,
+                        top: 0.0,
+                        right: (card.right - card.left) as f32,
+                        bottom: (card.bottom - card.top) as f32,
+                    };
+                    d2d.stroke_rounded(inset_rect(edge, 0.5 * scale), 8.0 * scale, scale, LINE);
+                    d2d.end();
                 }
             }
         }

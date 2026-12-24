@@ -49,7 +49,7 @@ Good to know:
 
 Birds, butterflies and bees visit by day, fireflies and shooting stars by night. The weather moves between clear, windy, rainy and stormy. It all runs on your PC, with no internet needed.
 
-Shaking the tree may drop one of 100 items to drag or throw, including a few adult joke items. If there is too much movement, turn on Reduce motion in settings.
+Shaking the tree may drop one of 100 items to drag or throw, including a few adult joke items. If there is too much movement, turn on Reduce motion next to Floating Garden under Theme.
 
 ## Build
 

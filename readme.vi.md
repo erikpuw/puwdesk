@@ -49,7 +49,7 @@ Vài điều nên biết:
 
 Ban ngày có chim, bướm và ong, ban đêm có đom đóm và sao băng. Trời lúc quang, lúc gió, lúc mưa hay giông, tất cả tự chạy trên máy và không cần mạng.
 
-Rung cây có thể làm rơi một trong 100 món đồ để bạn kéo hoặc ném, trong đó có vài món đùa dành cho người lớn. Nếu thấy cảnh chuyển động nhiều quá, bật Giảm chuyển động trong cài đặt.
+Rung cây có thể làm rơi một trong 100 món đồ để bạn kéo hoặc ném, trong đó có vài món đùa dành cho người lớn. Nếu thấy cảnh chuyển động nhiều quá, bật Giảm chuyển động cạnh Floating Garden ở mục Theme.
 
 ## Build
 
