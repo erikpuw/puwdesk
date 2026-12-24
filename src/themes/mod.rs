@@ -43,15 +43,11 @@ impl ThemeId {
             .join("themes")
             .join(format!("{}.{extension}", self.pack())))
     }
-    /// Frames per second. The island covers the whole screen with water, which costs far more per
-    /// frame than the garden, and its slow motion looks the same at half the rate.
-    pub fn frame_rate(self) -> u32 {
-        match self {
-            Self::FloatingGarden => 60,
-            Self::FishingIsland => 30,
-        }
-    }
 }
+
+/// Frames per second of every theme. Integrated graphics also draw the desktop and what floats
+/// over it, and the slow motion of a theme looks the same at half of a video's rate.
+pub const FRAME_RATE: u32 = 30;
 
 /// A screen in pixels, with a point on it.
 #[derive(Clone, Copy)]

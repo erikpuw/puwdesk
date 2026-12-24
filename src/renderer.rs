@@ -109,7 +109,13 @@ This file holds the {} theme",
 
 /// Floating Garden's shaders, and its textures in register order.
 struct GardenGpu {
-    scene: Program,
+    /// By `scene::Sky`: day, night, and one something rare crosses.
+    skies: [Program; 3],
+    clouds: Program,
+    shafts: Program,
+    island: Program,
+    bank: Program,
+    rain: Program,
     particles: Program,
     sprites: Program,
     textures: Vec<Option<ID3D11ShaderResourceView>>,
@@ -124,7 +130,16 @@ impl GardenGpu {
             textures.push(Some(upload(device, texture)?));
         }
         Ok(Self {
-            scene: Program::new(device, pack, "vs_main", "fs_main")?,
+            skies: [
+                Program::new(device, pack, "vs_main", "fs_day")?,
+                Program::new(device, pack, "vs_main", "fs_night")?,
+                Program::new(device, pack, "vs_main", "fs_rare")?,
+            ],
+            clouds: Program::new(device, pack, "vs_cloud", "fs_cloud")?,
+            shafts: Program::new(device, pack, "vs_main", "fs_shafts")?,
+            island: Program::new(device, pack, "vs_island", "fs_island")?,
+            bank: Program::new(device, pack, "vs_main", "fs_bank")?,
+            rain: Program::new(device, pack, "vs_main", "fs_rain")?,
             particles: Program::new(device, pack, "vs_particle", "fs_particle")?,
             sprites: Program::new(device, pack, "vs_sprite", "fs_sprite")?,
             textures,
@@ -539,20 +554,32 @@ impl Renderer {
             let buffers = [Some(self.uniform.clone())];
             ctx.VSSetConstantBuffers(0, Some(&buffers));
             ctx.PSSetConstantBuffers(0, Some(&buffers));
+            ctx.VSSetShaderResources(0, Some(&art.textures));
             ctx.PSSetShaderResources(0, Some(&art.textures));
             ctx.PSSetSamplers(0, Some(&self.gpu.samplers));
-            ctx.VSSetShader(&art.scene.vertex, None);
-            ctx.PSSetShader(&art.scene.pixel, None);
+            // Back to front; only the sky is opaque.
+            art.skies[data.sky() as usize].set(ctx);
             ctx.Draw(3, 0);
             ctx.OMSetBlendState(&self.gpu.blend, None, u32::MAX);
-            ctx.VSSetShader(&art.sprites.vertex, None);
-            ctx.PSSetShader(&art.sprites.pixel, None);
+            art.clouds.set(ctx);
+            ctx.DrawInstanced(6, garden::sky::SLOTS as u32, 0, 0);
+            if data.sun_shafts() {
+                art.shafts.set(ctx);
+                ctx.Draw(3, 0);
+            }
+            art.island.set(ctx);
+            ctx.Draw(6, 0);
+            art.bank.set(ctx);
+            ctx.Draw(3, 0);
+            if data.raining() {
+                art.rain.set(ctx);
+                ctx.Draw(3, 0);
+            }
+            art.sprites.set(ctx);
             ctx.DrawInstanced(48, garden::habitat::SPRITE_COUNT as u32, 0, 0);
             let particle_instances = data.particle_instances();
             if particle_instances > 0 {
-                ctx.OMSetBlendState(&self.gpu.blend, None, u32::MAX);
-                ctx.VSSetShader(&art.particles.vertex, None);
-                ctx.PSSetShader(&art.particles.pixel, None);
+                art.particles.set(ctx);
                 ctx.DrawInstanced(6, particle_instances, 0, 0);
             }
             Ok(())
@@ -701,10 +728,13 @@ mod tests {
     use super::*;
     use puwdesk::{
         mood::{Sky, TimeOfDay},
-        themes::fishing_island::{
-            game::{Board, Game, Now},
-            save::Progress,
-            view,
+        themes::{
+            fishing_island::{
+                game::{Board, Game, Now},
+                save::Progress,
+                view,
+            },
+            weather::{Kind, Weather},
         },
     };
     use windows_sys::Win32::{
@@ -840,6 +870,7 @@ mod tests {
                 ("storm-night", TimeOfDay::Night, Sky::Storm),
             ] {
                 let mut scene = garden::scene::Scene::new();
+                scene.set_weather(Weather::starting(1, Kind::Clear));
                 scene.mood.time = time;
                 scene.mood.sky = sky;
                 for _ in 0..200 {

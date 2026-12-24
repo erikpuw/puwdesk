@@ -39,7 +39,36 @@ pub struct SceneUniform {
     pub bolt: [f32; 4],
 }
 
+/// How much the sky holds; each has a shader of its own that skips what is not there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sky {
+    Day,
+    Night,
+    /// A meteor, a comet or a bolt of lightning is on its way.
+    Rare,
+}
+
 impl SceneUniform {
+    pub fn sky(&self) -> Sky {
+        if [self.meteor[3], self.island[2], self.bolt[2]]
+            .iter()
+            .any(|progress| *progress >= 0.)
+        {
+            Sky::Rare
+        } else if self.lighting[2] > 0.01 {
+            Sky::Night
+        } else {
+            Sky::Day
+        }
+    }
+    /// Whether the sun reaches through the sky; clouds of a full rain hide it.
+    pub fn sun_shafts(&self) -> bool {
+        self.canvas[3] < 0.5 && self.lighting[0] > 0. && self.weather[1] < 1.
+    }
+    /// Whether rain falls on screen; reduced motion leaves only its grey sky.
+    pub fn raining(&self) -> bool {
+        self.canvas[3] < 0.5 && self.weather[1] >= 0.01
+    }
     pub fn particle_instances(&self) -> u32 {
         if self.lighting[2] > 0.001
             && self.canvas[3] < 0.5

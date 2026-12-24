@@ -1,5 +1,5 @@
 use puwdesk::themes::floating_garden::scene::{
-    PointerInput, Scene, SceneUniform, art_rect, scene_uv,
+    PointerInput, Scene, SceneUniform, Sky as SkyLook, art_rect, scene_uv,
 };
 use puwdesk::themes::weather::{Kind, Weather};
 use puwdesk::{
@@ -229,4 +229,33 @@ fn the_garden_sounds_like_what_it_shows_and_tells_each_event_once() {
         landings[0] > 0.5 && landings.windows(2).all(|w| w[1] < w[0]),
         "{landings:?}"
     );
+}
+
+#[test]
+fn only_layers_that_show_something_are_painted() {
+    let mut scene = Scene::new();
+    scene.set_weather(Weather::starting(1, Kind::Clear));
+    let look = |scene: &Scene| {
+        let data = scene.uniform(1920, 1080);
+        (data.sky(), data.sun_shafts(), data.raining())
+    };
+    scene.mood.time = TimeOfDay::Noon;
+    scene.update(Duration::from_millis(33), None);
+    assert_eq!(look(&scene), (SkyLook::Day, true, false));
+    scene.mood.time = TimeOfDay::Night;
+    scene.update(Duration::from_millis(33), None);
+    assert_eq!(look(&scene), (SkyLook::Night, false, false));
+
+    // Lightning strikes within a minute of storm.
+    scene.set_weather(Weather::starting(1, Kind::Storm));
+    let mut struck = false;
+    for _ in 0..1800 {
+        scene.update(Duration::from_millis(33), None);
+        assert!(look(&scene).2);
+        struck |= scene.uniform(1920, 1080).bolt[2] >= 0. && look(&scene).0 == SkyLook::Rare;
+    }
+    assert!(struck);
+    scene.reduced_motion = true;
+    scene.update(Duration::from_millis(33), None);
+    assert!(!look(&scene).2);
 }

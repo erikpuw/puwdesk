@@ -19,9 +19,18 @@ pub const TEXTURES: [&str; 8] = [
     "sky-atlas",
 ];
 /// Shader entry points and their targets, compiled into the pack.
-pub const SHADERS: [(&str, &str); 6] = [
+pub const SHADERS: [(&str, &str); 15] = [
     ("vs_main", "vs_5_0"),
-    ("fs_main", "ps_5_0"),
+    ("fs_day", "ps_5_0"),
+    ("fs_night", "ps_5_0"),
+    ("fs_rare", "ps_5_0"),
+    ("vs_cloud", "vs_5_0"),
+    ("fs_cloud", "ps_5_0"),
+    ("fs_shafts", "ps_5_0"),
+    ("vs_island", "vs_5_0"),
+    ("fs_island", "ps_5_0"),
+    ("fs_bank", "ps_5_0"),
+    ("fs_rain", "ps_5_0"),
     ("vs_sprite", "vs_5_0"),
     ("fs_sprite", "ps_5_0"),
     ("vs_particle", "vs_5_0"),

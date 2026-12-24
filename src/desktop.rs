@@ -5,7 +5,7 @@ use crate::{
     settings_window::SettingsWindow,
     tray::{Action, Tray},
 };
-use puwdesk::themes::{Scene, ThemeId, Touch};
+use puwdesk::themes::{FRAME_RATE, Scene, ThemeId, Touch};
 use puwdesk::{
     audio::{Cue, Heard},
     i18n::{Language, TextKey, text},
@@ -1155,7 +1155,7 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                     wall.scene = scene.beside();
                 }
             }
-            clock.set_rate(theme.map_or(60, ThemeId::frame_rate));
+            clock.set_rate(theme.map_or(60, |_| FRAME_RATE));
             let mut file_error = None;
             if let Wallpaper::Video { path } = &current_settings.wallpaper {
                 if last_video_path.as_deref() != Some(path.as_path()) {
