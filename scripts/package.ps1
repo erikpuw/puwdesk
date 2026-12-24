@@ -10,10 +10,11 @@ try {
     if ([string]::IsNullOrWhiteSpace($pkgVersion)) { throw 'Cannot determine puwdesk version from Cargo.toml' }
     $release = Join-Path $targetRoot 'x86_64-pc-windows-msvc\release'
 
-    # Theme packs first: pack-theme also refreshes the hit masks the app embeds.
-    & rtk cargo test --locked --release -p puwdesk_pack --target x86_64-pc-windows-msvc
+    # Theme packs first: pack-theme also refreshes the hit masks the app embeds. It is not in the repository.
+    if (-not (Test-Path 'tools\pack-theme')) { throw 'tools\pack-theme is missing: it is kept off GitHub with the theme art' }
+    & rtk cargo test --locked --release --manifest-path tools/pack-theme/Cargo.toml --target x86_64-pc-windows-msvc
     if ($LASTEXITCODE -ne 0) { throw 'Theme pack tests failed' }
-    & rtk cargo run --locked --release -p puwdesk_pack --target x86_64-pc-windows-msvc
+    & rtk cargo run --locked --release --manifest-path tools/pack-theme/Cargo.toml --target x86_64-pc-windows-msvc
     if ($LASTEXITCODE -ne 0) { throw 'Theme packing failed' }
     $themes = Join-Path $release 'themes'
 

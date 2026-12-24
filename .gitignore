@@ -1,6 +1,8 @@
 /target/
 /dist/
 /assets/themes/
+/tools/pack-theme/
+/scripts/build-sky-assets.py
 /assets/pictures/
 /docs/assets/
 /docs/releases/

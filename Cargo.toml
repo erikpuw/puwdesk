@@ -1,5 +1,6 @@
 [workspace]
-members = [".", "installer", "tools/pack-theme"]
+members = [".", "installer"]
+exclude = ["tools/pack-theme"]
 default-members = ["."]
 
 [package]

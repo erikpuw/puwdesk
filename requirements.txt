@@ -13,5 +13,4 @@
 # Picture wallpapers (JPG/PNG) are decoded by the Windows Imaging Component; no extra crate.
 # windows-core 0.62.2 is an existing windows dependency, now direct for COM callback macros.
 # Runtime: flate2 reads the gzip body of .pdtheme theme packs (src/theme_pack.rs).
-# Theme packer (tools/pack-theme, developer only, not shipped): intel_tex_2 (BC7, prebuilt ISPC kernels),
-# image for mipmaps, windows Direct3D Fxc to precompile shaders. The app no longer compiles HLSL.
+# The app no longer compiles HLSL.
