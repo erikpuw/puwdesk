@@ -146,6 +146,11 @@ impl Weather {
         (pulse(0.08, 0.08) + pulse(0.36, 0.14) * 0.6).min(1.)
     }
 
+    /// When the last strike lit the sky.
+    pub fn struck(&self) -> f32 {
+        self.flash_started
+    }
+
     /// Bolt x (art uv), shape seed, strike progress 0..1, or -1 progress when no bolt shows.
     pub fn bolt(&self, time: f32, reduced_motion: bool) -> [f32; 4] {
         let age = time - self.flash_started;

@@ -2,6 +2,10 @@ use puwdesk::themes::floating_garden::scene::{
     PointerInput, Scene, SceneUniform, art_rect, scene_uv,
 };
 use puwdesk::themes::floating_garden::weather::{Kind, Weather};
+use puwdesk::{
+    audio::Cue,
+    mood::{Sky, TimeOfDay},
+};
 use std::time::Duration;
 
 #[test]
@@ -178,4 +182,51 @@ fn invalid_viewport_and_points_are_rejected() {
     assert!(scene_uv(0, 1080, [0., 0.]).is_none());
     assert!(scene_uv(1920, 1080, [-1., 20.]).is_none());
     assert!(scene_uv(1920, 1080, [f32::NAN, 20.]).is_none());
+}
+
+#[test]
+fn the_garden_sounds_like_what_it_shows_and_tells_each_event_once() {
+    let mut scene = Scene::new();
+    scene.mood.time = TimeOfDay::Noon;
+    scene.mood.sky = Sky::Clear;
+    let play = |scene: &mut Scene, seconds: u32| {
+        let mut cues = Vec::new();
+        for _ in 0..seconds * 20 {
+            scene.update(Duration::from_millis(50), None);
+            cues.extend(scene.take_sounds().cues);
+        }
+        cues
+    };
+    assert_eq!(play(&mut scene, 60), []);
+    let air = scene.take_sounds().air;
+    assert_eq!((air.wind, air.rain, air.day), (0., 0., 1.));
+
+    scene.click([0.63, 0.30]);
+    assert_eq!(scene.take_sounds().cues, [Cue::Rustle]);
+    assert_eq!(scene.take_sounds().cues, []);
+
+    scene.mood.sky = Sky::Storm;
+    let cues = play(&mut scene, 60);
+    assert!(cues.contains(&Cue::Thunder));
+    let air = scene.take_sounds().air;
+    assert!(air.wind > 0.8 && air.rain == 1. && air.bees == 0.);
+
+    // Shaken until something falls out of the tree and lands, with a softer bounce or two.
+    scene.mood.sky = Sky::Clear;
+    let mut landings = Vec::new();
+    for _ in 0..200 {
+        scene.click([0.63, 0.30]);
+        landings.extend(play(&mut scene, 4).into_iter().filter_map(|cue| match cue {
+            Cue::Drop(speed) => Some(speed),
+            _ => None,
+        }));
+        if !landings.is_empty() {
+            break;
+        }
+    }
+    assert!((1..=4).contains(&landings.len()), "{landings:?}");
+    assert!(
+        landings[0] > 0.5 && landings.windows(2).all(|w| w[1] < w[0]),
+        "{landings:?}"
+    );
 }

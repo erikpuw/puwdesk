@@ -54,6 +54,8 @@ Shaking the tree may drop one of 100 items to drag or throw, including a few adu
 
 To keep one time of day or one kind of weather, pick it in the Time and Weather lists next to Floating Garden under Theme.
 
+Music and Sounds are off until you turn them on there. Sounds follow the weather and what you click: wind, rain, thunder, birds by day and crickets by night. They stop while a full-screen app or game covers the desktop.
+
 ## Fishing Island
 
 The old man fishes by himself during the day. Click the pier, a vegetable bed, a fruit tree or the pond to give him another job. The two stalls on the beach open the fish board and the crop board, and puwdesk remembers what he has caught and picked.

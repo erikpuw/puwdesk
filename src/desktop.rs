@@ -1,20 +1,22 @@
 use crate::input::Input;
 use crate::renderer::Renderer;
+use crate::speaker::Speaker;
 use crate::{
     settings_window::SettingsWindow,
     tray::{Action, Tray},
 };
 use puwdesk::themes::{Scene, ThemeId, Touch};
 use puwdesk::{
+    audio::{Cue, Heard},
+    i18n::{Language, TextKey, text},
+    settings::{PictureFit, Settings, Wallpaper, load_settings},
+};
+use puwdesk::{
     frame_clock::FrameClock,
     run_state::{
         RunInputs, WindowState, blocks_desktop, needs_live_renderer, notification_blocks_desktop,
         should_animate,
     },
-};
-use puwdesk::{
-    i18n::{Language, TextKey, text},
-    settings::{PictureFit, Settings, Wallpaper, load_settings},
 };
 use std::{
     cell::RefCell,
@@ -425,6 +427,26 @@ unsafe extern "system" fn collect_screen(
     }
     1
 }
+/// Every screen has weather of its own, so only the main one is heard, along with whatever the user
+/// touches on the others.
+fn heard(walls: &mut [Wall]) -> Heard {
+    let main = walls
+        .iter()
+        .position(|w| (w.rect.left, w.rect.top) == (0, 0))
+        .unwrap_or(0);
+    let mut all = Heard::default();
+    for (index, wall) in walls.iter_mut().enumerate() {
+        let mut heard = wall.scene.take_sounds();
+        if index == main {
+            all.air = heard.air;
+        } else {
+            heard.cues.retain(|cue| *cue != Cue::Thunder);
+        }
+        all.cues.append(&mut heard.cues);
+    }
+    all
+}
+
 fn screens() -> Result<Vec<Screen>, String> {
     let mut result = Vec::new();
     if unsafe {
@@ -966,6 +988,7 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
         // Every wall shows this scene, or a garden of its own.
         let mut scene = Scene::new(theme, &progress);
         let mut walls = create_walls(instance, preview, &displays, &scene)?;
+        let mut speaker = Speaker::default();
         let start = Instant::now();
         let mut clock = FrameClock::new(start);
         let frame_timer = FrameTimer::new()?;
@@ -1358,10 +1381,16 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                         wall.shown_image = None;
                     }
                 }
+                if let Some((theme, options)) = theme.zip(options) {
+                    speaker.play(theme, options.mood, heard(&mut walls));
+                }
             } else if !running {
                 for wall in &mut walls {
                     wall.scene.pause();
                 }
+            }
+            if !running || theme.is_none() {
+                speaker.hush();
             }
             if let Some(error) = file_error {
                 settings.borrow_mut().wallpaper = Wallpaper::default();

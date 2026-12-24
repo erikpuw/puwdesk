@@ -1,4 +1,7 @@
-use crate::mood::Mood;
+use crate::{
+    audio::{Air, Cue, Heard},
+    mood::Mood,
+};
 use std::time::Duration;
 
 pub const FIREFLY_COUNT: u32 = 12;
@@ -79,6 +82,8 @@ pub struct Scene {
     cloud_time: f32,
     /// Seconds until the wind tears the next leaf off the canopy.
     next_leaf: f32,
+    /// What happened since the sounds were last asked for.
+    cues: Vec<Cue>,
 }
 impl Default for Scene {
     fn default() -> Self {
@@ -108,6 +113,7 @@ impl Scene {
             weather: super::weather::Weather::new(seed.rotate_left(21)),
             cloud_time: 0.,
             next_leaf: 3.,
+            cues: Vec::new(),
         }
     }
     pub fn update(&mut self, dt: Duration, pointer: Option<PointerInput>) {
@@ -115,7 +121,11 @@ impl Scene {
         self.time += dt;
         self.clock.refresh(self.mood.time);
         self.weather.choose(self.mood.sky, self.time);
+        let struck = self.weather.struck();
         self.weather.update(self.time, self.reduced_motion);
+        if self.weather.struck() != struck {
+            self.cues.push(Cue::Thunder);
+        }
         let [wind, ..] = self.weather.levels(self.time);
         self.cloud_time += dt * (1. + 2.5 * wind);
         self.next_leaf -= dt;
@@ -135,6 +145,9 @@ impl Scene {
         ));
         self.game
             .update(dt, pointer.map(|p| p.position), self.reduced_motion);
+        if let Some(speed) = self.game.take_landing() {
+            self.cues.push(Cue::Drop(speed));
+        }
         super::daylight::fade_firefly_groups(
             &mut self.firefly_visibility,
             dt,
@@ -185,6 +198,11 @@ impl Scene {
         let sprites = self.uniform(1, 1).sprites;
         let action = self.game.press(position, &sprites, &mut self.seed);
         match action {
+            super::game::Action::Tree => self.cues.push(Cue::Rustle),
+            super::game::Action::Bird => self.cues.push(Cue::Chirp),
+            _ => {}
+        }
+        match action {
             super::game::Action::Tree if !self.reduced_motion => self.falling_leaves(),
             super::game::Action::Bird => self.wildlife.postpone(0, self.time),
             super::game::Action::Swarm => self.wildlife.postpone(2, self.time),
@@ -214,6 +232,36 @@ impl Scene {
             remaining -= 1;
         }
         false
+    }
+    /// How the scene sounds now, and what happened since the last call.
+    pub fn take_sounds(&mut self) -> Heard {
+        let [wind, rain, _] = self.weather.levels(self.time);
+        let day = self.clock.light[0];
+        let visit = self.wildlife.phases(self.time)[2];
+        let bees = if self.game.swarming() {
+            1.
+        } else if (0. ..super::habitat::VISITS[2]).contains(&visit) {
+            0.35
+        } else {
+            0.
+        };
+        Heard {
+            air: Air {
+                wind,
+                rain,
+                day,
+                bees: bees * self.animal_light(rain),
+            },
+            cues: std::mem::take(&mut self.cues),
+        }
+    }
+    /// How well animals show; they shelter from the rain.
+    fn animal_light(&self, rain: f32) -> f32 {
+        if self.reduced_motion {
+            0.
+        } else {
+            super::daylight::animal_visibility(self.clock.light[0]) * (1. - rain)
+        }
     }
     /// How far the weather leans the tree and plants right now, in art uv; gusts come and go.
     fn gust(&self) -> f32 {
@@ -297,12 +345,7 @@ impl Scene {
         self.game
             .apply(&mut sprites, self.time, self.reduced_motion, span);
         let [_, rain, storm] = self.weather.levels(self.time);
-        // Animals shelter from the rain.
-        let animal_light = if self.reduced_motion {
-            0.
-        } else {
-            super::daylight::animal_visibility(self.clock.light[0]) * (1. - rain)
-        };
+        let animal_light = self.animal_light(rain);
         for animal in &mut sprites[super::habitat::FLORA_COUNT..super::habitat::FLORA_COUNT + 3] {
             animal.atlas[2] *= animal_light;
         }

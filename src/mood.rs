@@ -1,4 +1,4 @@
-//! What a user may choose for a theme's time and weather.
+//! What a user may choose for a theme's time, weather and sound.
 
 use serde::{Deserialize, Serialize};
 
@@ -51,4 +51,6 @@ impl Sky {
 pub struct Mood {
     pub time: TimeOfDay,
     pub sky: Sky,
+    pub music: bool,
+    pub sound: bool,
 }

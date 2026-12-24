@@ -112,18 +112,22 @@ struct ThemeCard {
     interact: TextKey,
     mood: Option<MoodControls>,
 }
-/// Dropdowns with their labels.
+/// Dropdowns with their labels, and the two sound checkboxes.
 struct MoodControls {
     time_label: i32,
     time: i32,
     sky_label: i32,
     sky: i32,
+    music: i32,
+    sound: i32,
 }
 const GARDEN: MoodControls = MoodControls {
     time_label: 128,
     time: 129,
     sky_label: 130,
     sky: 131,
+    music: 132,
+    sound: 133,
 };
 const CARDS: [ThemeCard; ThemeId::ALL.len()] = [
     ThemeCard {
@@ -145,11 +149,20 @@ const CARDS: [ThemeCard; ThemeId::ALL.len()] = [
 ];
 impl ThemeCard {
     fn owns(&self, id: i32) -> bool {
-        [self.tile, self.interaction, self.reduced].contains(&id)
+        self.tile == id
+            || self.has_checkbox(id)
             || self
                 .mood
                 .as_ref()
                 .is_some_and(|m| m.time == id || m.sky == id)
+    }
+    fn has_checkbox(&self, id: i32) -> bool {
+        self.interaction == id
+            || self.reduced == id
+            || self
+                .mood
+                .as_ref()
+                .is_some_and(|m| m.music == id || m.sound == id)
     }
 }
 /// The dropdowns and labels of every theme.
@@ -843,6 +856,8 @@ impl UiState {
                         time,
                         sky_label,
                         sky,
+                        music,
+                        sound,
                     } = controls;
                     let mood = options.mood;
                     choose(
@@ -860,12 +875,21 @@ impl UiState {
                         let words = wide(text(words, s.language));
                         SetWindowTextW(GetDlgItem(hwnd, id), words.as_ptr());
                     }
+                    for (id, words, on) in [
+                        (music, TextKey::Music, mood.music),
+                        (sound, TextKey::Sound, mood.sound),
+                    ] {
+                        let control = GetDlgItem(hwnd, id);
+                        SetWindowTextW(control, wide(text(words, s.language)).as_ptr());
+                        let state = if on { BST_CHECKED } else { BST_UNCHECKED };
+                        SendMessageW(control, BM_SETCHECK, state as usize, 0);
+                    }
                     let show = if page == THEME_PAGE {
                         SW_SHOWNA
                     } else {
                         SW_HIDE
                     };
-                    for id in [time_label, time, sky_label, sky] {
+                    for id in [time_label, time, sky_label, sky, music, sound] {
                         ShowWindow(GetDlgItem(hwnd, id), show);
                     }
                 }
@@ -1133,6 +1157,8 @@ impl UiState {
                         (m.time, list, y + 12, 140, 200),
                         (m.sky_label, left, y + 50, list - left - 8, 24),
                         (m.sky, list, y + 48, 140, 200),
+                        (m.music, left, y + 113, 110, 30),
+                        (m.sound, left + 112, y + 113, 110, 30),
                     ]
                 })
             });
@@ -1141,14 +1167,14 @@ impl UiState {
                 // The options sit right of the picture, centered on its height.
                 let options = 10 + theme.0 + 16;
                 // The dropdowns come first.
-                let (tile, first) = match card.mood {
-                    Some(_) => (y + 17, y + 88),
-                    None => (y + 10, y + 38),
+                let (tile, first, last) = match card.mood {
+                    Some(_) => (y + 17, y + 82, y + 144),
+                    None => (y + 10, y + 38, y + 70),
                 };
                 [
                     (card.tile, x + 10, tile, theme.0, theme.1),
-                    (card.interaction, x + options, first, w - options - 12, 32),
-                    (card.reduced, x + options, first + 32, w - options - 12, 32),
+                    (card.interaction, x + options, first, w - options - 12, 30),
+                    (card.reduced, x + options, last, w - options - 12, 30),
                 ]
             });
             let others = [
@@ -1389,8 +1415,7 @@ impl UiState {
                     ..r
                 };
                 d2d.draw_text(&words, inner, &d2d.body, DWRITE_TEXT_ALIGNMENT_LEADING, ink);
-            } else if id == STARTUP || CARDS.iter().any(|c| c.interaction == id || c.reduced == id)
-            {
+            } else if id == STARTUP || CARDS.iter().any(|card| card.has_checkbox(id)) {
                 d2d.fill_rect(r, BACKGROUND);
                 let side = 18.0 * scale;
                 let right = id == STARTUP;
@@ -1838,6 +1863,10 @@ impl UiState {
                         let mood = &mut options.mood;
                         if id == controls.time {
                             mood.time = TimeOfDay::ALL.get(picked(id)).copied().unwrap_or_default();
+                        } else if id == controls.music {
+                            mood.music = checked;
+                        } else if id == controls.sound {
+                            mood.sound = checked;
                         } else {
                             mood.sky = Sky::ALL.get(picked(id)).copied().unwrap_or_default();
                         }
@@ -2537,6 +2566,8 @@ impl SettingsWindow {
                 (GARDEN.sky_label, "STATIC", SS_OWNERDRAW),
                 (GARDEN.sky, "COMBOBOX", list),
                 (CARDS[0].interaction, "BUTTON", check),
+                (GARDEN.music, "BUTTON", check),
+                (GARDEN.sound, "BUTTON", check),
                 (CARDS[0].reduced, "BUTTON", check),
                 (CARDS[1].tile, "BUTTON", push),
                 (CARDS[1].interaction, "BUTTON", check),
@@ -2700,7 +2731,9 @@ mod tests {
         let mut ids: Vec<i32> = CARDS
             .iter()
             .flat_map(|c| [c.tile, c.interaction, c.reduced])
-            .chain(moods().flat_map(|m| [m.time_label, m.time, m.sky_label, m.sky]))
+            .chain(
+                moods().flat_map(|m| [m.time_label, m.time, m.sky_label, m.sky, m.music, m.sound]),
+            )
             .chain(NAV.map(|(id, _)| id))
             .chain([WIN_WALLPAPER])
             .collect();
@@ -2708,7 +2741,7 @@ mod tests {
         ids.dedup();
         assert_eq!(
             ids.len(),
-            CARDS.len() * 3 + moods().count() * 4 + NAV.len() + 1
+            CARDS.len() * 3 + moods().count() * 6 + NAV.len() + 1
         );
     }
 

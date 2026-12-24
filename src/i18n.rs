@@ -27,6 +27,8 @@ pub enum TextKey {
     SkyWindy,
     SkyRain,
     SkyStorm,
+    Music,
+    Sound,
     ReducedMotion,
     StartWithWindows,
     StartupFailed,
@@ -128,6 +130,8 @@ pub fn text(key: TextKey, language: Language) -> &'static str {
         TextKey::SkyWindy => ("Gió", "Windy"),
         TextKey::SkyRain => ("Mưa", "Rain"),
         TextKey::SkyStorm => ("Bão", "Storm"),
+        TextKey::Music => ("Nhạc nền", "Music"),
+        TextKey::Sound => ("Âm thanh", "Sounds"),
         TextKey::ReducedMotion => ("Giảm chuyển động", "Reduce motion"),
         TextKey::StartWithWindows => ("Chạy cùng Windows", "Start with Windows"),
         TextKey::StartupFailed => (

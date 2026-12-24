@@ -46,6 +46,8 @@ fn first_run_defaults_to_vietnamese_and_roundtrips_english_and_options() {
         floating_garden: Mood {
             time: TimeOfDay::Evening,
             sky: Sky::Storm,
+            music: true,
+            sound: false,
         },
         fishing_island: ThemeOptions {
             interaction: true,

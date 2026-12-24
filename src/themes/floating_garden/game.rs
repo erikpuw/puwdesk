@@ -46,6 +46,8 @@ pub struct Game {
     bee_heat: f32,
     swarm: f32,
     swarm_from: [f32; 2],
+    /// Speed of the hardest landing nobody has asked about yet.
+    landed: f32,
     pointer: [f32; 2],
     island: [f32; 2],
 }
@@ -62,6 +64,7 @@ impl Default for Game {
             bee_heat: 0.,
             swarm: 0.,
             swarm_from: [0.; 2],
+            landed: 0.,
             pointer: [0.5, 0.5],
             island: [0., 0.],
         }
@@ -99,6 +102,15 @@ impl Game {
     }
     pub fn shake(&self) -> f32 {
         self.shake
+    }
+    pub fn swarming(&self) -> bool {
+        self.swarm > 0.
+    }
+    /// How hard something hit the ground since the last call, from 0 to 1.
+    pub fn take_landing(&mut self) -> Option<f32> {
+        let speed = std::mem::take(&mut self.landed);
+        // Something lying still is pressed down a little on every step.
+        (speed > 0.06).then(|| (speed / 0.7).min(1.))
     }
     /// The floating island's current drift, so the ground and the tree follow it.
     pub fn set_island(&mut self, offset: [f32; 2]) {
@@ -249,6 +261,7 @@ impl Game {
                     && item.velocity[1] >= 0.
                 {
                     item.position[1] = ground - ITEM_SIZE[1] * 0.44;
+                    self.landed = self.landed.max(item.velocity[1]);
                     item.velocity[1] *= if reduced { 0. } else { -0.25 };
                     item.velocity[0] *= 0.65;
                     item.spin *= 0.3;

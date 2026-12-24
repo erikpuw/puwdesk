@@ -6,6 +6,7 @@ mod island_renderer;
 mod picture;
 mod renderer;
 mod settings_window;
+mod speaker;
 mod thumbnail;
 mod tray;
 

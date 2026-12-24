@@ -1,7 +1,7 @@
 pub mod fishing_island;
 pub mod floating_garden;
 
-use crate::{i18n::Language, settings::ThemeOptions};
+use crate::{audio::Heard, i18n::Language, settings::ThemeOptions};
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
@@ -131,6 +131,13 @@ impl Scene {
             Self::Island(island) => {
                 island.update(dt, pointer.filter(Touch::inside), options, language)
             }
+        }
+    }
+    /// How this screen sounds now, and what happened on it since the last call.
+    pub fn take_sounds(&mut self) -> Heard {
+        match self {
+            Self::Garden { scene, .. } => scene.take_sounds(),
+            Self::Island(_) => Heard::default(),
         }
     }
     /// A left click; true while it started a drag that must be captured.
