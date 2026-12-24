@@ -64,6 +64,8 @@ Ban ngày ông lão tự lo việc trên đảo: hái rồi gieo lại luống r
 
 Muốn giữ một buổi trong ngày hay một kiểu thời tiết, chọn ở ô Thời gian và Thời tiết cạnh Câu cá. Cây vẫn lớn theo giờ thật.
 
+Câu cá có Nhạc nền và Âm thanh riêng, cũng mặc định tắt. Bật lên thì nghe sóng biển, mưa gió, tiếng chân ông lão, tiếng cửa, quăng câu, cá quẫy và hái rau quả.
+
 Cảnh chạy 30 hình mỗi giây cho nhẹ máy. Tùy chọn Giảm chuyển động riêng của đảo nằm cạnh nó ở mục Theme.
 
 ## Build

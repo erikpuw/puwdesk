@@ -10,7 +10,7 @@ use super::{
         PIER, PLANT_SPOTS, POND, Point, TREES, lerp, smooth,
     },
 };
-use crate::{i18n::Language, mood::Sky, themes::weather::Weather};
+use crate::{audio::Cue, i18n::Language, mood::Sky, themes::weather::Weather};
 use std::f32::consts::{PI, TAU};
 
 /// Seconds a vegetable bed or a school of pond fish needs for each stage.
@@ -25,6 +25,10 @@ pub const RIPE: u8 = 3;
 pub const FULL_TREE: f32 = FRUIT_SPOTS.len() as f32;
 
 const DOOR_TIME: f32 = 2.;
+/// Seconds into passing the door when it starts to swing shut.
+const DOOR_SHUTS: f32 = 1.3;
+/// Seconds into a cast when the rod swings, so that its sound ends as the float lands.
+const ROD_SWINGS: f32 = 0.3;
 /// A board left open closes by itself, so it never covers the desktop for good.
 const BOARD_TIME: f32 = 90.;
 /// Where he casts when the pier itself is clicked.
@@ -332,6 +336,8 @@ pub struct Game {
     pub rings: Vec<Ring>,
     pub tags: Vec<Tag>,
     pub smoke: Vec<Puff>,
+    /// What made a sound since this was last emptied.
+    pub cues: Vec<Cue>,
     walk: Walk,
     seed: u32,
 }
@@ -370,6 +376,7 @@ impl Game {
             rings: Vec::new(),
             tags: Vec::new(),
             smoke: Vec::new(),
+            cues: Vec::new(),
             walk: Walk::default(),
             seed: seed.max(1),
         };
@@ -488,6 +495,11 @@ impl Game {
     fn begin(&mut self, act: Act) {
         self.man.act = Some(act);
         self.man.since = 0.;
+        match act {
+            Act::Enter | Act::Leave => self.cues.push(Cue::DoorOpens),
+            Act::Pick(_) | Act::ShakeTree(_) | Act::ShakePalm(_) => self.cues.push(Cue::Harvest),
+            _ => {}
+        }
     }
     fn rest(&mut self) {
         self.man.inside = true;
@@ -626,6 +638,7 @@ impl Game {
                     ];
                 }
                 self.splash(land::pool([DECK.x, DECK.y1 + 26.]), 10, 0.5);
+                self.cues.push(Cue::Splash);
                 let name = self.pond_fish();
                 let text = match self.language {
                     Language::Vi => format!("Thả {name} con"),
@@ -705,6 +718,7 @@ impl Game {
             self.bits.push(bit);
         }
         self.splash([x, y], 18, 0.8);
+        self.cues.push(Cue::Splash);
         self.progress.pond.stage = 0;
         self.tag(land::lift(self.man.at, 118.), format!("+{count} {name}"));
     }
@@ -790,10 +804,15 @@ impl Game {
         self.line.size = lerp(small, large, self.unit().powf(1.6)).round() as u32;
         self.phase(Phase::Reel);
         self.splash(self.line.float, 16, 1.);
+        self.cues.push(Cue::Splash);
     }
     fn fish(&mut self, dt: f32) {
+        let before = self.line.since;
         self.line.since += dt;
         let since = self.line.since;
+        if self.line.phase == Phase::Cast && (before..since).contains(&ROD_SWINGS) {
+            self.cues.push(Cue::Cast);
+        }
         match self.line.phase {
             Phase::Cast if since > 1.25 => {
                 self.phase(Phase::Wait);
@@ -1013,7 +1032,11 @@ impl Game {
             self.weather.rewind(TIME_LOOP);
         }
         self.weather.choose(self.sky, self.time);
+        let struck = self.weather.struck();
         self.weather.update(self.time, self.reduced_motion);
+        if self.weather.struck() != struck {
+            self.cues.push(Cue::Thunder);
+        }
         self.idle += dt;
         self.hour = now.hour;
         self.grow(now);
@@ -1071,7 +1094,7 @@ impl Game {
         if distance > 1. {
             self.man.turn(dx.atan2(dy / KZ), dt * 9.);
         }
-        self.man.step += pace / 82.;
+        self.stride(pace / 82.);
         if distance > pace {
             self.man.at[0] += dx / distance * pace;
             self.man.at[1] += dy / distance * pace;
@@ -1144,7 +1167,21 @@ impl Game {
         self.man.at = land::house_at(-10., lerp(HOUSE.d / 2. + 16., HOUSE.d / 2. - 28., into));
         self.man.face = if entering { PI } else { 0. } - HOUSE.yaw;
         if (0.001..0.999).contains(&through) {
-            self.man.step += dt * 0.62;
+            self.stride(dt * 0.62);
+        }
+        if (since - dt..since).contains(&DOOR_SHUTS) {
+            self.cues.push(Cue::DoorCloses);
+        }
+    }
+    /// Moves his feet on by a part of a double step.
+    fn stride(&mut self, by: f32) {
+        let feet = |step: f32| (step * 2.).floor();
+        let before = feet(self.man.step);
+        self.man.step += by;
+        if feet(self.man.step) != before {
+            let [x, y] = self.man.at;
+            let wood = land::on_pier(x, y, 0.) || land::on_deck(x, y, 0.);
+            self.cues.push(Cue::Step { wood });
         }
     }
     fn swim_pond(&mut self, dt: f32) {
@@ -1425,6 +1462,38 @@ mod tests {
             game.weather.struck() > 0.,
             "no lightning after the clock started over"
         );
+    }
+    #[test]
+    fn what_he_does_is_heard_once_and_in_order() {
+        let mut game = game(DAY);
+        let heard = |game: &mut Game, seconds| {
+            game.cues.clear();
+            play(game, seconds, DAY);
+            std::mem::take(&mut game.cues)
+        };
+        let count = |cues: &[Cue], cue| cues.iter().filter(|c| **c == cue).count();
+        // Out of the door, over the grass, along the pier, and the first cast.
+        game.rest();
+        game.order(Job::Fish);
+        let mut cues = Vec::new();
+        while !(game.line.on && game.line.phase == Phase::Wait) {
+            cues.extend(heard(&mut game, 0.1));
+        }
+        let at = |cue| cues.iter().position(|c| *c == cue).expect("not heard");
+        let (grass, planks) = (Cue::Step { wood: false }, Cue::Step { wood: true });
+        assert!(at(Cue::DoorCloses) < at(planks) && at(grass) < at(planks));
+        assert!(at(planks) < at(Cue::Cast));
+        assert_eq!(count(&cues, Cue::DoorCloses), 1);
+        assert_eq!(count(&cues, Cue::Cast), 1);
+
+        game.hook(true);
+        assert_eq!(std::mem::take(&mut game.cues), [Cue::Splash]);
+        game.order(Job::Bed(0));
+        let cues = heard(&mut game, 20.);
+        assert_eq!(count(&cues, Cue::Harvest), 1);
+        assert_eq!(count(&cues, Cue::Thunder), 0);
+        game.sky = Sky::Storm;
+        assert!(count(&heard(&mut game, 60.), Cue::Thunder) > 0);
     }
     #[test]
     fn every_job_can_be_reached_from_the_door() {

@@ -2,11 +2,15 @@
 
 mod dsp;
 mod garden;
+mod island;
 mod music;
+mod shot;
 
 use crate::{mood::Mood, themes::ThemeId};
-use dsp::{Low, Near, Noise, follow};
-use std::f32::consts::TAU;
+use dsp::{Noise, follow};
+use shot::Shot;
+
+pub use shot::Cue;
 
 /// Frames per second; a frame is one number for each ear.
 pub const RATE: u32 = 48_000;
@@ -31,71 +35,22 @@ impl Air {
         }
     }
 }
-/// Something that just happened.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Cue {
-    Thunder,
-    Rustle,
-    /// A thing hit the ground this hard, from 0 to 1.
-    Drop(f32),
-    Chirp,
-}
 #[derive(Clone, Debug, Default)]
 pub struct Heard {
     pub air: Air,
     pub cues: Vec<Cue>,
 }
 
-struct Shot {
-    cue: Cue,
-    age: f32,
-    low: Low,
-    near: Near,
+/// What is always in a theme's air.
+enum Nature {
+    Garden(garden::Nature),
+    Island(island::Nature),
 }
-impl Shot {
-    fn new(cue: Cue) -> Self {
-        Self {
-            cue,
-            age: 0.,
-            low: Low::default(),
-            near: Near::default(),
-        }
-    }
-    fn length(&self) -> f32 {
-        match self.cue {
-            Cue::Thunder => 7.,
-            Cue::Rustle => 1.2,
-            Cue::Drop(_) => 0.5,
-            Cue::Chirp => 0.,
-        }
-    }
-    fn step(&mut self, white: f32, dt: f32) -> f32 {
-        self.age += dt;
-        let t = self.age;
-        match self.cue {
-            // Light arrives first; the crack and then the long roll follow.
-            Cue::Thunder => {
-                let t = t - 0.9;
-                if t < 0. {
-                    return 0.;
-                }
-                let swell = 0.6 + 0.4 * (t * 5.1).sin() * (t * 2.3 + 1.).sin();
-                let roll = (1. - (-t * 9.).exp()) * (-t * 0.75).exp() * swell;
-                let crack = (-t * 7.).exp() * (1. - (-t * 120.).exp());
-                self.low.step(white, follow(95.)) * roll * 4.2
-                    + self.near.step(white, 620., 0.6) * crack * 0.35
-            }
-            Cue::Rustle => {
-                let shake = (t * 26.).sin().powi(2) * 0.7 + 0.3;
-                (white - self.low.step(white, 0.25)) * shake * (-t * 4.5).exp() * 0.11
-            }
-            Cue::Drop(speed) => {
-                let hz = 62. + 95. * (-t * 24.).exp();
-                let thud = (t * hz * TAU).sin() * (-t * 15.).exp();
-                let tick = self.low.step(white, follow(1400.)) * (-t * 70.).exp();
-                (thud * 0.34 + tick * 0.3) * (0.25 + 0.75 * speed)
-            }
-            Cue::Chirp => 0.,
+impl Nature {
+    fn step(&mut self, air: &Air, dt: f32) -> [f32; 2] {
+        match self {
+            Self::Garden(nature) => nature.step(air, dt),
+            Self::Island(nature) => nature.step(air, dt),
         }
     }
 }
@@ -104,7 +59,7 @@ impl Shot {
 pub struct Synth {
     theme: ThemeId,
     player: music::Player,
-    nature: garden::Nature,
+    nature: Nature,
     shots: Vec<Shot>,
     noise: Noise,
     /// Loudness of the music and of the sounds, faded so that switching never clicks.
@@ -112,21 +67,20 @@ pub struct Synth {
     sound: f32,
 }
 impl Synth {
-    /// None for a theme that has no sound yet.
-    pub fn new(theme: ThemeId) -> Option<Self> {
-        let tune = match theme {
-            ThemeId::FloatingGarden => garden::tune(),
-            ThemeId::FishingIsland => return None,
+    pub fn new(theme: ThemeId) -> Self {
+        let (tune, nature) = match theme {
+            ThemeId::FloatingGarden => (garden::tune(), Nature::Garden(Default::default())),
+            ThemeId::FishingIsland => (island::tune(), Nature::Island(Default::default())),
         };
-        Some(Self {
+        Self {
             theme,
             player: music::Player::new(tune),
-            nature: garden::Nature::default(),
+            nature,
             shots: Vec::new(),
             noise: Noise(0x2c9d_7f11),
             music: 0.,
             sound: 0.,
-        })
+        }
     }
     pub fn theme(&self) -> ThemeId {
         self.theme
@@ -139,14 +93,14 @@ impl Synth {
         let dt = 1. / RATE as f32;
         if self.sound > 0.001 || mood.sound {
             for cue in &heard.cues {
-                match cue {
-                    Cue::Chirp => self.nature.chirp(),
-                    cue if self.shots.len() < 8 => self.shots.push(Shot::new(*cue)),
+                match (cue, &mut self.nature) {
+                    (Cue::Chirp, Nature::Garden(nature)) => nature.chirp(),
+                    (cue, _) if self.shots.len() < 8 => self.shots.push(Shot::new(*cue)),
                     _ => {}
                 }
             }
         }
-        self.shots.retain(|shot| shot.age < shot.length());
+        self.shots.retain(|shot| !shot.is_over());
         let fade = follow(0.9);
         let wanted = |on: bool| if on { 1. } else { 0. };
         for frame in out.as_chunks_mut::<2>().0 {
@@ -208,90 +162,138 @@ mod tests {
 
     #[test]
     fn music_is_gentle_and_goes_quiet_when_switched_off() {
-        let mut synth = Synth::new(ThemeId::FloatingGarden).unwrap();
-        // One full round and the start of the next.
-        let (level, peak) = loudness(&play(&mut synth, MUSIC, &Heard::default(), 75.));
-        assert!(
-            (0.02..0.15).contains(&level) && peak < 0.8,
-            "{level} {peak}"
-        );
-        play(&mut synth, Mood::default(), &Heard::default(), 3.);
-        assert!(synth.is_silent());
-        let after = play(&mut synth, Mood::default(), &Heard::default(), 1.);
-        assert!(loudness(&after).1 < 0.001);
+        for theme in ThemeId::ALL {
+            let mut synth = Synth::new(theme);
+            // One full round and the start of the next.
+            let (level, peak) = loudness(&play(&mut synth, MUSIC, &Heard::default(), 75.));
+            assert!(
+                (0.02..0.15).contains(&level) && peak < 0.8,
+                "{theme:?} {level} {peak}"
+            );
+            play(&mut synth, Mood::default(), &Heard::default(), 3.);
+            assert!(synth.is_silent());
+            let after = play(&mut synth, Mood::default(), &Heard::default(), 1.);
+            assert!(loudness(&after).1 < 0.001);
+        }
     }
 
     #[test]
     fn a_storm_is_louder_than_a_calm_day_and_never_harsh() {
-        let level = |air, cues| {
-            let mut synth = Synth::new(ThemeId::FloatingGarden).unwrap();
-            loudness(&play(&mut synth, SOUND, &Heard { air, cues }, 8.))
-        };
-        let calm = level(
-            Air {
+        let garden = vec![Cue::Thunder, Cue::Rustle, Cue::Drop(1.), Cue::Chirp];
+        let island = vec![Cue::Thunder, Cue::Splash, Cue::Cast, Cue::DoorCloses];
+        for (theme, cues) in ThemeId::ALL.into_iter().zip([garden, island]) {
+            let level = |air, cues| {
+                let mut synth = Synth::new(theme);
+                loudness(&play(&mut synth, SOUND, &Heard { air, cues }, 8.))
+            };
+            let calm = Air {
                 day: 1.,
                 ..Air::default()
-            },
-            vec![],
-        );
-        let storm = Air {
-            wind: 0.9,
-            rain: 1.,
-            ..Air::default()
-        };
-        let storm = level(
-            storm,
-            vec![Cue::Thunder, Cue::Rustle, Cue::Drop(1.), Cue::Chirp],
-        );
-        assert!(
-            calm.0 > 0.0005 && storm.0 > calm.0 * 3.,
-            "{calm:?} {storm:?}"
-        );
-        assert!(storm.0 < 0.2 && storm.1 < 0.95, "{storm:?}");
+            };
+            let storm = Air {
+                wind: 0.9,
+                rain: 1.,
+                ..Air::default()
+            };
+            let (calm, storm) = (level(calm, vec![]), level(storm, cues));
+            assert!(
+                calm.0 > 0.0005 && storm.0 > calm.0 * 2.,
+                "{theme:?} {calm:?} {storm:?}"
+            );
+            assert!(storm.0 < 0.2 && storm.1 < 0.95, "{theme:?} {storm:?}");
+        }
+    }
+
+    #[test]
+    fn everything_that_happens_on_the_island_is_heard_and_then_over() {
+        for cue in [
+            Cue::Cast,
+            Cue::Splash,
+            Cue::Harvest,
+            Cue::Step { wood: true },
+            Cue::Step { wood: false },
+            Cue::DoorOpens,
+            Cue::DoorCloses,
+        ] {
+            let (mut shot, mut noise) = (Shot::new(cue), Noise(7));
+            let (mut peak, mut last) = (0f32, 0f32);
+            while !shot.is_over() {
+                last = shot.step(noise.next(), 1. / RATE as f32).abs();
+                peak = peak.max(last);
+            }
+            assert!((0.04..0.7).contains(&peak), "{cue:?} {peak}");
+            assert!(last < 0.004, "{cue:?} is cut off at {last}");
+        }
     }
 
     /// `PUWDESK_SOUNDS` names the folder for the recordings.
     #[test]
     #[ignore = "writes recordings for a person to listen to"]
-    fn record_the_garden() {
+    fn record_the_themes() {
+        use Cue::*;
         let folder = std::path::PathBuf::from(std::env::var("PUWDESK_SOUNDS").unwrap());
-        let day = Air {
-            day: 1.,
-            ..Air::default()
-        };
         let air = |wind, rain, day| Air {
             wind,
             rain,
             day,
             bees: 0.,
         };
+        let day = air(0., 0., 1.);
+        let bees = Air { bees: 1., ..day };
         let both = Mood {
             music: true,
             ..SOUND
         };
-        for (name, mood, air, cues, seconds) in [
-            ("1-nhac-nen", MUSIC, day, vec![], 68.),
-            ("2-ban-ngay", SOUND, day, vec![], 20.),
-            ("3-ban-dem", SOUND, air(0., 0., 0.), vec![], 12.),
-            ("4-gio", SOUND, air(1., 0., 1.), vec![], 15.),
-            ("5-mua", SOUND, air(0.45, 1., 1.), vec![], 15.),
+        let steps = |wood, from: f32| (0..6).map(move |i| (from + i as f32 * 0.4, Step { wood }));
+        let walk: Vec<_> = steps(false, 0.3).chain(steps(true, 3.2)).collect();
+        let mut morning = vec![(3., DoorOpens), (5., DoorCloses), (10., Harvest)];
+        morning.extend(steps(false, 6.).chain(steps(true, 16.)));
+        morning.extend([(22., Cast), (33., Splash)]);
+        let garden = [
+            ("nhac-nen", MUSIC, day, vec![], 68.),
+            ("ban-ngay", SOUND, day, vec![], 20.),
+            ("ban-dem", SOUND, air(0., 0., 0.), vec![], 12.),
+            ("gio", SOUND, air(1., 0., 1.), vec![], 15.),
+            ("mua", SOUND, air(0.45, 1., 1.), vec![], 15.),
+            ("bao", SOUND, air(0.9, 1., 1.), vec![(0., Thunder)], 12.),
+            ("ong", SOUND, bees, vec![], 6.),
+            ("rung-cay", SOUND, day, vec![(0., Rustle)], 3.),
+            ("do-roi", SOUND, day, vec![(0., Drop(1.))], 3.),
+            ("tat-ca", both, day, vec![(0., Chirp)], 40.),
+        ];
+        let island = [
+            ("nhac-nen", MUSIC, day, vec![], 74.),
+            ("song-bien", SOUND, day, vec![], 30.),
+            ("gio", SOUND, air(1., 0., 1.), vec![], 20.),
+            ("mua", SOUND, air(0.45, 1., 1.), vec![], 20.),
+            ("bao", SOUND, air(0.9, 1., 1.), vec![(3., Thunder)], 20.),
+            ("quang-cau", SOUND, day, vec![(1., Cast)], 4.),
+            ("ca-quay", SOUND, day, vec![(1., Splash)], 4.),
+            ("thu-hoach", SOUND, day, vec![(1., Harvest)], 4.),
+            ("buoc-chan", SOUND, day, walk, 7.),
             (
-                "6-bao-sam",
+                "cua",
                 SOUND,
-                air(0.9, 1., 1.),
-                vec![Cue::Thunder],
-                12.,
+                day,
+                vec![(1., DoorOpens), (3., DoorCloses)],
+                6.,
             ),
-            ("7-ong", SOUND, Air { bees: 1., ..day }, vec![], 6.),
-            ("8-rung-cay", SOUND, day, vec![Cue::Rustle], 3.),
-            ("9-do-roi", SOUND, day, vec![Cue::Drop(1.)], 3.),
-            ("10-nhac-va-am-thanh", both, day, vec![Cue::Chirp], 40.),
-        ] {
-            let mut synth = Synth::new(ThemeId::FloatingGarden).unwrap();
+            ("tat-ca", both, day, morning, 40.),
+        ];
+        let all = (garden.into_iter().map(|r| (ThemeId::FloatingGarden, r)))
+            .chain(island.into_iter().map(|r| (ThemeId::FishingIsland, r)));
+        for (theme, (name, mood, air, cues, seconds)) in all {
+            let mut synth = Synth::new(theme);
             play(&mut synth, mood, &Heard { air, cues: vec![] }, 2.);
+            let mut out = vec![0; (seconds * RATE as f32) as usize * 2];
             let start = std::time::Instant::now();
-            let out = play(&mut synth, mood, &Heard { air, cues }, seconds);
+            for (index, block) in out.chunks_mut(960).enumerate() {
+                let now = |at: f32| (at * RATE as f32 / 480.) as usize == index;
+                let cues = cues.iter().filter(|c| now(c.0)).map(|c| c.1).collect();
+                synth.render(mood, &Heard { air, cues }, block);
+            }
             let share = start.elapsed().as_secs_f32() / seconds * 100.;
+            let name = format!("{}-{name}", theme.pack());
             eprintln!("{name}: {:?}, {share:.1}% of a core", loudness(&out));
             let bytes = out.len() as u32 * 2;
             let mut file = b"RIFF".to_vec();

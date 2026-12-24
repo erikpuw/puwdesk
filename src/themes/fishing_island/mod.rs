@@ -10,7 +10,12 @@ pub mod terrain;
 pub mod view;
 
 use super::Touch;
-use crate::{i18n::Language, mood::TimeOfDay, settings::ThemeOptions};
+use crate::{
+    audio::{Air, Heard},
+    i18n::Language,
+    mood::TimeOfDay,
+    settings::ThemeOptions,
+};
 use game::{Game, Now};
 use save::Progress;
 use std::{
@@ -120,6 +125,19 @@ impl Scene {
             self.pointer,
             measure,
         )
+    }
+    /// How the island sounds now, and what happened on it since any screen last asked.
+    pub fn take_sounds(&mut self) -> Heard {
+        let game = &mut self.shared.borrow_mut().game;
+        let [wind, rain, ..] = game.air();
+        Heard {
+            air: Air {
+                wind,
+                rain,
+                ..Air::default()
+            },
+            cues: std::mem::take(&mut game.cues),
+        }
     }
     pub fn click(&mut self, touch: Touch) {
         self.shared.borrow_mut().game.press(scene_point(touch));

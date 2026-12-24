@@ -428,21 +428,22 @@ unsafe extern "system" fn collect_screen(
     1
 }
 /// Every screen has weather of its own, so only the main one is heard, along with whatever the user
-/// touches on the others.
+/// touches on the others. It is asked first: screens that share one island share its sounds too.
 fn heard(walls: &mut [Wall]) -> Heard {
     let main = walls
         .iter()
         .position(|w| (w.rect.left, w.rect.top) == (0, 0))
         .unwrap_or(0);
-    let mut all = Heard::default();
+    let Some(wall) = walls.get_mut(main) else {
+        return Heard::default();
+    };
+    let mut all = wall.scene.take_sounds();
     for (index, wall) in walls.iter_mut().enumerate() {
-        let mut heard = wall.scene.take_sounds();
-        if index == main {
-            all.air = heard.air;
-        } else {
+        if index != main {
+            let mut heard = wall.scene.take_sounds();
             heard.cues.retain(|cue| *cue != Cue::Thunder);
+            all.cues.append(&mut heard.cues);
         }
-        all.cues.append(&mut heard.cues);
     }
     all
 }

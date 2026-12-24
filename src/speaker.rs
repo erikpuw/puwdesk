@@ -123,7 +123,7 @@ fn run(link: &Link) {
                 }
                 if synth.as_ref().is_none_or(|s| s.theme() != theme) {
                     if quiet {
-                        synth = Synth::new(theme);
+                        synth = Some(Synth::new(theme));
                     } else {
                         // The theme before this one fades out first.
                         mood = Mood::default();

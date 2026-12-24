@@ -12,6 +12,8 @@ pub enum Voice {
     Bass,
     Harp,
     Bell,
+    Guitar,
+    Flute,
 }
 /// Beat, length in beats, pitch (60 is middle C), loudness.
 pub type Note = (f32, f32, u8, f32);
@@ -78,6 +80,29 @@ impl Sounding {
                 90.,
                 0.9,
                 0.7,
+            ),
+            Voice::Guitar => (
+                tones([
+                    (1., 0.56, keep(2.6)),
+                    (2., 0.27, keep(1.3)),
+                    (3.001, 0.12, keep(0.7)),
+                    (4.003, 0.05, keep(0.35)),
+                ]),
+                110.,
+                2.2,
+                0.3,
+            ),
+            // The two close partials beat slowly against each other, like breath.
+            Voice::Flute => (
+                tones([
+                    (0.9985, 0.42, 1.),
+                    (1.0015, 0.36, 1.),
+                    (2., 0.17, 1.),
+                    (3., 0.05, 1.),
+                ]),
+                2.6,
+                1.6,
+                0.75,
             ),
         };
         Self {

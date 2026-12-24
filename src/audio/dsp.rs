@@ -1,11 +1,21 @@
 //! The few building blocks every sound is made of.
 
 use super::RATE;
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 
 /// How far a one-pole filter moves per sample to follow what is slower than `hz`.
 pub fn follow(hz: f32) -> f32 {
     1. - (-TAU * hz / RATE as f32).exp()
+}
+
+/// A smooth hump that starts and ends at 0 over `from..to`.
+pub fn hump(t: f32, from: f32, to: f32) -> f32 {
+    let q = (t - from) / (to - from);
+    if (0. ..1.).contains(&q) {
+        (q * PI).sin().powi(2)
+    } else {
+        0.
+    }
 }
 
 pub struct Noise(pub u32);

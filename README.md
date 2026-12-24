@@ -64,6 +64,8 @@ The island follows your clock. In the evening he goes home and smoke rises from 
 
 The Time and Weather lists next to Fishing Island keep one time of day or one kind of weather. Plants still grow by the real clock.
 
+Fishing Island has its own Music and Sounds, also off until you turn them on. You hear the waves and the weather, his footsteps, the door, the cast, the fish and the harvest.
+
 It runs at 30 frames per second to stay light. Its own Reduce motion option is next to it under Theme.
 
 ## Build

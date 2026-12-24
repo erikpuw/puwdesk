@@ -138,7 +138,7 @@ impl Scene {
     pub fn take_sounds(&mut self) -> Heard {
         match self {
             Self::Garden { scene, .. } => scene.take_sounds(),
-            Self::Island(_) => Heard::default(),
+            Self::Island(island) => island.take_sounds(),
         }
     }
     /// A left click; true while it started a drag that must be captured.
