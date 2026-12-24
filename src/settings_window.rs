@@ -7,7 +7,7 @@ use puwdesk::{
     settings::{
         Known, Media, PictureFit, Settings, Wallpaper, folder_files, save_settings, validate_file,
     },
-    themes::floating_garden,
+    themes::ThemeId,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -28,9 +28,7 @@ use windows::{
         Foundation::RECT as WinRect,
         Graphics::{
             Direct2D::{
-                Common::{
-                    D2D_RECT_F, D2D1_ALPHA_MODE_IGNORE, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
-                },
+                Common::{D2D_RECT_F, D2D1_ALPHA_MODE_IGNORE, D2D1_COLOR_F, D2D1_PIXEL_FORMAT},
                 D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_CAP_STYLE_ROUND,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
                 D2D1_LINE_JOIN_ROUND, D2D1_RENDER_TARGET_PROPERTIES,
@@ -42,8 +40,8 @@ use windows::{
                 DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
-                DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER,
-                DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TRIMMING,
+                DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
+                DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TRIMMING,
                 DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
                 DWRITE_WORD_WRAPPING_WRAP, DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat,
             },
@@ -80,8 +78,6 @@ use windows_sys::Win32::{
 const HEADING: i32 = 100;
 const LANG_LABEL: i32 = 101;
 const LANG: i32 = 102;
-const INTERACTION: i32 = 103;
-const REDUCED: i32 = 104;
 const EXIT: i32 = 106;
 const HINT: i32 = 107;
 const STARTUP: i32 = 108;
@@ -89,7 +85,6 @@ const ADD: i32 = 110;
 const REMOVE: i32 = 111;
 const FILES: i32 = 112;
 const EMPTY: i32 = 113;
-const THEME: i32 = 114;
 const SCROLL: i32 = 115;
 const FIT_LABEL: i32 = 116;
 const FIT: i32 = 117;
@@ -106,6 +101,37 @@ const NAV: [(i32, TextKey); 4] = [
 const VIDEO_PAGE: usize = 0;
 const IMAGE_PAGE: usize = 1;
 const THEME_PAGE: usize = 2;
+/// A theme's row: its picture button and its own options.
+struct ThemeCard {
+    theme: ThemeId,
+    tile: i32,
+    interaction: i32,
+    reduced: i32,
+    /// What its interaction option says.
+    interact: TextKey,
+}
+const CARDS: [ThemeCard; ThemeId::ALL.len()] = [
+    ThemeCard {
+        theme: ThemeId::FloatingGarden,
+        tile: 114,
+        interaction: 103,
+        reduced: 104,
+        interact: TextKey::Interaction,
+    },
+    ThemeCard {
+        theme: ThemeId::FishingIsland,
+        tile: 125,
+        interaction: 126,
+        reduced: 127,
+        interact: TextKey::IslandInteraction,
+    },
+];
+fn theme_name(theme: ThemeId, language: Language) -> &'static str {
+    match theme {
+        ThemeId::FloatingGarden => "Floating Garden",
+        ThemeId::FishingIsland => text(TextKey::FishingIsland, language),
+    }
+}
 const GENERAL_PAGE: usize = 3;
 const PICKER_DONE: u32 = WM_APP + 40;
 const PREVIEW_READY: u32 = WM_APP + 41;
@@ -118,8 +144,12 @@ const CLIENT: (i32, i32) = (660, 440);
 const NAV_WIDTH: i32 = 148;
 const FILE_TILE: (i32, i32) = (144, 81);
 const THEME_TILE: (i32, i32) = (204, 115);
-/// Left, top, width and height of the full-width row holding Floating Garden and its own options.
-const GARDEN_CARD: (i32, i32, i32, i32) = (NAV_WIDTH + 20, 50, CLIENT.0 - NAV_WIDTH - 40, 165);
+/// Left, top, width and height of the full-width row of the theme at `index`.
+fn card_rect(index: usize) -> (i32, i32, i32, i32) {
+    const HEIGHT: i32 = 165;
+    let top = 50 + index as i32 * (HEIGHT + 12);
+    (NAV_WIDTH + 20, top, CLIENT.0 - NAV_WIDTH - 40, HEIGHT)
+}
 const WIN_TILE: (i32, i32) = (160, 90);
 const TILE_BORDER: i32 = 3;
 const CAPTION: i32 = 24;
@@ -365,8 +395,7 @@ struct D2dUi {
 impl D2dUi {
     fn new(dpi: i32) -> windows::core::Result<Self> {
         unsafe {
-            let factory: ID2D1Factory =
-                D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let props = D2D1_RENDER_TARGET_PROPERTIES {
                 r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
@@ -656,7 +685,8 @@ struct UiState {
     close_pending: Cell<bool>,
     /// The files the list control currently holds, in order.
     listed: RefCell<Vec<PathBuf>>,
-    theme_preview: Option<PathBuf>,
+    /// By place in `CARDS`.
+    theme_previews: [Option<PathBuf>; CARDS.len()],
     windows_wallpaper: Option<PathBuf>,
     previews: RefCell<HashMap<PathBuf, Preview>>,
     /// How many previews the worker thread still owes.
@@ -684,7 +714,7 @@ impl UiState {
             picker: RefCell::new(None),
             close_pending: Cell::new(false),
             listed: RefCell::default(),
-            theme_preview: floating_garden::file("png").ok(),
+            theme_previews: CARDS.map(|card| card.theme.file("png").ok()),
             windows_wallpaper: current_windows_wallpaper(),
             previews: RefCell::default(),
             awaited: Cell::new(0),
@@ -723,8 +753,6 @@ impl UiState {
                 (ADD, add),
                 (ADD_FOLDER, TextKey::AddFolder),
                 (REMOVE, TextKey::RemoveFile),
-                (INTERACTION, TextKey::Interaction),
-                (REDUCED, TextKey::ReducedMotion),
                 (LANG_LABEL, TextKey::Language),
                 (FIT_LABEL, TextKey::PictureFit),
                 (STARTUP, TextKey::StartWithWindows),
@@ -732,6 +760,37 @@ impl UiState {
                 (EXIT, TextKey::Exit),
             ]) {
                 SetWindowTextW(GetDlgItem(hwnd, id), wide(text(key, s.language)).as_ptr());
+            }
+            for card in CARDS {
+                let options = s.options(card.theme);
+                for (id, words, on) in [
+                    (card.tile, theme_name(card.theme, s.language), false),
+                    (
+                        card.interaction,
+                        text(card.interact, s.language),
+                        options.interaction,
+                    ),
+                    (
+                        card.reduced,
+                        text(TextKey::ReducedMotion, s.language),
+                        options.reduced_motion,
+                    ),
+                ] {
+                    let control = GetDlgItem(hwnd, id);
+                    SetWindowTextW(control, wide(words).as_ptr());
+                    let state = if on { BST_CHECKED } else { BST_UNCHECKED };
+                    if id != card.tile {
+                        SendMessageW(control, BM_SETCHECK, state as usize, 0);
+                    }
+                    ShowWindow(
+                        control,
+                        if page == THEME_PAGE {
+                            SW_SHOWNA
+                        } else {
+                            SW_HIDE
+                        },
+                    );
+                }
             }
             let version = format!(
                 "{} v{}",
@@ -756,8 +815,6 @@ impl UiState {
             let chosen = PictureFit::ALL.iter().position(|f| *f == s.picture_fit);
             SendMessageW(fit, CB_SETCURSEL, chosen.unwrap_or(0), 0);
             for (id, on) in [
-                (INTERACTION, s.interaction),
-                (REDUCED, s.reduced_motion),
                 (STARTUP, self.startup.get()),
                 (NAV[0].0, page == 0),
                 (NAV[1].0, page == 1),
@@ -771,9 +828,10 @@ impl UiState {
                 self.refresh_files(hwnd, &s, media);
             } else if (page == THEME_PAGE
                 && self
-                    .theme_preview
-                    .as_ref()
-                    .is_some_and(|p| !self.previews.borrow().contains_key(p)))
+                    .theme_previews
+                    .iter()
+                    .flatten()
+                    .any(|p| !self.previews.borrow().contains_key(p)))
                 || (page == GENERAL_PAGE
                     && self
                         .windows_wallpaper
@@ -793,9 +851,6 @@ impl UiState {
                 (REMOVE, files),
                 (FIT_LABEL, page == IMAGE_PAGE),
                 (FIT, page == IMAGE_PAGE),
-                (THEME, page == THEME_PAGE),
-                (INTERACTION, page == THEME_PAGE),
-                (REDUCED, page == THEME_PAGE),
                 (LANG_LABEL, page == GENERAL_PAGE),
                 (LANG, page == GENERAL_PAGE),
                 (STARTUP, page == GENERAL_PAGE),
@@ -835,9 +890,9 @@ impl UiState {
                 }
                 SendMessageW(list, WM_SETREDRAW, 1, 0);
                 self.load_previews(hwnd);
-        if self.awaited.get() == 0 {
-            crate::desktop::clear_ram();
-        }
+                if self.awaited.get() == 0 {
+                    crate::desktop::clear_ram();
+                }
             }
             if let Some((_, path)) = settings.wallpaper.file()
                 && let Some(index) = files.iter().position(|file| file == path)
@@ -868,10 +923,11 @@ impl UiState {
                 .map(|index| files[index].clone())
                 .collect()
         };
-        let theme: Vec<_> = self.theme_preview.iter().cloned().collect();
+        let theme: Vec<_> = self.theme_previews.iter().flatten().cloned().collect();
         let win: Vec<_> = self.windows_wallpaper.iter().cloned().collect();
         let mut previews = self.previews.borrow_mut();
-        previews.retain(|path, _| near.contains(path) || theme.contains(path) || win.contains(path));
+        previews
+            .retain(|path, _| near.contains(path) || theme.contains(path) || win.contains(path));
         for (paths, size) in [(near, FILE_TILE), (theme, THEME_TILE), (win, WIN_TILE)] {
             let mut paths = paths;
             paths.retain(|path| !previews.contains_key(path));
@@ -896,7 +952,11 @@ impl UiState {
     fn previews_ready(&self, hwnd: HWND) {
         for loaded in self.loaded.1.try_iter() {
             self.awaited.set(self.awaited.get().saturating_sub(1));
-            let theme = Some(&loaded.path) == self.theme_preview.as_ref();
+            let theme = self
+                .theme_previews
+                .iter()
+                .flatten()
+                .any(|p| *p == loaded.path);
             let win = Some(&loaded.path) == self.windows_wallpaper.as_ref();
             let size = self.scaled(if theme {
                 THEME_TILE
@@ -906,7 +966,8 @@ impl UiState {
                 FILE_TILE
             });
             // A DPI change or a removal may have overtaken this result.
-            if loaded.size == size && (theme || win || self.listed.borrow().contains(&loaded.path)) {
+            if loaded.size == size && (theme || win || self.listed.borrow().contains(&loaded.path))
+            {
                 self.previews
                     .borrow_mut()
                     .insert(loaded.path, loaded.preview);
@@ -916,7 +977,10 @@ impl UiState {
         if self.awaited.get() == 0 {
             crate::desktop::clear_ram();
         }
-        for id in [FILES, THEME, WIN_WALLPAPER] {
+        for id in [FILES, WIN_WALLPAPER]
+            .into_iter()
+            .chain(CARDS.map(|card| card.tile))
+        {
             unsafe {
                 InvalidateRect(GetDlgItem(hwnd, id), null(), 0);
             }
@@ -958,10 +1022,17 @@ impl UiState {
             let width = CLIENT.0 - left - 20;
             let tile = |(w, h): (i32, i32)| (w + 2 * TILE_BORDER, h + 2 * TILE_BORDER + CAPTION);
             let theme = tile(THEME_TILE);
-            let (card_x, card_y, card_w, _) = GARDEN_CARD;
-            // The options sit right of the picture, centered on its height.
-            let options = 10 + theme.0 + 16;
-            for (id, x, y, w, h) in [
+            let cards = CARDS.iter().enumerate().flat_map(|(index, card)| {
+                let (x, y, w, _) = card_rect(index);
+                // The options sit right of the picture, centered on its height.
+                let options = 10 + theme.0 + 16;
+                [
+                    (card.tile, x + 10, y + 10, theme.0, theme.1),
+                    (card.interaction, x + options, y + 38, w - options - 12, 32),
+                    (card.reduced, x + options, y + 70, w - options - 12, 32),
+                ]
+            });
+            let others = [
                 (NAV[0].0, 8, 12, NAV_WIDTH - 16, 36),
                 (NAV[1].0, 8, 52, NAV_WIDTH - 16, 36),
                 (NAV[2].0, 8, 92, NAV_WIDTH - 16, 36),
@@ -976,9 +1047,6 @@ impl UiState {
                 (ADD, left, 392, 130, 32),
                 (ADD_FOLDER, left + 138, 392, 150, 32),
                 (REMOVE, left + 296, 392, 160, 32),
-                (THEME, card_x + 10, card_y + 10, theme.0, theme.1),
-                (INTERACTION, card_x + options, card_y + 38, card_w - options - 12, 32),
-                (REDUCED, card_x + options, card_y + 70, card_w - options - 12, 32),
                 (LANG_LABEL, left, 62, 200, 24),
                 (LANG, left + width - 180, 58, 180, 160),
                 (STARTUP, left, 96, width, 44),
@@ -986,7 +1054,8 @@ impl UiState {
                 (WIN_WALLPAPER, left, 212, width, 114),
                 (EXIT, left, 392, 130, 32),
                 (VERSION, left + 140, 398, width - 140, 20),
-            ] {
+            ];
+            for (id, x, y, w, h) in others.into_iter().chain(cards) {
                 let child = GetDlgItem(hwnd, id);
                 let [x, y, mut w, h] = [x, y, w, h].map(|v| self.scale(v));
                 if id == FILES {
@@ -1026,9 +1095,9 @@ impl UiState {
             SendMessageW(list, LVM_ARRANGE, LVA_DEFAULT as usize, 0);
             self.previews.borrow_mut().clear();
             self.load_previews(hwnd);
-        if self.awaited.get() == 0 {
-            crate::desktop::clear_ram();
-        }
+            if self.awaited.get() == 0 {
+                crate::desktop::clear_ram();
+            }
         }
     }
     fn erase(&self, hwnd: HWND, dc: HDC) {
@@ -1052,27 +1121,29 @@ impl UiState {
                     fill(dc, &line, LINE);
                 }
             } else if self.page.get() == THEME_PAGE {
-                let (x, y, w, h) = GARDEN_CARD;
-                let card = RECT {
-                    left: self.scale(x),
-                    top: self.scale(y),
-                    right: self.scale(x + w),
-                    bottom: self.scale(y + h),
-                };
                 let d2d_ref = self.d2d.borrow();
                 let Some(d2d) = d2d_ref.as_ref() else {
                     return;
                 };
-                if d2d.bind(dc, card) {
-                    let scale = self.dpi.get() as f32 / 96.0;
-                    let edge = D2D_RECT_F {
-                        left: 0.0,
-                        top: 0.0,
-                        right: (card.right - card.left) as f32,
-                        bottom: (card.bottom - card.top) as f32,
+                for index in 0..CARDS.len() {
+                    let (x, y, w, h) = card_rect(index);
+                    let card = RECT {
+                        left: self.scale(x),
+                        top: self.scale(y),
+                        right: self.scale(x + w),
+                        bottom: self.scale(y + h),
                     };
-                    d2d.stroke_rounded(inset_rect(edge, 0.5 * scale), 8.0 * scale, scale, LINE);
-                    d2d.end();
+                    if d2d.bind(dc, card) {
+                        let scale = self.dpi.get() as f32 / 96.0;
+                        let edge = D2D_RECT_F {
+                            left: 0.0,
+                            top: 0.0,
+                            right: (card.right - card.left) as f32,
+                            bottom: (card.bottom - card.top) as f32,
+                        };
+                        d2d.stroke_rounded(inset_rect(edge, 0.5 * scale), 8.0 * scale, scale, LINE);
+                        d2d.end();
+                    }
                 }
             }
         }
@@ -1100,17 +1171,24 @@ impl UiState {
             return CDRF_DODEFAULT as isize;
         }
         let id = info.hdr.idFrom as i32;
-        if id == THEME {
-            let theme = matches!(self.settings.borrow().wallpaper, Wallpaper::Theme);
+        if let Some(index) = CARDS.iter().position(|card| card.tile == id) {
+            let theme = CARDS[index].theme;
+            let (in_use, language) = {
+                let settings = self.settings.borrow();
+                (
+                    settings.wallpaper.theme_id() == Some(theme),
+                    settings.language,
+                )
+            };
             unsafe {
                 fill(info.hdc, &info.rc, BACKGROUND);
                 self.draw_tile(
                     info.hdc,
                     (info.rc.left, info.rc.top),
                     THEME_TILE,
-                    self.theme_preview.as_deref(),
-                    "Floating Garden",
-                    theme,
+                    self.theme_previews[index].as_deref(),
+                    theme_name(theme, language),
+                    in_use,
                     info.uItemState & CDIS_HOT != 0,
                     shows_focus(info.hdr.hwndFrom),
                 );
@@ -1192,7 +1270,8 @@ impl UiState {
                     ..r
                 };
                 d2d.draw_text(&words, inner, &d2d.body, DWRITE_TEXT_ALIGNMENT_LEADING, ink);
-            } else if matches!(id, INTERACTION | REDUCED | STARTUP) {
+            } else if id == STARTUP || CARDS.iter().any(|c| c.interaction == id || c.reduced == id)
+            {
                 d2d.fill_rect(r, BACKGROUND);
                 let side = 18.0 * scale;
                 let right = id == STARTUP;
@@ -1291,9 +1370,7 @@ impl UiState {
                 MUTED,
             ),
             EMPTY => d2d.draw_text(&words, r, &d2d.body, DWRITE_TEXT_ALIGNMENT_CENTER, MUTED),
-            VERSION => {
-                d2d.draw_text(&words, r, &d2d.small, DWRITE_TEXT_ALIGNMENT_TRAILING, MUTED)
-            }
+            VERSION => d2d.draw_text(&words, r, &d2d.small, DWRITE_TEXT_ALIGNMENT_TRAILING, MUTED),
             _ => {}
         }
         d2d.end();
@@ -1359,7 +1436,12 @@ impl UiState {
                     MUTED,
                 );
             }
-            d2d.stroke_rounded(inset_rect(pic_r, 0.5 * scale), 4.0 * scale, 1.0 * scale, LINE);
+            d2d.stroke_rounded(
+                inset_rect(pic_r, 0.5 * scale),
+                4.0 * scale,
+                1.0 * scale,
+                LINE,
+            );
             let text_left = pic_r.right + 14.0 * scale;
             let text_right = total_w - pad;
             let heading_r = D2D_RECT_F {
@@ -1519,7 +1601,13 @@ impl UiState {
                 };
                 if let Some(key) = key {
                     let words = wide(text(key, language));
-                    d2d.draw_text(&words, pic_r, &d2d.small, DWRITE_TEXT_ALIGNMENT_CENTER, MUTED);
+                    d2d.draw_text(
+                        &words,
+                        pic_r,
+                        &d2d.small,
+                        DWRITE_TEXT_ALIGNMENT_CENTER,
+                        MUTED,
+                    );
                 }
             }
             if in_use {
@@ -1572,11 +1660,11 @@ impl UiState {
             if let Some(page) = NAV.iter().position(|(nav, _)| *nav == id) {
                 if self.page.replace(page) != page {
                     if matches!(page, GENERAL_PAGE | THEME_PAGE) {
-                        let theme = self.theme_preview.as_ref();
                         let win = self.windows_wallpaper.as_ref();
-                        self.previews
-                            .borrow_mut()
-                            .retain(|path, _| Some(path) == theme || Some(path) == win);
+                        self.previews.borrow_mut().retain(|path, _| {
+                            Some(path) == win
+                                || self.theme_previews.iter().flatten().any(|p| p == path)
+                        });
                     }
                     self.refresh(hwnd);
                     crate::desktop::clear_ram();
@@ -1597,7 +1685,6 @@ impl UiState {
                     }
                     return self.refresh(hwnd);
                 }
-                THEME => settings.wallpaper = Wallpaper::Theme,
                 LANG => {
                     settings.language =
                         if SendMessageW(GetDlgItem(hwnd, LANG), CB_GETCURSEL, 0, 0) == 1 {
@@ -1613,9 +1700,21 @@ impl UiState {
                     };
                     settings.picture_fit = *fit;
                 }
-                INTERACTION => settings.interaction = checked,
-                REDUCED => settings.reduced_motion = checked,
-                _ => return,
+                _ => {
+                    let owns = |c: &&ThemeCard| [c.tile, c.interaction, c.reduced].contains(&id);
+                    let Some(card) = CARDS.iter().find(owns) else {
+                        return;
+                    };
+                    let mut options = settings.options(card.theme);
+                    if id == card.tile {
+                        settings.wallpaper = Wallpaper::theme(card.theme);
+                    } else if id == card.interaction {
+                        options.interaction = checked;
+                    } else {
+                        options.reduced_motion = checked;
+                    }
+                    settings.set_options(card.theme, options);
+                }
             }
             self.apply(hwnd, settings);
         }
@@ -2306,9 +2405,12 @@ impl SettingsWindow {
                 (ADD, "BUTTON", push),
                 (ADD_FOLDER, "BUTTON", push),
                 (REMOVE, "BUTTON", push),
-                (THEME, "BUTTON", push),
-                (INTERACTION, "BUTTON", check),
-                (REDUCED, "BUTTON", check),
+                (CARDS[0].tile, "BUTTON", push),
+                (CARDS[0].interaction, "BUTTON", check),
+                (CARDS[0].reduced, "BUTTON", check),
+                (CARDS[1].tile, "BUTTON", push),
+                (CARDS[1].interaction, "BUTTON", check),
+                (CARDS[1].reduced, "BUTTON", check),
                 (LANG_LABEL, "STATIC", SS_OWNERDRAW),
                 (
                     LANG,
@@ -2344,7 +2446,6 @@ impl SettingsWindow {
                 ShowWindow(GetDlgItem(hwnd, id), SW_SHOWNA);
             }
             ShowWindow(GetDlgItem(hwnd, HEADING), SW_SHOWNA);
-            SetWindowTextW(GetDlgItem(hwnd, THEME), wide("Floating Garden").as_ptr());
             // The scroll bar lies over the right edge of the list.
             let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
             SetWindowPos(GetDlgItem(hwnd, SCROLL), HWND_TOP, 0, 0, 0, 0, flags);
@@ -2448,7 +2549,7 @@ mod tests {
                 done,
                 "Cancel did not complete without blocking the owner loop"
             );
-            assert_eq!(state.settings.borrow().wallpaper, Wallpaper::Theme);
+            assert_eq!(state.settings.borrow().wallpaper, Wallpaper::default());
             assert!(state.picker.borrow().is_none());
             assert_ne!(IsWindowEnabled(GetDlgItem(hwnd, button)), 0);
             DestroyWindow(hwnd);
@@ -2463,6 +2564,21 @@ mod tests {
         let state = UiState::new(Rc::default(), PathBuf::new(), null_mut(), false);
         *state.picker.borrow_mut() = Some((token, Media::Video, receive, cancel));
         state
+    }
+
+    #[test]
+    fn theme_rows_fit_the_window_and_share_no_control() {
+        let (_, top, _, height) = card_rect(CARDS.len() - 1);
+        assert!(top + height <= CLIENT.1 - 12);
+        let mut ids: Vec<i32> = CARDS
+            .iter()
+            .flat_map(|c| [c.tile, c.interaction, c.reduced])
+            .chain(NAV.map(|(id, _)| id))
+            .chain([WIN_WALLPAPER])
+            .collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), CARDS.len() * 3 + NAV.len() + 1);
     }
 
     #[test]
@@ -2501,7 +2617,7 @@ mod tests {
         state.picked(null_mut(), 4);
         std::fs::remove_dir_all(folder).unwrap();
         assert_eq!(state.settings.borrow().videos, files);
-        assert_eq!(state.settings.borrow().wallpaper, Wallpaper::Theme);
+        assert_eq!(state.settings.borrow().wallpaper, Wallpaper::default());
     }
 
     #[test]
@@ -2523,7 +2639,7 @@ mod tests {
         let state = state(3, receive, Arc::new(AtomicBool::new(true)));
         state.close_pending.set(true);
         state.picked(null_mut(), 3);
-        assert_eq!(state.settings.borrow().wallpaper, Wallpaper::Theme);
+        assert_eq!(state.settings.borrow().wallpaper, Wallpaper::default());
         assert!(state.picker.borrow().is_none());
     }
 }

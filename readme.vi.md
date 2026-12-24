@@ -4,10 +4,10 @@
 
 <h1 align="center">puwdesk</h1>
 
-<p align="center"><b>Hình nền động cho Windows, có sẵn một khu vườn nổi trên mây.</b></p>
+<p align="center"><b>Hình nền động cho Windows, có sẵn khu vườn nổi trên mây và hòn đảo câu cá.</b></p>
 
 <p align="center">
-  Dùng theme Floating Garden, hoặc lấy video và ảnh của bạn làm hình nền.<br>
+  Dùng theme Floating Garden hay Câu cá, hoặc lấy video và ảnh của bạn làm hình nền.<br>
   Viết bằng Rust, tự tạm dừng khi bạn chơi game hay mở cửa sổ toàn màn hình.
 </p>
 
@@ -20,6 +20,7 @@
 | Tính năng | Làm gì |
 |---|---|
 | **Floating Garden** | Khu vườn trên mây có ngày và đêm theo giờ máy, thời tiết tự đổi. Bấm vào chim, chọc ong hay rung cây đều có phản ứng. |
+| **Câu cá** | Ông lão câu cá, làm vườn và nuôi cá trong ao bên bờ biển. Bấm vào thứ gì trên đảo thì ông đi tới làm việc đó. Bên trái là mặt biển trống để chừa chỗ cho icon desktop. |
 | **Video** | Phát lặp file MP4 hoặc MKV, không tiếng. |
 | **Hình nền** | Dùng file JPG hoặc PNG. Có bốn kiểu hiển thị: Fill, Fit, Stretch và Center. Lần đầu mở puwdesk đã có sẵn một bức tranh Sài Gòn trong danh sách. |
 | **Danh sách** | Thêm từng file hoặc cả thư mục, có ảnh xem trước. File trùng nội dung tự được bỏ qua. |
@@ -36,7 +37,7 @@ Bộ cài chưa có chữ ký số nên Windows SmartScreen có thể cảnh bá
 
 Nhấp phải vào icon puwdesk ở khay hệ thống để mở cài đặt hoặc thoát.
 
-Chọn mục Video hoặc Hình nền, bấm nút thêm file hay "Thêm thư mục...", rồi bấm vào ảnh xem trước để đổi hình nền. Muốn quay lại khu vườn thì vào mục Theme. Ngôn ngữ và chạy cùng Windows nằm ở mục Chung.
+Chọn mục Video hoặc Hình nền, bấm nút thêm file hay "Thêm thư mục...", rồi bấm vào ảnh xem trước để đổi hình nền. Floating Garden và Câu cá nằm ở mục Theme. Ngôn ngữ và chạy cùng Windows nằm ở mục Chung.
 
 Vài điều nên biết:
 
@@ -51,6 +52,14 @@ Ban ngày có chim, bướm và ong, ban đêm có đom đóm và sao băng. Tr�
 
 Rung cây có thể làm rơi một trong 100 món đồ để bạn kéo hoặc ném, trong đó có vài món đùa dành cho người lớn. Nếu thấy cảnh chuyển động nhiều quá, bật Giảm chuyển động cạnh Floating Garden ở mục Theme.
 
+## Câu cá
+
+Ban ngày ông lão tự ngồi câu. Bấm vào cầu câu, luống rau, cây ăn quả hay ao cá để giao việc khác cho ông. Hai sạp nhỏ gần bãi cát mở bảng cá và bảng rau củ quả, puwdesk nhớ những gì ông đã câu và hái được.
+
+Đảo chạy theo giờ máy. Buổi tối ông về nhà, ống khói có khói nấu cơm. Đêm ông ngủ, bấm cũng không dậy.
+
+Cảnh chạy 30 hình mỗi giây cho nhẹ máy. Tùy chọn Giảm chuyển động riêng của đảo nằm cạnh nó ở mục Theme.
+
 ## Build
 
 Cần Rust (MSVC) và Microsoft C++ Build Tools.
@@ -60,7 +69,7 @@ cargo test --locked
 cargo build --release --locked
 ```
 
-Tranh của Floating Garden không có trong repo, nên bản tự build chỉ dùng được video và ảnh. Xem thêm [nội dung đưa lên GitHub](docs/github-content.md).
+Tranh của các theme không có trong repo, nên bản tự build chỉ dùng được video và ảnh. Xem thêm [nội dung đưa lên GitHub](docs/github-content.md).
 
 ## Giấy phép
 

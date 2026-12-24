@@ -1,0 +1,1342 @@
+//! The rules of the island: what the old man does, what grows, what bites. Nothing here draws.
+
+use super::{
+    atlas,
+    data::{COCONUT, CROPS, FISH, GOODS, Name, POND_FISH, POND_KINDS, Rarity, TREE_KINDS, say},
+    route::Walk,
+    save::{Catch, Progress},
+    terrain::{
+        self as land, BED, BEDS, CROP_BOARD, DECK, FISH_BOARD, FRUIT_SPOTS, HOUSE, KY, KZ, PALMS,
+        PIER, PLANT_SPOTS, POND, Point, TREES, lerp, smooth,
+    },
+};
+use crate::i18n::Language;
+use std::f32::consts::{PI, TAU};
+
+/// Seconds a vegetable bed or a school of pond fish needs for each stage.
+const BED_STAGE: f32 = 600.;
+/// Seconds a fruit tree needs for each stage.
+const TREE_STAGE: f32 = 3600.;
+/// Seconds until a shaken tree is full of ripe fruit again.
+const FRUIT_BACK: f32 = 1800.;
+/// How much faster watered plants and fed fish grow, while one stage's time lasts.
+const CARE: f32 = 2.4;
+pub const RIPE: u8 = 3;
+pub const FULL_TREE: f32 = FRUIT_SPOTS.len() as f32;
+
+const DOOR_TIME: f32 = 2.;
+/// A board left open closes by itself, so it never covers the desktop for good.
+const BOARD_TIME: f32 = 90.;
+/// Where he casts when the pier itself is clicked.
+const USUAL_CAST: Point = [590., 700.];
+
+/// The moment on the user's clock.
+#[derive(Clone, Copy, Debug)]
+pub struct Now {
+    /// Seconds since 1970, for what grows while the wallpaper is not shown.
+    pub unix: f64,
+    /// Local time of day, 0 to 24.
+    pub hour: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Board {
+    Fish,
+    Goods,
+}
+impl Board {
+    pub const ALL: [Self; 2] = [Self::Fish, Self::Goods];
+    pub fn at(self) -> Point {
+        match self {
+            Self::Fish => FISH_BOARD,
+            Self::Goods => CROP_BOARD,
+        }
+    }
+    pub fn picture(self) -> &'static str {
+        match self {
+            Self::Fish => "board_fish",
+            Self::Goods => "board_crop",
+        }
+    }
+}
+
+/// Something he can be sent to do.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Job {
+    Fish,
+    Bed(usize),
+    Tree(usize),
+    Palm(usize),
+    House,
+    Board(Board),
+    Pond,
+    Walk(Point),
+}
+impl Job {
+    fn spot(self) -> Point {
+        match self {
+            Self::Fish => PIER.seat,
+            Self::Bed(i) => [BEDS[i][0] - 34., BEDS[i][1] + BED[1] + 17.],
+            Self::Tree(i) => [TREES[i][0] - 37., TREES[i][1] + 5.],
+            Self::Palm(i) => [PALMS[i].at[0] + 37., PALMS[i].at[1] + 4.],
+            Self::House => land::door(),
+            Self::Board(board) => {
+                let [x, y] = board.at();
+                [x - 12., y + if board == Board::Goods { 40. } else { 30. }]
+            }
+            Self::Pond => [DECK.x, DECK.y1 - 9.],
+            Self::Walk(to) => to,
+        }
+    }
+}
+
+/// What a point of the screen belongs to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Hit {
+    OpenBoard,
+    Man,
+    Pier,
+    Sea,
+    /// The water kept calm for the desktop icons.
+    Calm,
+    Job(Job),
+}
+
+/// What he is busy with, standing in one place.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Act {
+    Enter,
+    Leave,
+    Rest,
+    Sow(usize),
+    Water(usize),
+    Pick(usize),
+    PlantTree(usize),
+    WaterTree(usize),
+    ShakeTree(usize),
+    ShakePalm(usize),
+    Stock,
+    Feed,
+    Net,
+    Wave,
+    Look,
+}
+impl Act {
+    fn length(self) -> f32 {
+        match self {
+            Self::Enter | Self::Leave => DOOR_TIME,
+            Self::Rest => 9.,
+            Self::Sow(_) | Self::Pick(_) | Self::PlantTree(_) => 1.6,
+            Self::Water(_) | Self::WaterTree(_) | Self::Net => 2.2,
+            Self::ShakeTree(_) => 1.5,
+            Self::ShakePalm(_) => 1.4,
+            Self::Stock => 1.8,
+            Self::Feed => 3.2,
+            Self::Wave => 1.7,
+            Self::Look => f32::INFINITY,
+        }
+    }
+}
+
+/// A bed, a tree or the pond: empty at stage 0, ripe at stage 3.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Plot {
+    pub kind: usize,
+    pub stage: u8,
+    /// How far into the stage it is, 0 to 1.
+    pub grown: f32,
+    /// How much of the last watering or feeding is left, 0 to 1.
+    pub care: f32,
+}
+impl Plot {
+    pub fn new(kind: usize, stage: u8) -> Self {
+        Self {
+            kind,
+            stage,
+            ..Self::default()
+        }
+    }
+    /// Lets `seconds` pass; true when it reached another stage.
+    pub fn ripen(&mut self, mut seconds: f32, stage: f32) -> bool {
+        let before = self.stage;
+        while seconds > 0. && (1..RIPE).contains(&self.stage) {
+            let rate = if self.care > 0. { CARE } else { 1. };
+            let mut step = seconds.min((1. - self.grown) * stage / rate);
+            if self.care > 0. {
+                step = step.min(self.care * stage);
+            }
+            self.grown += step * rate / stage;
+            self.care = fade(self.care, step / stage);
+            seconds -= step;
+            if self.grown > 0.9999 {
+                self.stage += 1;
+                self.grown = 0.;
+            }
+        }
+        self.care = fade(self.care, seconds.max(0.) / stage);
+        self.stage != before
+    }
+}
+/// Counts down to exactly 0, so leftovers of rounding never keep a loop going.
+fn fade(value: f32, by: f32) -> f32 {
+    let left = value - by;
+    if left < 1e-4 { 0. } else { left }
+}
+
+#[derive(Default)]
+pub struct Man {
+    /// The game point he stands on.
+    pub at: Point,
+    /// Which way he looks; 0 faces the viewer.
+    pub face: f32,
+    pub path: Vec<Point>,
+    /// Length of his way so far, in double steps.
+    pub step: f32,
+    pub act: Option<Act>,
+    /// Seconds into `act`.
+    pub since: f32,
+    pub task: Option<Job>,
+    pub inside: bool,
+    /// How far the door is open, 0 to 1.
+    pub door: f32,
+}
+impl Man {
+    pub fn in_doorway(&self) -> bool {
+        matches!(self.act, Some(Act::Enter | Act::Leave))
+    }
+    fn turn(&mut self, to: f32, by: f32) {
+        self.face += angle(to - self.face) * by.min(1.);
+    }
+}
+/// The same angle between -PI and PI.
+fn angle(a: f32) -> f32 {
+    (a + PI).rem_euclid(TAU) - PI
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Phase {
+    #[default]
+    Cast,
+    Wait,
+    Bite,
+    Reel,
+    Show,
+}
+/// The line in the water.
+#[derive(Default)]
+pub struct Angling {
+    pub on: bool,
+    pub phase: Phase,
+    /// Seconds into the phase.
+    pub since: f32,
+    pub float: Point,
+    /// Seconds of waiting before the next bite.
+    pub bite: f32,
+    pub fish: usize,
+    pub size: u32,
+    /// The first of its kind.
+    pub fresh: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BitKind {
+    Crop(usize),
+    Fruit(usize),
+    Coconut,
+    Catch(usize),
+    Drop,
+    Pellet,
+    Leaf,
+}
+/// Something flying through the air, in screen points.
+pub struct Bit {
+    pub kind: BitKind,
+    pub at: Point,
+    pub speed: Point,
+    pub pull: f32,
+    pub life: f32,
+    pub turn: f32,
+    pub floor: Option<f32>,
+}
+pub struct Ring {
+    pub at: Point,
+    pub strength: f32,
+    pub age: f32,
+}
+pub struct Tag {
+    pub at: Point,
+    pub text: String,
+    pub age: f32,
+}
+pub const TAG_LIFE: f32 = 2.1;
+pub struct Puff {
+    pub age: f32,
+    pub size: f32,
+    pub sway: f32,
+    /// Smoke of the evening meal is thicker than that of a day's rest.
+    pub supper: bool,
+}
+pub const PUFF_LIFE: f32 = 4.5;
+pub const RINGS: usize = 12;
+
+#[derive(Clone, Copy, Default)]
+pub struct Swimmer {
+    pub at: Point,
+    pub heading: f32,
+    want: f32,
+    next: f32,
+    pub speed: f32,
+    pub size: f32,
+}
+impl Swimmer {
+    fn swim(&mut self, dt: f32, eager: f32, speed: f32, squash: f32) {
+        self.heading += angle(self.want - self.heading) * (dt * eager).min(1.);
+        self.at[0] += self.heading.cos() * speed * dt;
+        self.at[1] += self.heading.sin() * speed * dt * squash;
+    }
+}
+
+pub struct Game {
+    pub language: Language,
+    pub reduced_motion: bool,
+    /// Seconds the scene has been moving; starts over every four hours to stay precise.
+    pub time: f32,
+    pub hour: f32,
+    /// When the garden last grew.
+    grown_at: Option<f64>,
+    idle: f32,
+    /// He has been sent somewhere, so he waits longer before he goes fishing by himself.
+    ordered: bool,
+    pub man: Man,
+    pub line: Angling,
+    pub board: Option<Board>,
+    pub progress: Progress,
+    /// Something worth saving has happened.
+    pub unsaved: bool,
+    /// The little jump of each bed when it grows.
+    pub hop: [f32; BEDS.len()],
+    pub tree_shake: [f32; TREES.len()],
+    pub palm_shake: [f32; PALMS.len()],
+    /// Seconds the pond fish still have food to come for.
+    food: f32,
+    pub school: [Swimmer; 6],
+    pub shoal: [Swimmer; 8],
+    pub bits: Vec<Bit>,
+    pub rings: Vec<Ring>,
+    pub tags: Vec<Tag>,
+    pub smoke: Vec<Puff>,
+    walk: Walk,
+    seed: u32,
+}
+
+impl Game {
+    pub fn new(progress: Progress, now: Now, seed: u32) -> Self {
+        let mut game = Self {
+            language: Language::default(),
+            reduced_motion: false,
+            time: 0.,
+            hour: now.hour,
+            grown_at: progress.saved_at.map(|at| at as f64),
+            idle: 0.,
+            ordered: false,
+            man: Man {
+                at: land::door(),
+                ..Man::default()
+            },
+            line: Angling {
+                float: USUAL_CAST,
+                ..Angling::default()
+            },
+            board: None,
+            progress,
+            unsaved: false,
+            hop: Default::default(),
+            tree_shake: Default::default(),
+            palm_shake: Default::default(),
+            food: 0.,
+            school: Default::default(),
+            shoal: Default::default(),
+            bits: Vec::new(),
+            rings: Vec::new(),
+            tags: Vec::new(),
+            smoke: Vec::new(),
+            walk: Walk::default(),
+            seed: seed.max(1),
+        };
+        for i in 0..game.school.len() {
+            game.school[i] = Swimmer {
+                at: [
+                    POND.at[0] + game.between(-90., 90.),
+                    POND.at[1] + game.between(-22., 22.),
+                ],
+                heading: game.between(0., TAU),
+                want: game.between(0., TAU),
+                next: game.between(0., 3.),
+                speed: 13. + i as f32,
+                size: 1.,
+            };
+        }
+        for i in 0..game.shoal.len() {
+            game.shoal[i] = Swimmer {
+                at: [game.between(470., 900.), game.between(200., 1000.)],
+                heading: game.between(0., TAU),
+                want: game.between(0., TAU),
+                next: game.between(1., 5.),
+                speed: game.between(12., 26.),
+                size: game.between(0.7, 1.35),
+            };
+        }
+        game.grow(now);
+        if game.is_home_time() {
+            game.rest();
+        }
+        game
+    }
+
+    fn unit(&mut self) -> f32 {
+        crate::themes::random_unit(&mut self.seed)
+    }
+    fn between(&mut self, a: f32, b: f32) -> f32 {
+        lerp(a, b, self.unit())
+    }
+    fn chance(&mut self, p: f32) -> bool {
+        self.unit() < p
+    }
+    fn say(&self, vi: &'static str, en: &'static str) -> &'static str {
+        say((vi, en), self.language)
+    }
+
+    /// Evenings are for home, and nobody works before dawn.
+    pub fn is_home_time(&self) -> bool {
+        !(5.5..19.).contains(&self.hour)
+    }
+    pub fn is_asleep(&self) -> bool {
+        self.man.inside && !(5.5..21.).contains(&self.hour)
+    }
+
+    // ---------- What he does ----------
+
+    /// Sends him to do `job`, dropping what he is doing.
+    pub fn order(&mut self, job: Job) {
+        self.line.on = false;
+        self.ordered = true;
+        self.man.task = Some(job);
+        if self.man.in_doorway() {
+            return; // First through the door, then to the new job.
+        }
+        if self.man.inside {
+            self.leave();
+        } else {
+            self.go();
+        }
+    }
+    fn go(&mut self) {
+        self.man.act = None;
+        let Some(job) = self.man.task else { return };
+        let from = self.man.at;
+        let to = self.walk.nearest(job.spot(), from);
+        self.man.path = if (to[0] - from[0]).hypot(to[1] - from[1]) < 3. {
+            Vec::new()
+        } else {
+            self.walk.route(from, to)
+        };
+        if self.man.path.is_empty() {
+            self.arrive();
+        }
+    }
+    fn begin(&mut self, act: Act) {
+        self.man.act = Some(act);
+        self.man.since = 0.;
+    }
+    fn rest(&mut self) {
+        self.man.inside = true;
+        self.begin(Act::Rest);
+    }
+    fn leave(&mut self) {
+        self.man.inside = false;
+        self.begin(Act::Leave);
+    }
+    fn arrive(&mut self) {
+        let Some(job) = self.man.task.take() else {
+            return;
+        };
+        let by_stage = |stage: u8, empty: Act, growing: Act, ripe: Act| match stage {
+            0 => empty,
+            RIPE.. => ripe,
+            _ => growing,
+        };
+        match job {
+            Job::Fish => {
+                self.line.on = true;
+                self.cast(self.line.float);
+            }
+            Job::Bed(i) => self.begin(by_stage(
+                self.progress.beds[i].stage,
+                Act::Sow(i),
+                Act::Water(i),
+                Act::Pick(i),
+            )),
+            Job::Tree(i) => self.begin(by_stage(
+                self.progress.trees[i].plot.stage,
+                Act::PlantTree(i),
+                Act::WaterTree(i),
+                Act::ShakeTree(i),
+            )),
+            Job::Palm(i) => self.begin(Act::ShakePalm(i)),
+            Job::Pond => self.begin(by_stage(
+                self.progress.pond.stage,
+                Act::Stock,
+                Act::Feed,
+                Act::Net,
+            )),
+            Job::House => self.begin(Act::Enter),
+            Job::Board(board) => {
+                self.board = Some(board);
+                self.begin(Act::Look);
+            }
+            Job::Walk(_) => {}
+        }
+    }
+    /// `act` has taken its time: this is what comes of it.
+    fn finish(&mut self, act: Act) {
+        match act {
+            Act::Enter => {
+                self.rest();
+                match self.man.task.take() {
+                    None | Some(Job::House) => {}
+                    Some(job) => self.order(job),
+                }
+            }
+            Act::Leave => self.go(),
+            Act::Rest => self.leave(),
+            Act::Sow(i) => {
+                let bed = &mut self.progress.beds[i];
+                *bed = Plot::new((bed.kind + 1) % CROPS, 1);
+                let kind = bed.kind;
+                let name = self.good(kind);
+                self.hop[i] = 1.;
+                let text = format!("{} {name}", self.say("Gieo", "Sowed"));
+                self.tag(raise(land::foot(BEDS[i]), 40.), text);
+            }
+            Act::Water(i) => {
+                self.progress.beds[i].care = 1.;
+                let name = self.good(self.progress.beds[i].kind);
+                let text = format!("{} {name}", self.say("Đã tưới", "Watered"));
+                self.tag(raise(land::foot(BEDS[i]), 56.), text);
+            }
+            Act::Pick(i) => {
+                let kind = self.progress.beds[i].kind;
+                let [x, y] = land::foot(BEDS[i]);
+                self.progress.beds[i].stage = 0;
+                for [dx, dy] in PLANT_SPOTS {
+                    self.bits.push(Bit {
+                        kind: BitKind::Crop(kind),
+                        at: [x + dx, y + dy],
+                        speed: [(self.man.at[0] - x - dx) * 1.1, -170.],
+                        pull: 330.,
+                        life: 0.95,
+                        turn: 0.,
+                        floor: None,
+                    });
+                }
+                self.earn(kind, PLANT_SPOTS.len() as u32, [x, y - 56.]);
+            }
+            Act::PlantTree(i) => {
+                let plot = &mut self.progress.trees[i].plot;
+                *plot = Plot::new(plot.kind, 1);
+                let name = self.good(CROPS + self.progress.trees[i].plot.kind);
+                let text = match self.language {
+                    Language::Vi => format!("Trồng cây {name}"),
+                    Language::En => format!("Planted: {name} tree"),
+                };
+                self.tag(raise(land::foot(TREES[i]), 60.), text);
+            }
+            Act::WaterTree(i) => {
+                self.progress.trees[i].plot.care = 1.;
+                let name = self.good(CROPS + self.progress.trees[i].plot.kind);
+                let text = match self.language {
+                    Language::Vi => format!("Đã tưới cây {name}"),
+                    Language::En => format!("Watered the {name} tree"),
+                };
+                self.tag(raise(land::foot(TREES[i]), 110.), text);
+            }
+            Act::ShakeTree(i) => self.shake_tree(i),
+            Act::ShakePalm(i) => {
+                let (top, foot) = (land::crown(i), land::foot(PALMS[i].at));
+                self.palm_shake[i] = 1.;
+                self.bits.push(Bit {
+                    kind: BitKind::Coconut,
+                    at: [top[0] + 6., top[1] + 14.],
+                    speed: [10., 0.],
+                    pull: 460.,
+                    life: 2.4,
+                    turn: 0.,
+                    floor: Some(foot[1] + 10.),
+                });
+                self.earn(COCONUT, 1, [top[0], foot[1] - 110.]);
+            }
+            Act::Stock => {
+                let pond = &mut self.progress.pond;
+                *pond = Plot::new((pond.kind + 1) % POND_KINDS, 1);
+                for i in 0..self.school.len() {
+                    self.school[i].at = [
+                        DECK.x + self.between(-26., 26.),
+                        DECK.y1 + self.between(16., 36.),
+                    ];
+                }
+                self.splash(land::pool([DECK.x, DECK.y1 + 26.]), 10, 0.5);
+                let name = self.pond_fish();
+                let text = match self.language {
+                    Language::Vi => format!("Thả {name} con"),
+                    Language::En => format!("Released young {name}"),
+                };
+                self.tag(land::lift(self.man.at, 118.), text);
+            }
+            Act::Feed => {
+                self.progress.pond.care = 1.;
+                let text = self.say("Đã cho cá ăn", "Fed the fish").into();
+                self.tag(land::lift(self.man.at, 118.), text);
+            }
+            Act::Net => self.empty_pond(),
+            Act::Wave | Act::Look => return,
+        }
+        self.unsaved |= !matches!(act, Act::Enter | Act::Leave | Act::Rest);
+    }
+    fn shake_tree(&mut self, i: usize) {
+        let [x, y] = land::foot(TREES[i]);
+        self.tree_shake[i] = 1.;
+        if !self.reduced_motion {
+            for _ in 0..10 {
+                let bit = Bit {
+                    kind: BitKind::Leaf,
+                    at: [
+                        x + self.between(-50., 50.),
+                        y - 78. + self.between(-20., 20.),
+                    ],
+                    speed: [self.between(-20., 20.), self.between(12., 40.)],
+                    pull: 12.,
+                    life: self.between(1.6, 2.6),
+                    turn: self.between(0., TAU),
+                    floor: None,
+                };
+                self.bits.push(bit);
+            }
+        }
+        let tree = &mut self.progress.trees[i];
+        let (kind, count) = (tree.plot.kind, tree.fruit as usize);
+        if count == 0 {
+            let text = self.say("Quả chưa chín lại", "No ripe fruit yet").into();
+            return self.tag([x, y - 130.], text);
+        }
+        tree.fruit = 0.;
+        for [dx, dy] in &FRUIT_SPOTS[..count] {
+            let bit = Bit {
+                kind: BitKind::Fruit(kind),
+                at: [x + dx, y + dy],
+                speed: [self.between(-14., 14.), 0.],
+                pull: 420.,
+                life: 1.9,
+                turn: 0.,
+                floor: Some(y + self.between(4., 22.)),
+            };
+            self.bits.push(bit);
+        }
+        self.earn(CROPS + kind, count as u32, [x, y - 130.]);
+    }
+    fn empty_pond(&mut self) {
+        let fish = POND_FISH + self.progress.pond.kind;
+        let [x, y] = land::pool([DECK.x + 24., DECK.y1 + 24.]);
+        let count = self.school.len();
+        let name = self.pond_fish();
+        for i in 0..count {
+            let [small, large] = FISH[fish].size;
+            let size = self.between(small, large).round() as u32;
+            self.progress.caught[fish].add(size);
+            let bit = Bit {
+                kind: BitKind::Catch(fish),
+                at: [x + (i as f32 - 2.5) * 11., y + self.between(-8., 8.)],
+                speed: [(i as f32 - 3.6) * 24., self.between(-235., -150.)],
+                pull: 330.,
+                life: self.between(1., 1.25),
+                turn: self.between(-1.5, -0.2),
+                floor: None,
+            };
+            self.bits.push(bit);
+        }
+        self.splash([x, y], 18, 0.8);
+        self.progress.pond.stage = 0;
+        self.tag(land::lift(self.man.at, 118.), format!("+{count} {name}"));
+    }
+    fn good(&self, good: usize) -> &'static str {
+        say(GOODS[good], self.language)
+    }
+    fn pond_fish(&self) -> String {
+        let name: Name = FISH[POND_FISH + self.progress.pond.kind].name;
+        say(name, self.language).to_lowercase()
+    }
+    fn earn(&mut self, good: usize, count: u32, at: Point) {
+        let total = &mut self.progress.goods[good];
+        *total = total.saturating_add(count);
+        let text = format!("+{count} {}", self.good(good));
+        self.tag(at, text);
+    }
+    fn tag(&mut self, at: Point, text: String) {
+        self.tags.push(Tag { at, text, age: 0. });
+    }
+    fn splash(&mut self, at: Point, drops: usize, k: f32) {
+        for _ in 0..drops {
+            let bit = Bit {
+                kind: BitKind::Drop,
+                at,
+                speed: [self.between(-60., 60.) * k, self.between(-150., -60.) * k],
+                pull: 420.,
+                life: self.between(0.4, 0.7),
+                turn: 0.,
+                floor: None,
+            };
+            self.bits.push(bit);
+        }
+        self.ring(at, 1.3 * k);
+    }
+    fn ring(&mut self, at: Point, strength: f32) {
+        self.rings.push(Ring {
+            at,
+            strength,
+            age: 0.,
+        });
+    }
+
+    // ---------- Fishing ----------
+
+    fn cast(&mut self, float: Point) {
+        self.line.float = float;
+        self.line.bite = self.between(3.5, 8.);
+        self.phase(Phase::Cast);
+    }
+    fn phase(&mut self, phase: Phase) {
+        self.line.phase = phase;
+        self.line.since = 0.;
+    }
+    /// Which fish is on the hook. A quick pull doubles the chance of the rare ones.
+    fn roll(&mut self, quick: bool) -> usize {
+        let weights = FISH.each_ref().map(|fish| {
+            let mut weight = fish.rarity.weight();
+            if let Some([from, to]) = fish.hours {
+                weight *= if (from..to).contains(&self.hour) {
+                    2.
+                } else {
+                    0.08
+                };
+            }
+            if quick && matches!(fish.rarity, Rarity::Rare | Rarity::VeryRare) {
+                weight *= 2.;
+            }
+            weight
+        });
+        let mut left = self.unit() * weights.iter().sum::<f32>();
+        weights
+            .iter()
+            .position(|weight| {
+                left -= weight;
+                left <= 0. && *weight > 0.
+            })
+            .unwrap_or(0)
+    }
+    /// Pulls the rod: `quick` within the first moments of a bite.
+    fn hook(&mut self, quick: bool) {
+        self.line.fish = self.roll(quick);
+        let [small, large] = FISH[self.line.fish].size;
+        self.line.size = lerp(small, large, self.unit().powf(1.6)).round() as u32;
+        self.phase(Phase::Reel);
+        self.splash(self.line.float, 16, 1.);
+    }
+    fn fish(&mut self, dt: f32) {
+        self.line.since += dt;
+        let since = self.line.since;
+        match self.line.phase {
+            Phase::Cast if since > 1.25 => {
+                self.phase(Phase::Wait);
+                self.splash(self.line.float, 7, 0.6);
+            }
+            Phase::Wait if since > self.line.bite => {
+                self.phase(Phase::Bite);
+                self.ring(self.line.float, 1.);
+            }
+            Phase::Bite => {
+                if self.chance(dt * 5.) {
+                    self.ring(self.line.float, 0.8);
+                }
+                if since > 2.6 {
+                    if self.chance(0.5) {
+                        self.hook(false);
+                    } else {
+                        let text = self.say("Sẩy rồi!", "It got away!").into();
+                        self.tag(raise(self.line.float, 40.), text);
+                        self.phase(Phase::Wait);
+                        self.line.bite = self.between(3.5, 8.);
+                    }
+                }
+            }
+            Phase::Reel if since > 1.5 => {
+                self.phase(Phase::Show);
+                let caught = &mut self.progress.caught[self.line.fish];
+                self.line.fresh = caught.count == 0;
+                caught.add(self.line.size);
+                self.unsaved = true;
+            }
+            Phase::Reel if since < 0.6 => {
+                if self.chance(dt * 9.) {
+                    let [x, y] = self.line.float;
+                    self.ring([x + self.reel_wiggle(), y], 0.8);
+                }
+            }
+            Phase::Show if since > 3.2 => self.cast(self.line.float),
+            _ => {}
+        }
+    }
+    /// How far the hooked fish pulls the line sideways.
+    pub fn reel_wiggle(&self) -> f32 {
+        (self.time * 15.).sin() * (1. - smooth(0.4, 0.6, self.line.since)) * 14.
+    }
+
+    // ---------- The mouse ----------
+
+    /// Where he would walk to when sent to the game point.
+    pub fn nearest(&mut self, to: Point) -> Point {
+        self.walk.nearest(to, self.man.at)
+    }
+    /// What the screen point belongs to.
+    pub fn hit(&self, p: Point) -> Hit {
+        if self.board.is_some() {
+            return Hit::OpenBoard;
+        }
+        let man = land::lift(self.man.at, 0.);
+        let biting = self.line.on && self.line.phase == Phase::Bite;
+        if !self.man.inside
+            && !biting
+            && (p[0] - man[0]).abs() < 24.
+            && (man[1] - 84.0..man[1] + 8.).contains(&p[1])
+        {
+            return Hit::Man;
+        }
+        for board in Board::ALL {
+            if atlas::covers(board.picture(), land::foot(board.at()), p) {
+                return Hit::Job(Job::Board(board));
+            }
+        }
+        for i in [3, 4, 5, 0, 1, 2] {
+            let [x, y] = land::foot(BEDS[i]);
+            let leaves = if self.progress.beds[i].stage > 1 {
+                24.
+            } else {
+                10.
+            };
+            if (p[0] - x).abs() < BED[0] + 6.
+                && (y - BED[1] - leaves..y + BED[1] + 6.).contains(&p[1])
+            {
+                return Hit::Job(Job::Bed(i));
+            }
+        }
+        for i in [1, 0] {
+            if atlas::covers(["crown0", "crown1"][i], land::crown(i), p)
+                || atlas::covers(["trunk0", "trunk1"][i], land::foot(PALMS[i].at), p)
+            {
+                return Hit::Job(Job::Palm(i));
+            }
+        }
+        for i in [2, 0, 1] {
+            let foot = land::foot(TREES[i]);
+            if land::is_near(p, foot, 34., 20.) || atlas::covers(&self.tree_picture(i), foot, p) {
+                return Hit::Job(Job::Tree(i));
+            }
+        }
+        if atlas::covers("house", [0.; 2], p) {
+            return Hit::Job(Job::House);
+        }
+        if land::pond_distance(p[0], (p[1] + POND.water * KY) / KZ) > 4.
+            || atlas::covers("deck", [0.; 2], p)
+        {
+            return Hit::Job(Job::Pond);
+        }
+        let ground = land::pick(p);
+        if land::on_pier(ground[0], ground[1], 0.) {
+            Hit::Pier
+        } else if land::shore_distance(ground[0], ground[1] / KZ) > 16. {
+            Hit::Job(Job::Walk(ground))
+        } else if p[0] < 470. {
+            Hit::Calm
+        } else {
+            Hit::Sea
+        }
+    }
+    pub fn tree_picture(&self, i: usize) -> String {
+        let plot = self.progress.trees[i].plot;
+        // An empty hole looks the same whatever is planted next.
+        let kind = if plot.stage == 0 { 0 } else { plot.kind };
+        format!("tree{kind}{}", plot.stage)
+    }
+    /// Where the float lands when the screen point is clicked: within reach, clear of pier and shore.
+    pub fn reach([x, y]: Point) -> Point {
+        let (dx, dy) = (x.min(690.) - 748., y - 640.);
+        let distance = dx.hypot(dy).max(1.);
+        let far = distance.clamp(90., 285.);
+        [
+            (748. + dx / distance * far).min(690.),
+            (640. + dy / distance * far).clamp(430., 900.),
+        ]
+    }
+    pub fn press(&mut self, p: Point) {
+        let hit = self.hit(p);
+        self.idle = 0.;
+        match hit {
+            Hit::OpenBoard => return self.close_board(),
+            Hit::Sea | Hit::Pier | Hit::Man if self.line.on && self.line.phase == Phase::Bite => {
+                return self.hook(self.line.since < 1.2);
+            }
+            Hit::Calm => {
+                self.ring(p, 1.);
+                return self.ring(p, 0.6);
+            }
+            _ => {}
+        }
+        if self.is_home_time() {
+            // Nobody calls him out at night, but the boards can still be read.
+            if let Hit::Job(Job::Board(board)) = hit {
+                self.board = Some(board);
+                return;
+            }
+            if hit == Hit::Sea {
+                self.ring(p, 0.7);
+            }
+            let text = if self.is_asleep() {
+                self.say("Suỵt, ông đang ngủ", "Shh, he is asleep")
+            } else {
+                self.say("Tối rồi, ông nghỉ tay", "It is late, he is done for today")
+            };
+            return self.tag(land::house_top(0., 0., HOUSE.wall + 128.), text.into());
+        }
+        match hit {
+            Hit::Man if self.line.on => {
+                if self.line.phase == Phase::Wait {
+                    let text = self
+                        .say("Suỵt, cá đang tới…", "Shh, a fish is coming…")
+                        .into();
+                    self.tag(land::lift(self.man.at, 104.), text);
+                }
+            }
+            Hit::Man => {
+                if self.man.path.is_empty() && self.man.act.is_none() {
+                    self.begin(Act::Wave);
+                }
+            }
+            Hit::Sea | Hit::Pier => {
+                let float = if hit == Hit::Sea {
+                    Self::reach(p)
+                } else {
+                    USUAL_CAST
+                };
+                self.ring(p, 0.7);
+                if !self.line.on {
+                    self.line.float = float;
+                    self.order(Job::Fish);
+                } else if self.line.phase == Phase::Wait {
+                    self.cast(float);
+                }
+            }
+            Hit::Job(job) => self.order(job),
+            Hit::OpenBoard | Hit::Calm => {}
+        }
+    }
+    pub fn close_board(&mut self) {
+        self.board = None;
+        if self.man.act == Some(Act::Look) {
+            self.man.act = None;
+        }
+    }
+
+    // ---------- Time ----------
+
+    pub fn update(&mut self, dt: f32, now: Now) {
+        self.time = (self.time + dt) % 14400.;
+        self.idle += dt;
+        self.hour = now.hour;
+        self.grow(now);
+        self.walk_on(dt);
+        self.work(dt);
+        self.pass_door(dt);
+        if self.line.on {
+            self.fish(dt);
+        }
+        for hop in &mut self.hop {
+            *hop = (*hop - dt * 2.).max(0.);
+        }
+        for shake in self.tree_shake.iter_mut().chain(&mut self.palm_shake) {
+            *shake = (*shake - dt * 0.8).max(0.);
+        }
+        self.swim_pond(dt);
+        self.swim_sea(dt);
+        self.fly(dt);
+        if self.board.is_some() && self.idle > BOARD_TIME {
+            self.close_board();
+        }
+        self.keep_day();
+        self.face_work();
+    }
+    /// Everything grows by the user's clock, also while the wallpaper was hidden or puwdesk closed.
+    fn grow(&mut self, now: Now) {
+        let since = now.unix - self.grown_at.unwrap_or(now.unix);
+        if self.grown_at.is_some() && (0. ..1.).contains(&since) {
+            return;
+        }
+        self.grown_at = Some(now.unix);
+        // A clock set back must not undo anything.
+        let seconds = since.clamp(0., 30. * 86400.) as f32;
+        for (bed, hop) in self.progress.beds.iter_mut().zip(&mut self.hop) {
+            if bed.ripen(seconds, BED_STAGE) {
+                *hop = 1.;
+            }
+        }
+        for tree in &mut self.progress.trees {
+            tree.plot.ripen(seconds, TREE_STAGE);
+            if tree.plot.stage == RIPE {
+                tree.fruit = (tree.fruit + seconds * FULL_TREE / FRUIT_BACK).min(FULL_TREE);
+            }
+        }
+        self.progress.pond.ripen(seconds, BED_STAGE);
+        self.progress.saved_at = Some(now.unix.max(0.) as u64);
+    }
+    fn walk_on(&mut self, dt: f32) {
+        let Some(&next) = self.man.path.first() else {
+            return;
+        };
+        let (dx, dy) = (next[0] - self.man.at[0], next[1] - self.man.at[1]);
+        let distance = dx.hypot(dy / KZ);
+        let pace = 112. * dt;
+        if distance > 1. {
+            self.man.turn(dx.atan2(dy / KZ), dt * 9.);
+        }
+        self.man.step += pace / 82.;
+        if distance > pace {
+            self.man.at[0] += dx / distance * pace;
+            self.man.at[1] += dy / distance * pace;
+            return;
+        }
+        self.man.at = next;
+        self.man.path.remove(0);
+        if self.man.path.is_empty() {
+            self.arrive();
+        }
+    }
+    fn work(&mut self, dt: f32) {
+        let Some(act) = self.man.act else { return };
+        self.man.since += dt;
+        match act {
+            Act::Water(_) | Act::WaterTree(_) if self.chance(dt * 40.) => {
+                let [x, y] = land::lift(self.man.at, 0.);
+                let bit = Bit {
+                    kind: BitKind::Drop,
+                    at: [
+                        x + 49. + self.between(-4., 4.),
+                        y - 36. + self.between(-3., 3.),
+                    ],
+                    speed: [self.between(6., 26.), self.between(-24., 6.)],
+                    pull: 300.,
+                    life: 0.42,
+                    turn: 0.,
+                    floor: None,
+                };
+                self.bits.push(bit);
+            }
+            Act::ShakeTree(i) => self.tree_shake[i] = 0.6,
+            Act::ShakePalm(i) => self.palm_shake[i] = 0.6,
+            Act::Stock | Act::Feed if self.man.since > 0.3 => {
+                if self.progress.pond.stage > 0 {
+                    self.food = 4.;
+                }
+                if self.chance(dt * 26.) {
+                    let [x, y] = land::lift(self.man.at, 0.);
+                    let bit = Bit {
+                        kind: BitKind::Pellet,
+                        at: [x - 17., y - 34.],
+                        speed: [self.between(-44., 34.), self.between(-70., -20.)],
+                        pull: 300.,
+                        life: self.between(0.5, 0.64),
+                        turn: 0.,
+                        floor: None,
+                    };
+                    self.bits.push(bit);
+                }
+            }
+            _ => {}
+        }
+        if self.man.since >= act.length() && !(act == Act::Rest && self.is_home_time()) {
+            self.man.act = None;
+            self.finish(act);
+        }
+    }
+    /// In and out of the house: the door opens, he steps through, the door closes.
+    fn pass_door(&mut self, dt: f32) {
+        self.man.door = 0.;
+        if !self.man.in_doorway() {
+            return;
+        }
+        let entering = self.man.act == Some(Act::Enter);
+        let since = self.man.since;
+        let through = ((since - 0.5) / 0.95).clamp(0., 1.);
+        let into = if entering { through } else { 1. - through };
+        self.man.door = smooth(0., 0.5, since) * (1. - smooth(1.5, 1.96, since));
+        self.man.at = land::house_at(-10., lerp(HOUSE.d / 2. + 16., HOUSE.d / 2. - 28., into));
+        self.man.face = if entering { PI } else { 0. } - HOUSE.yaw;
+        if (0.001..0.999).contains(&through) {
+            self.man.step += dt * 0.62;
+        }
+    }
+    fn swim_pond(&mut self, dt: f32) {
+        self.food = (self.food - dt).max(0.);
+        if self.food > 0. && self.chance(dt * 5.) {
+            let at = [
+                DECK.x + self.between(-34., 34.),
+                DECK.y1 + self.between(16., 48.),
+            ];
+            self.ring(land::pool(at), 0.32);
+        }
+        for i in 0..self.school.len() {
+            let mut fish = self.school[i];
+            fish.next -= dt;
+            if fish.next < 0. {
+                fish.next = self.between(1.2, 4.);
+                fish.want = fish.heading + self.between(-1.5, 1.5);
+            }
+            let [x, y] = fish.at;
+            let meal = [
+                DECK.x + (i as f32 - 2.5) * 13.,
+                DECK.y1 + 26. + (i % 3) as f32 * 9.,
+            ];
+            if self.food > 0. {
+                fish.want = ((meal[1] - y) / KZ).atan2(meal[0] - x);
+                let speed = (6. + (meal[0] - x).hypot(meal[1] - y) * 1.5).min(70.);
+                fish.swim(dt, 5., speed, KZ);
+            } else {
+                if land::pond_distance(x, y / KZ) < 27. {
+                    fish.want = ((POND.at[1] + 8. - y) / KZ).atan2(POND.at[0] - x);
+                }
+                fish.swim(dt, 2., fish.speed, KZ);
+            }
+            self.school[i] = fish;
+        }
+    }
+    fn swim_sea(&mut self, dt: f32) {
+        let float = self.line.float;
+        let tempted = self.line.on
+            && match self.line.phase {
+                Phase::Wait => self.line.bite - self.line.since < 2.4,
+                Phase::Bite => true,
+                _ => false,
+            };
+        for i in 0..self.shoal.len() {
+            let mut fish = self.shoal[i];
+            fish.next -= dt;
+            if fish.next < 0. {
+                fish.next = self.between(1.5, 5.);
+                fish.want = fish.heading + self.between(-1.3, 1.3);
+            }
+            let [x, y] = fish.at;
+            if i == 0 && tempted {
+                fish.want = (float[1] + 8. - y).atan2(float[0] - x);
+                let speed = ((float[0] - x).hypot(float[1] - y) * 1.6).min(110.);
+                fish.swim(dt, 5., speed, 0.7);
+            } else {
+                if !(360. ..).contains(&x)
+                    || !(120. ..=1000.).contains(&y)
+                    || land::shore_distance(x, y / KZ) > -170.
+                {
+                    fish.want = (620. - y).atan2(600. - x);
+                }
+                fish.swim(dt, 1.4, fish.speed, 0.7);
+            }
+            self.shoal[i] = fish;
+        }
+    }
+    fn fly(&mut self, dt: f32) {
+        for bit in &mut self.bits {
+            bit.life -= dt;
+            if bit.kind == BitKind::Leaf {
+                bit.speed[0] += (self.time * 3. + bit.turn).sin() * 40. * dt;
+                bit.turn += dt * 2.;
+            }
+            bit.speed[1] += bit.pull * dt;
+            bit.at[0] += bit.speed[0] * dt;
+            bit.at[1] += bit.speed[1] * dt;
+            if let Some(floor) = bit.floor
+                && bit.at[1] > floor
+            {
+                bit.at[1] = floor;
+                bit.speed[1] *= -0.32;
+                bit.speed[0] *= 0.5;
+            }
+        }
+        self.rings.iter_mut().for_each(|r| r.age += dt);
+        self.tags.iter_mut().for_each(|t| t.age += dt);
+        self.smoke.iter_mut().for_each(|p| p.age += dt);
+        self.bits.retain(|b| b.life > 0.);
+        self.rings.retain(|r| r.age <= 1.5);
+        self.tags.retain(|t| t.age <= TAG_LIFE);
+        self.smoke.retain(|p| p.age <= PUFF_LIFE);
+        let extra = self.rings.len().saturating_sub(RINGS);
+        self.rings.drain(..extra);
+        let supper = self.hour >= 17.;
+        if self.man.inside && !self.is_asleep() && self.chance(dt * if supper { 9. } else { 3. }) {
+            let puff = Puff {
+                age: 0.,
+                size: self.between(0.8, 1.3),
+                sway: self.between(-6., 6.),
+                supper,
+            };
+            self.smoke.push(puff);
+        }
+    }
+    /// After dark he finishes what he is doing and goes home; by day idle hands go fishing.
+    fn keep_day(&mut self) {
+        let landing =
+            self.line.on && matches!(self.line.phase, Phase::Bite | Phase::Reel | Phase::Show);
+        if self.man.act.is_some() || self.board.is_some() || landing {
+            return;
+        }
+        if self.is_home_time() {
+            if !self.man.inside && self.man.task != Some(Job::House) {
+                self.order(Job::House);
+            }
+        } else if self.man.path.is_empty()
+            && !self.line.on
+            && self.idle > if self.ordered { 12. } else { 0.6 }
+        {
+            self.order(Job::Fish);
+            self.ordered = false;
+        }
+    }
+    /// Turns him to what he is doing.
+    fn face_work(&mut self) {
+        if !self.man.path.is_empty() {
+            return;
+        }
+        if self.line.on {
+            self.man.face = if self.line.phase == Phase::Show {
+                -0.62
+            } else {
+                -PI / 2.
+            };
+            return;
+        }
+        self.man.face = match self.man.act {
+            Some(Act::Stock | Act::Feed) => 0.2,
+            Some(Act::Net) => 0.42,
+            Some(Act::Sow(_) | Act::Pick(_) | Act::PlantTree(_)) => 2.5,
+            Some(Act::Water(_) | Act::WaterTree(_)) => 2.35,
+            Some(Act::ShakeTree(_)) => 1.9,
+            Some(Act::ShakePalm(_)) => -1.9,
+            Some(Act::Wave) => 0.,
+            Some(Act::Look) => PI * 0.85,
+            _ => return,
+        };
+    }
+    /// Kinds of sea fish met so far, and how many there are to meet.
+    pub fn met(&self) -> (usize, usize) {
+        let kinds = |met: fn(&Catch) -> bool| {
+            FISH.iter()
+                .zip(&self.progress.caught)
+                .filter(|(fish, caught)| fish.rarity != Rarity::Drift && met(caught))
+                .count()
+        };
+        (kinds(|c| c.count > 0), kinds(|_| true))
+    }
+}
+
+fn raise([x, y]: Point, by: f32) -> Point {
+    [x, y - by]
+}
+
+const _: () = assert!(COCONUT + 1 == GOODS.len() && CROPS + TREE_KINDS == COCONUT);
+const _: () = assert!(POND_FISH + POND_KINDS == FISH.len());
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const DAY: f32 = 10.;
+    fn game(hour: f32) -> Game {
+        Game::new(Progress::default(), Now { unix: 0., hour }, 7)
+    }
+    /// Plays `seconds` at 30 frames per second, at a fixed hour.
+    fn play(game: &mut Game, seconds: f32, hour: f32) {
+        for _ in 0..(seconds * 30.) as usize {
+            let unix = game.grown_at.unwrap_or(0.);
+            game.update(1. / 30., Now { unix, hour });
+        }
+    }
+    #[test]
+    fn he_walks_to_the_pier_and_catches_fish_by_day() {
+        let mut game = game(DAY);
+        play(&mut game, 240., DAY);
+        assert!(game.line.on, "{:?} {:?}", game.man.at, game.man.act);
+        assert!(game.progress.caught.iter().any(|c| c.count > 0));
+        let pond = &game.progress.caught[POND_FISH..];
+        assert!(pond.iter().all(|c| c.count == 0));
+    }
+    #[test]
+    fn he_goes_home_in_the_evening_and_nobody_calls_him_out() {
+        let mut game = game(DAY);
+        play(&mut game, 60., DAY);
+        play(&mut game, 90., 20.);
+        assert!(game.man.inside && !game.is_asleep());
+        assert!(!game.smoke.is_empty());
+        game.press(land::foot(BEDS[0]));
+        play(&mut game, 5., 23.);
+        assert!(game.is_asleep() && game.man.task.is_none());
+        assert_eq!(game.progress.beds[0].stage, RIPE);
+    }
+    #[test]
+    fn a_click_on_a_ripe_bed_brings_the_harvest_in() {
+        let mut game = game(DAY);
+        play(&mut game, 5., DAY);
+        assert_eq!(game.hit(land::foot(BEDS[0])), Hit::Job(Job::Bed(0)));
+        game.press(land::foot(BEDS[0]));
+        play(&mut game, 20., DAY);
+        assert_eq!(game.progress.goods[0], PLANT_SPOTS.len() as u32);
+        assert_eq!(game.progress.beds[0].stage, 0);
+        assert!(game.unsaved);
+    }
+    #[test]
+    fn every_job_can_be_reached_from_the_door() {
+        let mut jobs = vec![Job::Fish, Job::Pond];
+        jobs.extend((0..BEDS.len()).map(Job::Bed));
+        jobs.extend((0..TREES.len()).map(Job::Tree));
+        jobs.extend((0..PALMS.len()).map(Job::Palm));
+        jobs.extend(Board::ALL.map(Job::Board));
+        let mut walk = Walk::default();
+        for job in jobs {
+            let spot = job.spot();
+            let to = walk.nearest(spot, [0.; 2]);
+            assert!((to[0] - spot[0]).hypot(to[1] - spot[1]) < 30., "{job:?}");
+            assert!(!walk.route(land::door(), to).is_empty(), "{job:?}");
+        }
+    }
+    #[test]
+    fn plants_keep_growing_while_puwdesk_is_closed() {
+        let mut dry = Plot::new(0, 1);
+        assert!(!dry.ripen(BED_STAGE * 0.9, BED_STAGE));
+        assert!(dry.ripen(BED_STAGE * 0.2, BED_STAGE) && dry.stage == 2);
+        assert!(dry.ripen(1e6, BED_STAGE) && dry.stage == RIPE);
+        let mut wet = Plot::new(0, 1);
+        wet.care = 1.;
+        wet.ripen(BED_STAGE * 0.9, BED_STAGE);
+        assert_eq!(wet.stage, RIPE);
+        let progress = Progress {
+            saved_at: Some(0),
+            ..Progress::default()
+        };
+        let later = Now {
+            unix: 86400.,
+            hour: DAY,
+        };
+        assert_eq!(Game::new(progress, later, 7).progress.beds[1].stage, RIPE);
+    }
+}

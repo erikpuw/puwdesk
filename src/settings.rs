@@ -1,4 +1,4 @@
-use crate::i18n::Language;
+use crate::{i18n::Language, themes::ThemeId};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -15,11 +15,14 @@ const MAX_FILE: usize = 1 << 20;
 const BLOCK: usize = 1 << 16;
 
 pub type SettingsError = Box<dyn Error + Send + Sync>;
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Wallpaper {
-    #[default]
-    Theme,
+    Theme {
+        /// Files written before there was a second theme do not name one.
+        #[serde(default)]
+        id: ThemeId,
+    },
     Video {
         path: PathBuf,
     },
@@ -27,11 +30,25 @@ pub enum Wallpaper {
         path: PathBuf,
     },
 }
+impl Default for Wallpaper {
+    fn default() -> Self {
+        Self::theme(ThemeId::default())
+    }
+}
 impl Wallpaper {
-    /// The user's file on the wallpaper; the theme has none.
+    pub fn theme(id: ThemeId) -> Self {
+        Self::Theme { id }
+    }
+    pub fn theme_id(&self) -> Option<ThemeId> {
+        match self {
+            Self::Theme { id } => Some(*id),
+            _ => None,
+        }
+    }
+    /// The user's file on the wallpaper; a theme has none.
     pub fn file(&self) -> Option<(Media, &Path)> {
         match self {
-            Wallpaper::Theme => None,
+            Wallpaper::Theme { .. } => None,
             Wallpaper::Video { path } => Some((Media::Video, path)),
             Wallpaper::Image { path } => Some((Media::Image, path)),
         }
@@ -54,10 +71,10 @@ impl Media {
 }
 
 impl Wallpaper {
-    /// The theme is a small game drawn by shaders, so it runs on the high-performance GPU (a discrete card when
+    /// A theme is a small game drawn by shaders, so it runs on the high-performance GPU (a discrete card when
     /// there is one); a video is decoded by fixed-function hardware and stays on the power-saving GPU.
     pub fn wants_fast_gpu(&self) -> bool {
-        matches!(self, Wallpaper::Theme)
+        self.theme_id().is_some()
     }
 }
 
@@ -166,12 +183,30 @@ impl PictureFit {
     pub const ALL: [Self; 4] = [Self::Fill, Self::Fit, Self::Stretch, Self::Center];
 }
 
+/// The choices each theme keeps for itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ThemeOptions {
+    pub interaction: bool,
+    pub reduced_motion: bool,
+}
+impl Default for ThemeOptions {
+    fn default() -> Self {
+        Self {
+            interaction: true,
+            reduced_motion: false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub language: Language,
+    /// Floating Garden's options; they sit here because they predate the other themes.
     pub interaction: bool,
     pub reduced_motion: bool,
+    pub fishing_island: ThemeOptions,
     pub wallpaper: Wallpaper,
     /// Videos offered in the settings window; the files stay where the user keeps them.
     pub videos: Vec<PathBuf>,
@@ -188,6 +223,24 @@ impl Settings {
             settings.images.push(picture);
         }
         settings
+    }
+    pub fn options(&self, theme: ThemeId) -> ThemeOptions {
+        match theme {
+            ThemeId::FloatingGarden => ThemeOptions {
+                interaction: self.interaction,
+                reduced_motion: self.reduced_motion,
+            },
+            ThemeId::FishingIsland => self.fishing_island,
+        }
+    }
+    pub fn set_options(&mut self, theme: ThemeId, options: ThemeOptions) {
+        match theme {
+            ThemeId::FloatingGarden => {
+                self.interaction = options.interaction;
+                self.reduced_motion = options.reduced_motion;
+            }
+            ThemeId::FishingIsland => self.fishing_island = options,
+        }
     }
     pub fn files(&self, media: Media) -> &[PathBuf] {
         match media {
@@ -218,11 +271,11 @@ impl Settings {
             Media::Image => Wallpaper::Image { path },
         };
     }
-    /// Unlists `path` without touching the file. The theme takes over if it was in use.
+    /// Unlists `path` without touching the file. The first theme takes over if it was in use.
     pub fn remove_file(&mut self, media: Media, path: &Path) {
         self.files_mut(media).retain(|file| file != path);
         if self.wallpaper.file() == Some((media, path)) {
-            self.wallpaper = Wallpaper::Theme;
+            self.wallpaper = Wallpaper::default();
         }
     }
 }
@@ -232,7 +285,8 @@ impl Default for Settings {
             language: Language::Vi,
             interaction: true,
             reduced_motion: false,
-            wallpaper: Wallpaper::Theme,
+            fishing_island: ThemeOptions::default(),
+            wallpaper: Wallpaper::default(),
             videos: Vec::new(),
             images: Vec::new(),
             picture_fit: PictureFit::Fill,
@@ -258,7 +312,6 @@ pub fn load_settings(path: &Path) -> Result<Settings, SettingsError> {
     Ok(settings)
 }
 pub fn save_settings(path: &Path, settings: &Settings) -> Result<(), SettingsError> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
     // Preserve an existing malformed file so a normal UI toggle cannot destroy it.
     if path.exists() {
         load_settings(path)?;
@@ -268,6 +321,11 @@ pub fn save_settings(path: &Path, settings: &Settings) -> Result<(), SettingsErr
     if bytes.len() > MAX_FILE {
         return Err("The lists of videos and pictures are too long to save".into());
     }
+    replace_file(path, &bytes)
+}
+/// Writes `bytes` beside `path` first, so a crash never leaves a half-written file in its place.
+pub(crate) fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), SettingsError> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     let parent = path.parent().ok_or("Settings path has no parent")?;
     fs::create_dir_all(parent)?;
     let temp = parent.join(format!(
@@ -280,7 +338,7 @@ pub fn save_settings(path: &Path, settings: &Settings) -> Result<(), SettingsErr
             .write(true)
             .create_new(true)
             .open(&temp)?;
-        file.write_all(&bytes)?;
+        file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
         #[cfg(windows)]

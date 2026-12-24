@@ -1,9 +1,10 @@
 use puwdesk::{
     i18n::{Language, TextKey, text},
     settings::{
-        Known, Media, PictureFit, Settings, Wallpaper, folder_files, load_settings, save_settings,
-        validate_file,
+        Known, Media, PictureFit, Settings, ThemeOptions, Wallpaper, folder_files, load_settings,
+        save_settings, validate_file,
     },
+    themes::ThemeId,
 };
 use std::{fs, path::PathBuf};
 struct Fixture(PathBuf);
@@ -41,7 +42,11 @@ fn first_run_defaults_to_vietnamese_and_roundtrips_english_and_options() {
         language: Language::En,
         interaction: false,
         reduced_motion: true,
-        wallpaper: Wallpaper::Theme,
+        fishing_island: ThemeOptions {
+            interaction: true,
+            reduced_motion: true,
+        },
+        wallpaper: Wallpaper::theme(ThemeId::FishingIsland),
         videos: vec!["C:/clips/one.mp4".into()],
         images: vec!["C:/pictures/one.png".into()],
         picture_fit: PictureFit::Center,
@@ -53,6 +58,37 @@ fn first_run_defaults_to_vietnamese_and_roundtrips_english_and_options() {
 }
 
 #[test]
+fn a_theme_saved_before_there_was_a_second_one_is_floating_garden() {
+    let f = Fixture::new();
+    fs::write(f.file(), br#"{"wallpaper":{"kind":"theme"}}"#).unwrap();
+    let mut s = load_settings(&f.file()).unwrap();
+    assert_eq!(s.wallpaper.theme_id(), Some(ThemeId::FloatingGarden));
+    s.wallpaper = Wallpaper::theme(ThemeId::FishingIsland);
+    save_settings(&f.file(), &s).unwrap();
+    assert_eq!(load_settings(&f.file()).unwrap(), s);
+    fs::write(
+        f.file(),
+        br#"{"wallpaper":{"kind":"theme","id":"no-such-theme"}}"#,
+    )
+    .unwrap();
+    assert!(load_settings(&f.file()).is_err());
+}
+
+#[test]
+fn each_theme_keeps_its_own_options() {
+    let mut s = Settings::default();
+    let calm = ThemeOptions {
+        interaction: false,
+        reduced_motion: true,
+    };
+    s.set_options(ThemeId::FishingIsland, calm);
+    assert_eq!(s.options(ThemeId::FishingIsland), calm);
+    assert_eq!(s.options(ThemeId::FloatingGarden), ThemeOptions::default());
+    s.set_options(ThemeId::FloatingGarden, calm);
+    assert!(!s.interaction && s.reduced_motion);
+}
+
+#[test]
 fn a_new_user_finds_the_shipped_picture_in_the_list_and_the_theme_running() {
     let f = Fixture::new();
     assert_eq!(Settings::first_run(&f.0), Settings::default());
@@ -61,7 +97,7 @@ fn a_new_user_finds_the_shipped_picture_in_the_list_and_the_theme_running() {
     fs::write(&picture, b"test path only").unwrap();
     let s = Settings::first_run(&f.0);
     assert_eq!(s.files(Media::Image), [picture]);
-    assert_eq!(s.wallpaper, Wallpaper::Theme);
+    assert_eq!(s.wallpaper, Wallpaper::default());
 }
 
 #[test]
@@ -78,7 +114,7 @@ fn old_settings_keep_theme_and_video_path_roundtrips_without_copying_the_clip() 
     );
     assert_eq!(
         load_settings(&f.file()).unwrap().wallpaper,
-        Wallpaper::Theme
+        Wallpaper::default()
     );
     let clip = f.0.join("vườn trên mây.MP4");
     fs::write(&clip, b"test path only").unwrap();
@@ -123,7 +159,7 @@ fn videos_are_listed_once_and_removing_the_playing_one_returns_to_the_theme() {
     s.remove_file(Media::Video, &b);
     assert_eq!(s.wallpaper, Wallpaper::Video { path: a.clone() });
     s.remove_file(Media::Video, &a);
-    assert_eq!(s.wallpaper, Wallpaper::Theme);
+    assert_eq!(s.wallpaper, Wallpaper::default());
     assert!(s.videos.is_empty());
 }
 
@@ -144,7 +180,7 @@ fn pictures_have_their_own_list_and_file_types() {
     save_settings(&f.file(), &s).unwrap();
     assert_eq!(load_settings(&f.file()).unwrap(), s);
     s.remove_file(Media::Image, &picture);
-    assert_eq!(s.wallpaper, Wallpaper::Theme);
+    assert_eq!(s.wallpaper, Wallpaper::default());
     assert_eq!(
         (s.files(Media::Video), s.files(Media::Image)),
         ([clip].as_slice(), [].as_slice())
@@ -284,7 +320,7 @@ fn application_title_is_only_puwdesk_in_both_languages() {
 
 #[test]
 fn the_theme_asks_for_the_fast_gpu_and_a_video_for_the_power_saving_one() {
-    assert!(Wallpaper::Theme.wants_fast_gpu());
+    assert!(Wallpaper::default().wants_fast_gpu());
     assert!(
         !Wallpaper::Video {
             path: "clip.mp4".into()

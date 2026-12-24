@@ -12,6 +12,17 @@ fn message_storm_cannot_exceed_frame_budget() {
 }
 
 #[test]
+fn a_heavier_theme_runs_at_half_the_rate() {
+    let now = Instant::now();
+    let mut clock = FrameClock::new(now);
+    clock.set_rate(30);
+    let frames = (0..1000)
+        .filter(|ms| clock.tick(now + Duration::from_millis(*ms), true).is_some())
+        .count();
+    assert!((29..=31).contains(&frames), "30 FPS expected, got {frames}");
+}
+
+#[test]
 fn pause_disables_timer_and_resume_does_not_catch_up() {
     let now = Instant::now();
     let mut clock = FrameClock::new(now);

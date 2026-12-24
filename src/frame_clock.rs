@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
 pub struct FrameClock {
+    interval: Duration,
     next: Instant,
     previous: Instant,
     was_running: bool,
@@ -8,10 +9,15 @@ pub struct FrameClock {
 impl FrameClock {
     pub fn new(now: Instant) -> Self {
         Self {
+            interval: Duration::from_secs_f64(1. / 60.),
             next: now,
             previous: now,
             was_running: false,
         }
+    }
+    /// How many frames per second the clock lets through; 60 until told otherwise.
+    pub fn set_rate(&mut self, frames: u32) {
+        self.interval = Duration::from_secs_f64(1. / frames.max(1) as f64);
     }
     pub fn tick(&mut self, now: Instant, running: bool) -> Option<Duration> {
         if !running {
@@ -30,13 +36,12 @@ impl FrameClock {
             .saturating_duration_since(self.previous)
             .min(Duration::from_millis(100));
         self.previous = now;
-        let interval = Duration::from_secs_f64(1. / 60.);
-        let scheduled = self.next + interval;
+        let scheduled = self.next + self.interval;
         // Keep the cadence after small timer delays, but never catch up a stalled frame in a burst.
         self.next = if scheduled > now {
             scheduled
         } else {
-            now + interval
+            now + self.interval
         };
         Some(dt)
     }

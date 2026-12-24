@@ -4,10 +4,10 @@
 
 <h1 align="center">puwdesk</h1>
 
-<p align="center"><b>Live wallpapers for Windows, with a garden above the clouds built in.</b></p>
+<p align="center"><b>Live wallpapers for Windows, with a floating garden and a fishing island built in.</b></p>
 
 <p align="center">
-  Use the Floating Garden theme, or set your own videos and pictures as the wallpaper.<br>
+  Use the Floating Garden or Fishing Island theme, or set your own videos and pictures as the wallpaper.<br>
   Written in Rust. It pauses by itself while you play a game or use a fullscreen window.
 </p>
 
@@ -20,6 +20,7 @@
 | Feature | What it does |
 |---|---|
 | **Floating Garden** | A garden above the clouds that follows your clock for day and night, with changing weather. Click a bird, poke a bee or shake the tree and it reacts. |
+| **Fishing Island** | An old man fishes, gardens and keeps a fish pond by the sea. Click something on the island and he walks over to do it. The left side is open water, which leaves room for desktop icons. |
 | **Video** | Loops MP4 or MKV files without sound. |
 | **Pictures** | Uses JPG or PNG files, with four display modes: Fill, Fit, Stretch and Center. A painting of Saigon is in the list the first time you open puwdesk. |
 | **Lists** | Add single files or a whole folder, with previews. Files with the same content are skipped. |
@@ -36,7 +37,7 @@ The installer is not code signed, so Windows SmartScreen may warn you. To uninst
 
 Right-click the puwdesk icon in the system tray to open settings or quit.
 
-Go to Video or Pictures, add a file or click "Add folder...", then click a preview to change the wallpaper. The garden is under Theme. Language and Start with Windows are under General.
+Go to Video or Pictures, add a file or click "Add folder...", then click a preview to change the wallpaper. Floating Garden and Fishing Island are under Theme. Language and Start with Windows are under General.
 
 Good to know:
 
@@ -51,6 +52,14 @@ Birds, butterflies and bees visit by day, fireflies and shooting stars by night.
 
 Shaking the tree may drop one of 100 items to drag or throw, including a few adult joke items. If there is too much movement, turn on Reduce motion next to Floating Garden under Theme.
 
+## Fishing Island
+
+The old man fishes by himself during the day. Click the pier, a vegetable bed, a fruit tree or the pond to give him another job. The two stalls on the beach open the fish board and the crop board, and puwdesk remembers what he has caught and picked.
+
+The island follows your clock. In the evening he goes home and smoke rises from the chimney while he cooks. At night he sleeps, and clicking won't wake him.
+
+It runs at 30 frames per second to stay light. Its own Reduce motion option is next to it under Theme.
+
 ## Build
 
 You need Rust (MSVC) and the Microsoft C++ Build Tools.
@@ -60,7 +69,7 @@ cargo test --locked
 cargo build --release --locked
 ```
 
-The Floating Garden artwork is not in this repository, so your own build can only show videos and pictures. See also [what goes on GitHub](docs/github-content.md) (Vietnamese).
+The theme artwork is not in this repository, so your own build can only show videos and pictures. See also [what goes on GitHub](docs/github-content.md) (Vietnamese).
 
 ## License
 

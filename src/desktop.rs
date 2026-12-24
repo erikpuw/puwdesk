@@ -4,7 +4,7 @@ use crate::{
     settings_window::SettingsWindow,
     tray::{Action, Tray},
 };
-use puwdesk::themes::floating_garden::scene::{PointerInput, Scene, scene_uv};
+use puwdesk::themes::{Scene, ThemeId, Touch};
 use puwdesk::{
     frame_clock::FrameClock,
     run_state::{
@@ -16,7 +16,11 @@ use puwdesk::{
     i18n::{Language, TextKey, text},
     settings::{PictureFit, Settings, Wallpaper, load_settings},
 };
-use std::{cell::RefCell, path::PathBuf, rc::Rc};
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 use std::{
     ptr::{null, null_mut},
     sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering},
@@ -99,7 +103,8 @@ impl StillBitmap {
             info.bmiHeader.biBitCount = 32;
             info.bmiHeader.biCompression = BI_RGB;
             let mut bits: *mut std::ffi::c_void = null_mut();
-            let handle = CreateDIBSection(null_mut(), &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            let handle =
+                CreateDIBSection(null_mut(), &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
             if handle.is_null() || bits.is_null() {
                 if !handle.is_null() {
                     DeleteObject(handle);
@@ -237,7 +242,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
                     while len < 128 && *ptr.add(len) != 0 {
                         len += 1;
                     }
-                    Some(String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len)))
+                    Some(String::from_utf16_lossy(std::slice::from_raw_parts(
+                        ptr, len,
+                    )))
                 }
             } else {
                 None
@@ -501,11 +508,13 @@ unsafe extern "system" fn scan_window(hwnd: HWND, data: LPARAM) -> BOOL {
         intersects_display: intersects,
         covers_display: scan.screens.iter().any(|s| {
             let win = [r.left, r.top, r.right, r.bottom];
-            puwdesk::run_state::covers_rect(win, [s.rect.left, s.rect.top, s.rect.right, s.rect.bottom])
-                || puwdesk::run_state::covers_rect(
-                    win,
-                    [s.work.left, s.work.top, s.work.right, s.work.bottom],
-                )
+            puwdesk::run_state::covers_rect(
+                win,
+                [s.rect.left, s.rect.top, s.rect.right, s.rect.bottom],
+            ) || puwdesk::run_state::covers_rect(
+                win,
+                [s.work.left, s.work.top, s.work.right, s.work.bottom],
+            )
         }),
         style: unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32,
         extended_style: unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32,
@@ -551,9 +560,20 @@ struct Wall {
     hwnd: HWND,
     rect: RECT,
     scene: Scene,
-    last_pointer: Option<[f32; 2]>,
 }
 impl Wall {
+    /// Where the screen point `at` is on this wall.
+    fn touch(&self, mut at: POINT) -> Touch {
+        unsafe { ScreenToClient(self.hwnd, &mut at) };
+        let side = |from: i32, to: i32| (to - from).max(1) as u32;
+        Touch {
+            size: [
+                side(self.rect.left, self.rect.right),
+                side(self.rect.top, self.rect.bottom),
+            ],
+            at: [at.x as f32, at.y as f32],
+        }
+    }
     /// Matches the renderer to the window's client area, and returns that area.
     fn fit(&mut self) -> Result<RECT, String> {
         unsafe {
@@ -720,6 +740,7 @@ fn create_walls(
     instance: HINSTANCE,
     preview: bool,
     screens: &[Screen],
+    scene: &Scene,
 ) -> Result<Vec<Wall>, String> {
     unsafe {
         let (parent, after) = if preview {
@@ -784,8 +805,7 @@ fn create_walls(
                 shown_image: None,
                 hwnd,
                 rect: r,
-                scene: Scene::new(),
-                last_pointer: None,
+                scene: scene.beside(),
             };
             if !preview {
                 SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
@@ -941,7 +961,11 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
         let mut ui: Option<SettingsWindow> = None;
         let mut open_settings = show_settings || (!preview && seconds.is_none() && first_run);
         let mut displays = screens()?;
-        let mut walls = create_walls(instance, preview, &displays)?;
+        let progress = config_path.parent().unwrap_or(Path::new("")).to_owned();
+        let theme = settings.borrow().wallpaper.theme_id().unwrap_or_default();
+        // Every wall shows this scene, or a garden of its own.
+        let mut scene = Scene::new(theme, &progress);
+        let mut walls = create_walls(instance, preview, &displays, &scene)?;
         let start = Instant::now();
         let mut clock = FrameClock::new(start);
         let frame_timer = FrameTimer::new()?;
@@ -949,7 +973,7 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
         let mut previous_running = None;
         let mut previous_blocker: Option<String> = None;
         let mut total_frames = 0u64;
-        let mut theme_error_shown = false;
+        let mut theme_error_shown: Option<ThemeId> = None;
         let mut video_resume_time: Option<f64> = None;
         let mut last_video_path: Option<PathBuf> = None;
         let mut recheck_at: Option<Instant> = None;
@@ -1050,7 +1074,7 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                 if let Ok(current) = screens() {
                     displays = current;
                 }
-                match create_walls(instance, preview, &displays) {
+                match create_walls(instance, preview, &displays, &scene) {
                     Ok(mut created) => {
                         for wall in &mut created {
                             if let Some((_, scene)) = retained
@@ -1098,6 +1122,16 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                 previous_running = Some(running);
             }
             let current_settings = settings.borrow().clone();
+            let theme = current_settings.wallpaper.theme_id();
+            if let Some(theme) = theme.filter(|theme| *theme != scene.theme()) {
+                scene.pause();
+                scene = Scene::new(theme, &progress);
+                for wall in &mut walls {
+                    wall.scene.cancel_drag();
+                    wall.scene = scene.beside();
+                }
+            }
+            clock.set_rate(theme.map_or(60, ThemeId::frame_rate));
             let mut file_error = None;
             if let Wallpaper::Video { path } = &current_settings.wallpaper {
                 if last_video_path.as_deref() != Some(path.as_path()) {
@@ -1234,14 +1268,15 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                 }
             }
             let animated = live;
-            if !theme_error_shown
-                && matches!(current_settings.wallpaper, Wallpaper::Theme)
-                && let Some(error) = walls
+            if let Some(theme) = theme
+                && theme_error_shown != Some(theme)
+                && let Some((failed, error)) = walls
                     .first()
                     .and_then(|w| w.renderer.as_ref())
                     .and_then(|r| r.theme_error())
+                && failed == theme
             {
-                theme_error_shown = true;
+                theme_error_shown = Some(theme);
                 MessageBoxW(
                     controller.hwnd,
                     wide(&format!(
@@ -1255,8 +1290,13 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                     MB_OK | MB_ICONERROR,
                 );
             }
-            let interaction = current_settings.interaction
-                && matches!(current_settings.wallpaper, Wallpaper::Theme);
+            let options = theme.map(|theme| current_settings.options(theme));
+            let interaction = options.is_some_and(|options| options.interaction);
+            let preview_window = if preview {
+                walls.first().map(|w| w.hwnd)
+            } else {
+                None
+            };
             if !running || !interaction {
                 for wall in &mut walls {
                     wall.scene.cancel_drag();
@@ -1265,31 +1305,18 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                     }
                 }
             }
-            while let Some(event) = input.take_event(
-                if preview {
-                    walls.first().map(|w| w.hwnd)
-                } else {
-                    None
-                },
-                running && interaction,
-            ) {
+            while let Some(event) = input.take_event(preview_window, running && interaction) {
                 for wall in &mut walls {
-                    let mut point = event.point;
-                    ScreenToClient(wall.hwnd, &mut point);
-                    let w = (wall.rect.right - wall.rect.left) as u32;
-                    let h = (wall.rect.bottom - wall.rect.top) as u32;
-                    let uv = scene_uv(w, h, [point.x as f32, point.y as f32]);
+                    let touch = wall.touch(event.point);
                     if event.down {
-                        if let Some(uv) = uv
-                            && wall.scene.click(uv)
-                        {
+                        if touch.inside() && wall.scene.click(touch) {
                             SetCapture(wall.hwnd);
                             if GetCapture() != wall.hwnd {
-                                wall.scene.release(Some(uv));
+                                wall.scene.release(touch);
                             }
                         }
                     } else if wall.scene.dragging() {
-                        wall.scene.release(uv);
+                        wall.scene.release(touch);
                         if GetCapture() == wall.hwnd {
                             ReleaseCapture();
                         }
@@ -1297,38 +1324,21 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                 }
             }
             if let Some(dt) = clock.tick(Instant::now(), animated) {
-                let pointer = input.position();
+                let pointer = match theme {
+                    _ if !interaction => None,
+                    // The island outlines what is under the pointer, so it must really be there.
+                    Some(ThemeId::FishingIsland) => input.desktop_position(preview_window),
+                    _ => input.position(),
+                };
                 for wall in &mut walls {
                     if wall.scene.dragging() && GetCapture() != wall.hwnd {
                         wall.scene.cancel_drag();
                     }
-                    let rect = wall.fit()?;
-                    let position = pointer.and_then(|mut p| {
-                        ScreenToClient(wall.hwnd, &mut p);
-                        scene_uv(
-                            rect.right as u32,
-                            rect.bottom as u32,
-                            [p.x as f32, p.y as f32],
-                        )
-                    });
-                    let sample = position.map(|position| PointerInput {
-                        position,
-                        velocity: wall
-                            .last_pointer
-                            .filter(|_| dt.as_secs_f32() > 0.0001)
-                            .map(|last| {
-                                [
-                                    (position[0] - last[0]) / dt.as_secs_f32(),
-                                    (position[1] - last[1]) / dt.as_secs_f32(),
-                                ]
-                            })
-                            .unwrap_or([0., 0.]),
-                    });
-                    wall.last_pointer = position;
-                    wall.scene.reduced_motion = current_settings.reduced_motion;
-                    if matches!(current_settings.wallpaper, Wallpaper::Theme) {
+                    wall.fit()?;
+                    if let Some(options) = options {
+                        let touch = pointer.map(|p| wall.touch(p));
                         wall.scene
-                            .update(dt, if interaction { sample } else { None });
+                            .update(dt, touch, options, current_settings.language);
                     }
                     if !wall.scene.dragging() && GetCapture() == wall.hwnd {
                         ReleaseCapture();
@@ -1350,16 +1360,16 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                 }
             } else if !running {
                 for wall in &mut walls {
-                    wall.last_pointer = None;
+                    wall.scene.pause();
                 }
             }
             if let Some(error) = file_error {
-                settings.borrow_mut().wallpaper = Wallpaper::Theme;
+                settings.borrow_mut().wallpaper = Wallpaper::default();
                 for wall in &mut walls {
                     wall.shown_image = None;
                     if let Some(renderer) = &mut wall.renderer {
                         renderer
-                            .set_wallpaper(&Wallpaper::Theme, false, None)
+                            .set_wallpaper(&Wallpaper::default(), false, None)
                             .map_err(|e| e.to_string())?;
                     }
                 }
@@ -1395,6 +1405,7 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
             }
             frame_timer.wait(wait)?;
         }
+        scene.pause();
         eprintln!("Exit: {total_frames} frames; paused state submits no frames");
         Ok(())
     }
@@ -1409,8 +1420,14 @@ mod tests {
             SPI_SETDESKWALLPAPER as usize,
             None
         ));
-        assert!(is_wallpaper_setting_change(0, Some("Control Panel\\Desktop")));
-        assert!(is_wallpaper_setting_change(0, Some("control panel\\desktop")));
+        assert!(is_wallpaper_setting_change(
+            0,
+            Some("Control Panel\\Desktop")
+        ));
+        assert!(is_wallpaper_setting_change(
+            0,
+            Some("control panel\\desktop")
+        ));
         assert!(is_wallpaper_setting_change(0, Some("WindowsThemeElement")));
         assert!(!is_wallpaper_setting_change(0, Some("Environment")));
         assert!(!is_wallpaper_setting_change(0, Some("intl")));

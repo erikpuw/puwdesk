@@ -1,7 +1,8 @@
+use crate::island_renderer::{IslandGpu, IslandTarget};
 use puwdesk::theme_pack::{self, Format, Pack, Texture};
-use puwdesk::themes::floating_garden::{
-    self as theme,
-    scene::{Scene, SceneUniform},
+use puwdesk::themes::{
+    Scene, ThemeId,
+    floating_garden::{self as garden, scene::SceneUniform},
 };
 use puwdesk::{settings::Wallpaper, video::VideoPlayer};
 use std::{cell::RefCell, mem::size_of, rc::Rc};
@@ -15,16 +16,21 @@ use windows::{
 
 const WALLPAPER_GPU_PRIORITY: i32 = -7;
 
-fn required<T>(value: Option<T>, name: &str) -> Result<T> {
+pub(crate) fn required<T>(value: Option<T>, name: &str) -> Result<T> {
     value.ok_or_else(|| Error::new(E_FAIL, format!("Direct3D did not return {name}")))
 }
 
-struct Program {
+pub(crate) struct Program {
     vertex: ID3D11VertexShader,
     pixel: ID3D11PixelShader,
 }
 impl Program {
-    fn new(device: &ID3D11Device, pack: &Pack, vertex: &str, pixel: &str) -> Result<Self> {
+    pub(crate) fn new(
+        device: &ID3D11Device,
+        pack: &Pack,
+        vertex: &str,
+        pixel: &str,
+    ) -> Result<Self> {
         let code = |name: &str| {
             pack.shader(name)
                 .ok_or_else(|| Error::new(E_INVALIDARG, format!("Theme pack has no shader {name}")))
@@ -40,18 +46,28 @@ impl Program {
             })
         }
     }
+    pub(crate) fn set(&self, ctx: &ID3D11DeviceContext) {
+        unsafe {
+            ctx.VSSetShader(&self.vertex, None);
+            ctx.PSSetShader(&self.pixel, None);
+        }
+    }
 }
 
-/// The Floating Garden pack on the GPU: its shaders and textures in register order.
-struct ThemeGpu {
-    scene: Program,
-    particles: Program,
-    sprites: Program,
-    textures: Vec<Option<ID3D11ShaderResourceView>>,
+/// A theme's pack on the GPU.
+enum ThemeArt {
+    Garden(GardenGpu),
+    Island(Box<IslandGpu>),
 }
-impl ThemeGpu {
-    fn load(device: &ID3D11Device) -> std::result::Result<Self, String> {
-        let path = theme::file(theme_pack::EXTENSION)?;
+impl ThemeArt {
+    fn theme(&self) -> ThemeId {
+        match self {
+            Self::Garden(_) => ThemeId::FloatingGarden,
+            Self::Island(_) => ThemeId::FishingIsland,
+        }
+    }
+    fn load(device: &ID3D11Device, theme: ThemeId) -> std::result::Result<Self, String> {
+        let path = theme.file(theme_pack::EXTENSION)?;
         let bytes = std::fs::read(&path).map_err(|e| {
             format!(
                 "{}
@@ -66,7 +82,7 @@ impl ThemeGpu {
                 path.display()
             )
         })?;
-        if pack.theme != theme::PACK {
+        if pack.theme != theme.pack() {
             return Err(format!(
                 "{}
 This file holds the {} theme",
@@ -74,7 +90,13 @@ This file holds the {} theme",
                 pack.theme
             ));
         }
-        Self::create(device, &pack).map_err(|e| {
+        let art = match theme {
+            ThemeId::FloatingGarden => GardenGpu::create(device, &pack).map(Self::Garden),
+            ThemeId::FishingIsland => {
+                IslandGpu::create(device, &pack).map(|art| Self::Island(Box::new(art)))
+            }
+        };
+        art.map_err(|e| {
             format!(
                 "{}
 {}",
@@ -83,9 +105,19 @@ This file holds the {} theme",
             )
         })
     }
+}
+
+/// Floating Garden's shaders, and its textures in register order.
+struct GardenGpu {
+    scene: Program,
+    particles: Program,
+    sprites: Program,
+    textures: Vec<Option<ID3D11ShaderResourceView>>,
+}
+impl GardenGpu {
     fn create(device: &ID3D11Device, pack: &Pack) -> Result<Self> {
-        let mut textures = Vec::with_capacity(theme::TEXTURES.len());
-        for name in theme::TEXTURES {
+        let mut textures = Vec::with_capacity(garden::TEXTURES.len());
+        for name in garden::TEXTURES {
             let texture = pack.texture(name).ok_or_else(|| {
                 Error::new(E_INVALIDARG, format!("Theme pack has no texture {name}"))
             })?;
@@ -100,7 +132,7 @@ This file holds the {} theme",
     }
 }
 
-fn upload(device: &ID3D11Device, texture: &Texture) -> Result<ID3D11ShaderResourceView> {
+pub(crate) fn upload(device: &ID3D11Device, texture: &Texture) -> Result<ID3D11ShaderResourceView> {
     let initial: Vec<D3D11_SUBRESOURCE_DATA> = texture
         .mips
         .iter()
@@ -122,6 +154,8 @@ fn upload(device: &ID3D11Device, texture: &Texture) -> Result<ID3D11ShaderResour
         Format: match texture.format {
             Format::Rgba8Srgb => DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
             Format::Bc7Srgb => DXGI_FORMAT_BC7_UNORM_SRGB,
+            Format::Bc7 => DXGI_FORMAT_BC7_UNORM,
+            Format::Bc5 => DXGI_FORMAT_BC5_UNORM,
         },
         SampleDesc: DXGI_SAMPLE_DESC {
             Count: 1,
@@ -149,8 +183,8 @@ struct Gpu {
     context: ID3D11DeviceContext,
     composition: IDCompositionDevice,
     /// The theme pack is loaded lazily only when Theme wallpaper is active.
-    theme: RefCell<Option<ThemeGpu>>,
-    theme_error: RefCell<Option<String>>,
+    theme: RefCell<Option<ThemeArt>>,
+    theme_error: RefCell<Option<(ThemeId, String)>>,
     samplers: [Option<ID3D11SamplerState>; 2],
     blend: ID3D11BlendState,
     raster: ID3D11RasterizerState,
@@ -248,7 +282,7 @@ impl Gpu {
                 Some(&mut raster),
             )?;
             Ok(Self {
-                wallpaper: RefCell::new(Wallpaper::Theme),
+                wallpaper: RefCell::new(Wallpaper::default()),
                 video: RefCell::new(None),
                 factory,
                 device,
@@ -264,12 +298,19 @@ impl Gpu {
             })
         }
     }
-    fn ensure_theme(&self) {
-        if self.theme.borrow().is_none() && self.theme_error.borrow().is_none() {
-            match ThemeGpu::load(&self.device) {
-                Ok(t) => *self.theme.borrow_mut() = Some(t),
-                Err(e) => *self.theme_error.borrow_mut() = Some(e),
+    fn ensure_theme(&self, theme: ThemeId) {
+        let loaded = self.theme.borrow().as_ref().map(ThemeArt::theme) == Some(theme);
+        let failed = self.theme_error.borrow().as_ref().map(|e| e.0) == Some(theme);
+        if loaded || failed {
+            return;
+        }
+        self.unload_theme();
+        match ThemeArt::load(&self.device, theme) {
+            Ok(art) => {
+                *self.theme.borrow_mut() = Some(art);
+                *self.theme_error.borrow_mut() = None;
             }
+            Err(error) => *self.theme_error.borrow_mut() = Some((theme, error)),
         }
     }
     fn unload_theme(&self) {
@@ -302,6 +343,7 @@ pub struct Renderer {
     gpu: Rc<Gpu>,
     swapchain: IDXGISwapChain1,
     target: Option<ID3D11RenderTargetView>,
+    island: Option<IslandTarget>,
     composition_target: IDCompositionTarget,
     _visual: IDCompositionVisual,
     uniform: ID3D11Buffer,
@@ -369,11 +411,12 @@ impl Renderer {
             )?;
             let adapter_name = gpu.name.clone();
             Ok(Self {
-                source: Wallpaper::Theme,
+                source: Wallpaper::default(),
                 video_timestamp: None,
                 gpu,
                 swapchain,
                 target,
+                island: None,
                 composition_target,
                 _visual: visual,
                 uniform: required(uniform, "scene constants")?,
@@ -390,6 +433,7 @@ impl Renderer {
         unsafe {
             self.gpu.context.OMSetRenderTargets(None, None);
             self.target.take();
+            self.island = None;
             self.gpu.context.Flush();
             self.width = width.max(1);
             self.height = height.max(1);
@@ -424,7 +468,7 @@ impl Renderer {
                 return Ok(());
             }
             let ctx = &self.gpu.context;
-            self.gpu.ensure_theme();
+            self.gpu.ensure_theme(scene.theme());
             let theme_guard = self.gpu.theme.borrow();
             let Some(art) = theme_guard.as_ref() else {
                 // Without the theme pack there is nothing to paint; keep the desktop black.
@@ -435,6 +479,33 @@ impl Renderer {
                 status.ok()?;
                 return Ok(());
             };
+            match (art, scene) {
+                (ThemeArt::Garden(art), Scene::Garden { scene, .. }) => {
+                    self.island = None;
+                    self.draw_garden(art, scene)?;
+                }
+                (ThemeArt::Island(art), Scene::Island(scene)) => art.draw(
+                    &self.gpu.device,
+                    ctx,
+                    &self.swapchain,
+                    &self.gpu.raster,
+                    &mut self.island,
+                    [self.width, self.height],
+                    |measure| scene.frame([self.width, self.height], measure),
+                )?,
+                _ => {} // `ensure_theme` has loaded the scene's own theme.
+            }
+            let status = self.swapchain.Present(1, DXGI_PRESENT(0));
+            status.ok()?;
+            if status != DXGI_STATUS_OCCLUDED {
+                self.frames += 1;
+            }
+            Ok(())
+        }
+    }
+    unsafe fn draw_garden(&self, art: &GardenGpu, scene: &garden::scene::Scene) -> Result<()> {
+        unsafe {
+            let ctx = &self.gpu.context;
             let data = scene.uniform(self.width, self.height);
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
             ctx.Map(
@@ -476,7 +547,7 @@ impl Renderer {
             ctx.OMSetBlendState(&self.gpu.blend, None, u32::MAX);
             ctx.VSSetShader(&art.sprites.vertex, None);
             ctx.PSSetShader(&art.sprites.pixel, None);
-            ctx.DrawInstanced(48, theme::habitat::SPRITE_COUNT as u32, 0, 0);
+            ctx.DrawInstanced(48, garden::habitat::SPRITE_COUNT as u32, 0, 0);
             let particle_instances = data.particle_instances();
             if particle_instances > 0 {
                 ctx.OMSetBlendState(&self.gpu.blend, None, u32::MAX);
@@ -484,16 +555,11 @@ impl Renderer {
                 ctx.PSSetShader(&art.particles.pixel, None);
                 ctx.DrawInstanced(6, particle_instances, 0, 0);
             }
-            let status = self.swapchain.Present(1, DXGI_PRESENT(0));
-            status.ok()?;
-            if status != DXGI_STATUS_OCCLUDED {
-                self.frames += 1;
-            }
             Ok(())
         }
     }
-    /// Why the theme pack could not be loaded, shown once to the user.
-    pub fn theme_error(&self) -> Option<String> {
+    /// Which theme's pack could not be loaded and why, shown once to the user.
+    pub fn theme_error(&self) -> Option<(ThemeId, String)> {
         self.gpu.theme_error.borrow().clone()
     }
     /// True when this renderer sits on the GPU that `source` asks for.
@@ -501,7 +567,11 @@ impl Renderer {
         self.gpu.fast == source.wants_fast_gpu()
     }
     pub fn video_position(&self) -> Option<f64> {
-        self.gpu.video.borrow().as_ref().and_then(VideoPlayer::position)
+        self.gpu
+            .video
+            .borrow()
+            .as_ref()
+            .and_then(VideoPlayer::position)
     }
     pub fn capture_still(&mut self, scene: &Scene) -> Result<Option<(u32, u32, Vec<u8>)>> {
         unsafe {
@@ -516,7 +586,7 @@ impl Renderer {
                         video.transfer(&surface, self.width, self.height)?;
                     }
                 }
-                Wallpaper::Theme => {
+                Wallpaper::Theme { .. } => {
                     if self.gpu.theme.borrow().is_none() {
                         return Ok(None);
                     }
@@ -526,6 +596,12 @@ impl Renderer {
                 }
                 Wallpaper::Image { .. } => return Ok(None),
             }
+        }
+        self.read_back().map(Some)
+    }
+    /// The picture on the swapchain's current surface, opaque.
+    fn read_back(&self) -> Result<(u32, u32, Vec<u8>)> {
+        unsafe {
             let buffer: ID3D11Texture2D = self.swapchain.GetBuffer(0)?;
             let mut desc = D3D11_TEXTURE2D_DESC::default();
             buffer.GetDesc(&mut desc);
@@ -559,7 +635,7 @@ impl Renderer {
                 }
             }
             self.gpu.context.Unmap(&staging, 0);
-            Ok(Some((self.width, self.height, pixels)))
+            Ok((self.width, self.height, pixels))
         }
     }
     pub fn set_wallpaper(
@@ -571,7 +647,7 @@ impl Renderer {
         if &*self.gpu.wallpaper.borrow() != source {
             // Drop the previous video decoder before allocating the next one to avoid memory spikes.
             let had_old = self.gpu.video.borrow_mut().take().is_some();
-            if !matches!(source, Wallpaper::Theme) {
+            if !matches!(source, Wallpaper::Theme { .. }) {
                 self.gpu.unload_theme();
             }
             if had_old {
@@ -584,8 +660,8 @@ impl Renderer {
                 crate::desktop::clear_ram();
             }
             let player = match source {
-                Wallpaper::Theme => {
-                    self.gpu.ensure_theme();
+                Wallpaper::Theme { id } => {
+                    self.gpu.ensure_theme(*id);
                     None
                 }
                 Wallpaper::Image { .. } => None,
@@ -617,5 +693,105 @@ impl Drop for Renderer {
             let _ = self.composition_target.SetRoot(None);
             let _ = self.gpu.composition.Commit();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use puwdesk::themes::fishing_island::{
+        game::{Board, Game, Now},
+        save::Progress,
+        view,
+    };
+    use windows_sys::Win32::{
+        System::LibraryLoader::GetModuleHandleW,
+        UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_POPUP},
+    };
+
+    /// `PUWDESK_PACK` names the pack, `PUWDESK_SHOTS` the folder for raw BGRA pictures.
+    #[test]
+    #[ignore = "needs a GPU and the built theme pack; writes pictures for a person to look at"]
+    fn draw_the_island_through_the_day() {
+        let pack = Pack::decode(&std::fs::read(std::env::var("PUWDESK_PACK").unwrap()).unwrap());
+        let folder = std::path::PathBuf::from(std::env::var("PUWDESK_SHOTS").unwrap());
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        let hwnd = unsafe {
+            CreateWindowExW(
+                0,
+                class.as_ptr(),
+                class.as_ptr(),
+                WS_POPUP,
+                0,
+                0,
+                64,
+                64,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                GetModuleHandleW(std::ptr::null()),
+                std::ptr::null(),
+            )
+        };
+        assert!(!hwnd.is_null());
+        let pack = pack.unwrap();
+        for (size, fast) in [[1920, 1080], [3440, 1440], [1080, 1920]]
+            .into_iter()
+            .flat_map(|size| [(size, true), (size, false)])
+        {
+            let mut renderer =
+                unsafe { Renderer::new(hwnd as isize, size[0], size[1], None, fast) }.unwrap();
+            let gpu = renderer.gpu.clone();
+            let art = IslandGpu::create(&gpu.device, &pack).unwrap();
+            let paint = |renderer: &mut Renderer, game: &mut Game, at| {
+                art.draw(
+                    &gpu.device,
+                    &gpu.context,
+                    &renderer.swapchain,
+                    &gpu.raster,
+                    &mut renderer.island,
+                    size,
+                    |measure| view::draw(game, size, at, measure),
+                )
+                .unwrap();
+            };
+            for (name, hour, seconds, board, pointer) in [
+                ("morning", 9.5, 24., None, None),
+                ("noon-hover", 12., 40., None, Some([1484., 740.])),
+                ("sunset", 17.8, 50., None, None),
+                ("evening", 20., 30., None, None),
+                ("night", 23., 30., None, None),
+                ("fish-board", 10., 200., Some(Board::Fish), None),
+                ("crop-board", 10., 20., Some(Board::Goods), None),
+            ] {
+                let now = Now { unix: 0., hour };
+                let mut game = Game::new(Progress::default(), now, 5);
+                for _ in 0..(seconds * 30.) as usize {
+                    game.update(1. / 30., now);
+                }
+                game.board = board;
+                paint(&mut renderer, &mut game, pointer);
+                if fast {
+                    let (_, _, pixels) = renderer.read_back().unwrap();
+                    std::fs::write(
+                        folder.join(format!("{name}-{}x{}.bgra", size[0], size[1])),
+                        pixels,
+                    )
+                    .unwrap();
+                }
+                if name == "morning" {
+                    let start = std::time::Instant::now();
+                    for _ in 0..60 {
+                        paint(&mut renderer, &mut game, pointer);
+                    }
+                    renderer.read_back().unwrap();
+                    let each = start.elapsed().as_secs_f32() * 1000. / 60.;
+                    eprintln!(
+                        "{}, {size:?}: {each:.1} ms per frame",
+                        renderer.adapter_name
+                    );
+                }
+            }
+        }
+        unsafe { DestroyWindow(hwnd) };
     }
 }

@@ -28,6 +28,12 @@ pub struct PointerEvent {
     pub down: bool,
 }
 
+fn class_name(hwnd: HWND) -> String {
+    let mut class = [0u16; 128];
+    let count = unsafe { GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32) };
+    String::from_utf16_lossy(&class[..count.max(0) as usize])
+}
+
 fn particle_target(class: &str, control_type: Option<i32>) -> bool {
     match class {
         "Progman" | "WorkerW" | "SHELLDLL_DefView" | "PuwDesk.Wallpaper" => true,
@@ -143,6 +149,19 @@ impl Input {
         let mut p = POINT { x: 0, y: 0 };
         (unsafe { GetCursorPos(&mut p) } != 0).then_some(p)
     }
+    /// The pointer while nothing but the desktop, icons included, is under it.
+    pub fn desktop_position(&self, preview: Option<HWND>) -> Option<POINT> {
+        self.position().filter(|p| {
+            let hwnd = unsafe { WindowFromPoint(*p) };
+            preview.map_or_else(
+                || {
+                    let class = class_name(hwnd);
+                    class == "SysListView32" || particle_target(&class, None)
+                },
+                |preview| hwnd == preview,
+            )
+        })
+    }
     pub fn release_uia(&self) {
         self.uia.borrow_mut().take();
     }
@@ -164,9 +183,7 @@ impl Input {
             if let Some(preview) = preview {
                 return (hwnd == preview).then_some(p);
             }
-            let mut class = [0u16; 128];
-            let count = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32);
-            let class = String::from_utf16_lossy(&class[..count.max(0) as usize]);
+            let class = class_name(hwnd);
             if particle_target(&class, None) {
                 return Some(p);
             }

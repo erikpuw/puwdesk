@@ -2,6 +2,7 @@
 
 mod desktop;
 mod input;
+mod island_renderer;
 mod picture;
 mod renderer;
 mod settings_window;

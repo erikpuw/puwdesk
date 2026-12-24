@@ -12,6 +12,8 @@ pub enum TextKey {
     Title,
     Language,
     Interaction,
+    FishingIsland,
+    IslandInteraction,
     ReducedMotion,
     StartWithWindows,
     StartupFailed,
@@ -98,6 +100,8 @@ pub fn text(key: TextKey, language: Language) -> &'static str {
             "Could not open the picture. Use a JPG or PNG file and check that it is still in place.",
         ),
         TextKey::Interaction => ("Tương tác với vườn", "Interact with the garden"),
+        TextKey::FishingIsland => ("Câu cá", "Fishing Island"),
+        TextKey::IslandInteraction => ("Tương tác với đảo", "Interact with the island"),
         TextKey::ReducedMotion => ("Giảm chuyển động", "Reduce motion"),
         TextKey::StartWithWindows => ("Chạy cùng Windows", "Start with Windows"),
         TextKey::StartupFailed => (

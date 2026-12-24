@@ -11,12 +11,7 @@ const BIRD_HOP_RANGE: [f32; 2] = [0.535, 0.59];
 /// Each foraging beat lasts this long: a hop or a couple of pecks, then a look round.
 const BIRD_BEAT: f32 = 1.5;
 
-pub(super) fn random_unit(seed: &mut u32) -> f32 {
-    *seed ^= *seed << 13;
-    *seed ^= *seed >> 17;
-    *seed ^= *seed << 5;
-    *seed as f32 / u32::MAX as f32
-}
+pub(super) use crate::themes::random_unit;
 
 #[derive(Clone)]
 pub struct Wildlife {

@@ -19,6 +19,10 @@ const MAX_ITEMS: u32 = 64;
 pub enum Format {
     Rgba8Srgb = 1,
     Bc7Srgb = 2,
+    /// Colours a shader linearizes itself, or plain numbers.
+    Bc7 = 3,
+    /// Two channels of plain numbers.
+    Bc5 = 4,
 }
 
 impl Format {
@@ -26,20 +30,22 @@ impl Format {
         match value {
             1 => Some(Self::Rgba8Srgb),
             2 => Some(Self::Bc7Srgb),
+            3 => Some(Self::Bc7),
+            4 => Some(Self::Bc5),
             _ => None,
         }
     }
-    /// Bytes per row of a level `width` pixels wide (BC7 rows are rows of 4x4 blocks).
+    /// Bytes per row of a level `width` pixels wide (block formats store rows of 4x4 blocks).
     pub fn row_pitch(self, width: u32) -> usize {
         match self {
             Self::Rgba8Srgb => width as usize * 4,
-            Self::Bc7Srgb => width.div_ceil(4) as usize * 16,
+            _ => width.div_ceil(4) as usize * 16,
         }
     }
     pub fn level_size(self, width: u32, height: u32) -> usize {
         let rows = match self {
             Self::Rgba8Srgb => height,
-            Self::Bc7Srgb => height.div_ceil(4),
+            _ => height.div_ceil(4),
         };
         self.row_pitch(width) * rows as usize
     }
@@ -188,8 +194,9 @@ fn check_texture(t: &Texture) -> Result<(), String> {
     if t.width == 0 || t.height == 0 || t.width > MAX_SIDE || t.height > MAX_SIDE {
         return bad("has an invalid size");
     }
-    if t.format == Format::Bc7Srgb && (!t.width.is_multiple_of(4) || !t.height.is_multiple_of(4)) {
-        return bad("must be a multiple of 4 pixels for BC7");
+    if t.format != Format::Rgba8Srgb && (!t.width.is_multiple_of(4) || !t.height.is_multiple_of(4))
+    {
+        return bad("must be a multiple of 4 pixels to be compressed");
     }
     let full = 1 + t.width.max(t.height).ilog2() as usize;
     if t.mips.is_empty() || t.mips.len() > full {

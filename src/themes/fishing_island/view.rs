@@ -1,0 +1,1403 @@
+//! Turns the state of the island into things to draw: uniforms, picture quads in painting order,
+//! and the fine strokes and words that go on top.
+
+use super::{
+    atlas,
+    data::{FISH, GOODS, Name, Rarity, SAILFISH, say},
+    frame,
+    game::{Act, BitKind, Board, FULL_TREE, Game, Hit, Job, PUFF_LIFE, Phase, RINGS, TAG_LIFE},
+    terrain::{
+        self as land, BED, BEDS, BUCKET, FENCE_Y, FRUIT_SPOTS, H, HOUSE, KY, KZ, LAMP_OUT, LAMP_UP,
+        LAND_RECT, PALMS, PIER, POND, Point, SHORE_RECT, TREES, W, lerp, smooth,
+    },
+};
+use crate::i18n::Language;
+use std::f32::consts::{FRAC_PI_4, PI, TAU};
+
+type Rgb = [f32; 3];
+pub type Color = [f32; 4];
+
+/// Rows of the sea's own picture; larger screens stretch it.
+pub const SEA_ROWS: u32 = 540;
+/// Atlas pixels of the ground per scene pixel.
+const LAND_DETAIL: f32 = 2.;
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Uniform {
+    frame: [f32; 4],
+    /// Time, exposure, cloud strength, cloud time.
+    time: [f32; 4],
+    light: [[f32; 4]; 4],
+    lamps: [f32; 4],
+    sky: [f32; 4],
+    rings: [[f32; 4]; RINGS],
+    shoal: [[f32; 4]; 8],
+    school: [[f32; 4]; 8],
+    fish_color: [f32; 4],
+    piles: [[f32; 4]; 12],
+    land: [f32; 4],
+    shore: [f32; 4],
+    lamp_at: [f32; 4],
+}
+/// One picture: a corner and two edges in scene points, a part of the atlas, and a tint.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Quad {
+    origin: [f32; 2],
+    ex: [f32; 2],
+    ey: [f32; 2],
+    uv: [f32; 4],
+    color: Color,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Pond,
+    Shade,
+    Sprite,
+    Glow,
+}
+/// Quads of one kind that follow each other.
+#[derive(Clone, Copy)]
+pub struct Run {
+    pub kind: Kind,
+    pub first: u32,
+    pub count: u32,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    Center,
+    Right,
+}
+/// The look of a line of text: size in scene pixels and weight.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Font {
+    pub size: f32,
+    pub weight: i32,
+}
+/// A stroke, a shape or a word, in scene points.
+pub enum Ink {
+    /// A bent line: from, the point that pulls it, to.
+    Curve {
+        points: [Point; 3],
+        width: f32,
+        color: Color,
+    },
+    Oval {
+        at: Point,
+        radius: Point,
+        turn: f32,
+        color: Color,
+    },
+    /// A ball lit from the left top, of which only the part inside `clip` shows.
+    Ball {
+        at: Point,
+        radius: Point,
+        colors: [Color; 2],
+        clip: [f32; 4],
+    },
+    /// A dashed outline through the points, which runs along as `offset` changes.
+    Dashes { points: Vec<Point>, offset: f32 },
+    /// Left, top, right, bottom.
+    Box {
+        rect: [f32; 4],
+        radius: f32,
+        color: Color,
+    },
+    /// A sheet of paper with a border and a soft shadow.
+    Paper {
+        rect: [f32; 4],
+        radius: f32,
+        opacity: f32,
+    },
+    /// `at` is the middle of the line's height.
+    Text {
+        text: String,
+        at: Point,
+        font: Font,
+        align: Align,
+        color: Color,
+    },
+}
+pub struct Frame {
+    pub uniform: Uniform,
+    /// The light of the pictures on an open board, which is always that of noon.
+    pub noon: Uniform,
+    pub quads: Vec<Quad>,
+    pub runs: Vec<Run>,
+    pub ink: Vec<Ink>,
+    /// Pictures on the open board, drawn over the ink.
+    pub pictures: Option<Run>,
+    /// Size of the sea's own picture.
+    pub sea: [u32; 2],
+    /// Screen pixels per scene pixel, and the screen point of the scene's left top corner.
+    pub scale: f32,
+    pub corner: Point,
+}
+
+// ---------- Light by the hour ----------
+
+/// Hour, sky, sun (the moon at night), low sun.
+type Light = (f32, Rgb, Rgb, Rgb);
+const NIGHT: [Rgb; 3] = [[0.050, 0.082, 0.185], [0.105, 0.155, 0.30], [0.; 3]];
+const DAY: [Light; 12] = [
+    (0., NIGHT[0], NIGHT[1], NIGHT[2]),
+    (4.7, NIGHT[0], NIGHT[1], NIGHT[2]),
+    (
+        5.7,
+        [0.20, 0.22, 0.36],
+        [0.05, 0.06, 0.10],
+        [0.95, 0.52, 0.38],
+    ),
+    (
+        7.,
+        [0.38, 0.46, 0.58],
+        [0.55, 0.46, 0.34],
+        [1.35, 0.92, 0.58],
+    ),
+    (
+        9.,
+        [0.47, 0.58, 0.75],
+        [1.50, 1.36, 1.10],
+        [0.12, 0.10, 0.07],
+    ),
+    (12., [0.50, 0.62, 0.80], [1.75, 1.60, 1.34], [0.; 3]),
+    (
+        15.5,
+        [0.47, 0.57, 0.73],
+        [1.55, 1.37, 1.07],
+        [0.15, 0.10, 0.06],
+    ),
+    (
+        17.2,
+        [0.36, 0.37, 0.50],
+        [0.72, 0.50, 0.30],
+        [2.00, 1.16, 0.54],
+    ),
+    (
+        18.4,
+        [0.26, 0.24, 0.42],
+        [0.06, 0.05, 0.10],
+        [1.62, 0.66, 0.32],
+    ),
+    (
+        19.6,
+        [0.095, 0.125, 0.27],
+        [0.07, 0.10, 0.20],
+        [0.04, 0.02, 0.03],
+    ),
+    (21., NIGHT[0], NIGHT[1], NIGHT[2]),
+    (24., NIGHT[0], NIGHT[1], NIGHT[2]),
+];
+fn sunlight(hour: f32) -> [Rgb; 3] {
+    let next = DAY.iter().position(|d| d.0 >= hour).unwrap_or(11).max(1);
+    let (a, b) = (DAY[next - 1], DAY[next]);
+    let q = ((hour - a.0) / (b.0 - a.0)).clamp(0., 1.);
+    let mix = |a: Rgb, b: Rgb| [0, 1, 2].map(|i| lerp(a[i], b[i], q));
+    [mix(a.1, b.1), mix(a.2, b.2), mix(a.3, b.3)]
+}
+fn nightness(hour: f32) -> f32 {
+    if hour < 12. {
+        1. - smooth(5., 6.6, hour)
+    } else {
+        smooth(17.9, 19.6, hour)
+    }
+}
+fn wide([r, g, b]: Rgb) -> [f32; 4] {
+    [r, g, b, 0.]
+}
+fn hex(color: u32) -> Rgb {
+    [16, 8, 0].map(|shift| ((color >> shift) & 255) as f32 / 255.)
+}
+fn paint(color: u32, alpha: f32) -> Color {
+    let [r, g, b] = hex(color);
+    [r, g, b, alpha]
+}
+
+// ---------- Pictures ----------
+
+struct Put {
+    grow: Point,
+    /// How far the top leans to the right, per pixel of height.
+    lean: f32,
+    turn: f32,
+    pivot: Point,
+    alpha: f32,
+    /// Atlas pixels left out along each side, for patches that must fit without a seam.
+    inset: f32,
+}
+const PUT: Put = Put {
+    grow: [1., 1.],
+    lean: 0.,
+    turn: 0.,
+    pivot: [0.; 2],
+    alpha: 1.,
+    inset: 0.,
+};
+/// The frame of the man and, while he holds it, how the rod is raised and bent.
+struct Pose {
+    name: String,
+    rod: Option<[f32; 2]>,
+}
+/// Things with a height, drawn from the back to the front.
+enum Thing {
+    House,
+    Tree(usize),
+    Palm(usize),
+    Crop(usize),
+    Fence,
+    Board(Board),
+    Reed(usize),
+    Bucket,
+    Lantern,
+    Man,
+}
+
+struct Painter<'a> {
+    game: &'a Game,
+    /// Everything that sways follows this clock, which stands still under reduced motion.
+    sway: f32,
+    shine: Rgb,
+    night: f32,
+    quads: Vec<Quad>,
+    runs: Vec<Run>,
+    ink: Vec<Ink>,
+}
+
+/// `measure` tells how wide a text will be.
+pub fn draw(
+    game: &mut Game,
+    size: [u32; 2],
+    pointer: Option<Point>,
+    measure: &mut dyn FnMut(&str, Font) -> f32,
+) -> Frame {
+    let (scale, corner) = frame(size);
+    let hover = pointer.and_then(|p| outline(game, p));
+    let calm = game.reduced_motion;
+    let sway = if calm { 0. } else { game.time };
+    let [sky, sun, low] = sunlight(game.hour);
+    let night = nightness(game.hour);
+    let lamp = [2.3, 1.12, 0.42].map(|v| v * night);
+    let shine = [0, 1, 2].map(|i| {
+        let light = sky[i] * 0.9 + sun[i] + low[i] * 0.6 + lamp[i] * 0.06;
+        (light / [2.2, 2.2, 2.05][i]).powf(0.45).clamp(0.2, 1.05)
+    });
+    let flicker = 1. + (sway * 7.).sin() * 0.03 + (sway * 13.7).sin() * 0.03;
+    let sea_scale = (SEA_ROWS as f32 / size[1].max(1) as f32).min(1.);
+    let sea = size.map(|v| ((v as f32 * sea_scale).ceil() as u32).max(1));
+    let detail = |scale: f32| (LAND_DETAIL / scale).log2().clamp(0., 2.);
+
+    let mut uniform = Uniform {
+        frame: [
+            -corner[0] / scale,
+            -corner[1] / scale,
+            size[0] as f32 / scale,
+            size[1] as f32 / scale,
+        ],
+        time: [
+            if calm { game.time * 0.3 } else { game.time },
+            0.66,
+            1.,
+            sway,
+        ],
+        light: [sky, sun, lamp, low].map(wide),
+        lamps: [
+            flicker,
+            if game.is_asleep() { 0. } else { 1. },
+            detail(scale),
+            detail(scale * sea_scale),
+        ],
+        sky: [
+            (sky[0] * 0.5 * 0.9) + low[0] * 0.22,
+            (sky[1] * 0.72 * 0.9) + low[1] * 0.22,
+            (sky[2] * 0.92 * 0.9) + low[2] * 0.22,
+            if calm { 0. } else { 1. },
+        ],
+        rings: [[0.; 4]; RINGS],
+        shoal: game.shoal.map(|f| [f.at[0], f.at[1], f.heading, f.size]),
+        school: [[0.; 4]; 8],
+        fish_color: [
+            [0.13, 0.17, 0.13, 0.],
+            [0.60, 0.30, 0.05, 0.],
+            [0.74, 0.20, 0.11, 0.],
+        ][game.progress.pond.kind],
+        piles: land::piles().map(|[x, y]| [x, y, 0., 0.]),
+        land: LAND_RECT,
+        shore: SHORE_RECT,
+        lamp_at: [
+            PIER.lantern[0] + LAMP_OUT,
+            PIER.lantern[1] + (PIER.top + LAMP_UP) * KY,
+            0.,
+            0.,
+        ],
+    };
+    for (slot, ring) in uniform.rings.iter_mut().zip(&game.rings) {
+        *slot = [ring.at[0], ring.at[1], ring.strength, ring.age];
+    }
+    let grown = [0., 0.24, 0.37, 0.5][game.progress.pond.stage as usize];
+    for (slot, fish) in uniform.school.iter_mut().zip(&game.school) {
+        let [x, y] = land::pool(fish.at);
+        *slot = [x, y, fish.heading, grown];
+    }
+    let [sky, sun, low] = sunlight(12.);
+    let noon = Uniform {
+        time: [0., 0.72, 0., 0.],
+        light: [sky, sun, [0.; 3], low].map(wide),
+        lamps: [0.; 4],
+        ..uniform
+    };
+
+    let mut painter = Painter {
+        game,
+        sway,
+        shine,
+        night,
+        quads: Vec::with_capacity(256),
+        runs: Vec::new(),
+        ink: Vec::new(),
+    };
+    let pictures = painter.scene(hover, measure);
+    let Painter {
+        quads, runs, ink, ..
+    } = painter;
+    Frame {
+        uniform,
+        noon,
+        quads,
+        runs,
+        ink,
+        pictures,
+        sea,
+        scale,
+        corner,
+    }
+}
+
+/// The dashed outline of what the pointer is on.
+fn outline(game: &mut Game, p: Point) -> Option<Vec<Point>> {
+    let oval = |[x, y]: Point, [rx, ry]: Point| -> Vec<Point> {
+        (0..=40)
+            .map(|i| i as f32 / 40. * TAU)
+            .map(|a| [x + a.cos() * rx, y + a.sin() * ry])
+            .collect()
+    };
+    let round = |r: f32| [r, r * KZ];
+    Some(match game.hit(p) {
+        Hit::OpenBoard | Hit::Man | Hit::Pier | Hit::Calm => return None,
+        Hit::Sea => oval(Game::reach(p), round(16.)),
+        Hit::Job(job) => match job {
+            Job::Fish => return None,
+            Job::Bed(i) => {
+                let [x, y] = land::foot(BEDS[i]);
+                let (l, r) = (x - BED[0] - 8., x + BED[0] + 8.);
+                let (t, b) = (y - BED[1] - 16., y + BED[1] + 8.);
+                vec![[l, t], [r, t], [r, b], [l, b], [l, t]]
+            }
+            Job::Tree(i) => oval(land::foot(TREES[i]), round(34.)),
+            Job::Palm(i) => oval(land::foot(PALMS[i].at), round(27.)),
+            Job::House => oval(land::lift(land::door(), 0.), round(24.)),
+            Job::Board(board) => oval(land::foot(board.at()), [52., 18.]),
+            Job::Pond => (0..=60)
+                .map(|i| land::pond_edge(i as f32 / 60. * TAU, 0.93))
+                .map(|[x, z]| land::pool([x, z * KZ]))
+                .collect(),
+            Job::Walk(to) => oval(land::lift(game.nearest(to), 0.), round(15.)),
+        },
+    })
+}
+
+impl Painter<'_> {
+    fn dim(&self, color: u32, alpha: f32) -> Color {
+        let [r, g, b] = hex(color);
+        let [x, y, z] = self.shine;
+        [(r * x).min(1.), (g * y).min(1.), (b * z).min(1.), alpha]
+    }
+    fn wind(&self, i: usize) -> f32 {
+        let i = i as f32;
+        (self.sway * 0.9 + i * 2.1).sin() * 0.010 + (self.sway * 2.3 + i).sin() * 0.004
+    }
+    fn push(&mut self, kind: Kind, quad: Quad) {
+        let first = self.quads.len() as u32;
+        match self.runs.last_mut() {
+            Some(run) if run.kind == kind => run.count += 1,
+            _ => self.runs.push(Run {
+                kind,
+                first,
+                count: 1,
+            }),
+        }
+        self.quads.push(quad);
+    }
+    fn put(&mut self, name: &str, at: Point) {
+        self.put_with(name, at, PUT);
+    }
+    fn put_with(&mut self, name: &str, [x, y]: Point, put: Put) {
+        let Some(sprite) = atlas::sprite(name) else {
+            return;
+        };
+        let shadow = name.contains("hadow");
+        let (s, c) = put.turn.sin_cos();
+        let place = |i: f32, j: f32| {
+            let a = (sprite.at[0] + i / sprite.detail - put.pivot[0]) * put.grow[0];
+            let b = (sprite.at[1] + j / sprite.detail - put.pivot[1]) * put.grow[1];
+            [x + a * c - b * s - b * put.lean, y + a * s + b * c]
+        };
+        let (near, far) = (put.inset, sprite.size.map(|v| v - put.inset));
+        let origin = place(near, near);
+        let (right, below) = (place(far[0], near), place(near, far[1]));
+        let atlas = atlas::size(shadow);
+        let uv = |i: usize, v: f32| (sprite.atlas[i] + v) / atlas[i];
+        self.push(
+            if shadow { Kind::Shade } else { Kind::Sprite },
+            Quad {
+                origin,
+                ex: [right[0] - origin[0], right[1] - origin[1]],
+                ey: [below[0] - origin[0], below[1] - origin[1]],
+                uv: [uv(0, near), uv(1, near), uv(0, far[0]), uv(1, far[1])],
+                color: [1., 1., 1., put.alpha],
+            },
+        );
+    }
+    fn glow(&mut self, [x, y]: Point, r: f32, [red, green, blue]: Rgb, alpha: f32) {
+        self.push(
+            Kind::Glow,
+            Quad {
+                origin: [x - r, y - r],
+                ex: [r * 2., 0.],
+                ey: [0., r * 2.],
+                uv: [-1., -1., 1., 1.],
+                color: [red, green, blue, alpha],
+            },
+        );
+    }
+
+    fn scene(
+        &mut self,
+        hover: Option<Vec<Point>>,
+        measure: &mut dyn FnMut(&str, Font) -> f32,
+    ) -> Option<Run> {
+        let game = self.game;
+        let pose = self.pose();
+        self.ground(&pose);
+        self.things(&pose);
+        let man = land::lift(game.man.at, 0.);
+        let hand = atlas::sprite(&format!("act_{}", pose.name)).map_or(man, |sprite| {
+            [man[0] + sprite.hand[0], man[1] + sprite.hand[1]]
+        });
+        self.flying();
+        self.lights();
+        self.smoke();
+        self.line(&pose, hand);
+        self.drops();
+        if let Some(points) = hover {
+            self.ink.push(Ink::Dashes {
+                points,
+                offset: -game.time * 18.,
+            });
+        }
+        self.words(measure);
+        game.board.map(|board| self.board(board))
+    }
+
+    fn pose(&self) -> Pose {
+        let game = self.game;
+        let (man, line) = (&game.man, &game.line);
+        let cycle = |v: f32, n: usize| (v.max(0.) as usize) % n;
+        let side = (man.face / FRAC_PI_4).round().rem_euclid(8.) as usize;
+        let still = |name: String| Pose { name, rod: None };
+        let walk = || still(format!("walk{side}_{}", cycle(man.step * 8., 8)));
+        if !man.path.is_empty() {
+            return walk();
+        }
+        if line.on {
+            let (time, since) = (game.time, line.since);
+            let (name, rod) = match line.phase {
+                Phase::Wait => (
+                    if time % 4.3 < 0.14 {
+                        "nap_0".into()
+                    } else {
+                        format!("sit_{}", cycle(time * 2.2, 4))
+                    },
+                    [0.5 + (time * 1.1).sin() * 0.02, 7.],
+                ),
+                Phase::Bite => (
+                    format!("bite_{}", cycle(time * 11., 2)),
+                    [
+                        0.56 + (time * 26.).sin() * 0.025,
+                        26. + (time * 22.).sin() * 5.,
+                    ],
+                ),
+                Phase::Cast => {
+                    let q = since / 1.25;
+                    let back = smooth(0., 0.42, q) * (1. - smooth(0.5, 0.66, q));
+                    let whip = smooth(0.46, 0.56, q) * (1. - smooth(0.62, 0.8, q));
+                    (
+                        format!("cast_{}", ((q * 8.).round() as usize).min(8)),
+                        [lerp(0.5, 2.3, back), lerp(4., -16., whip)],
+                    )
+                }
+                Phase::Reel => (
+                    format!("reel_{}", cycle(time * 9., 4)),
+                    [
+                        lerp(0.5, 1.08, smooth(0., 0.5, since)),
+                        34. * (1. - smooth(1., 1.5, since)) + 4.,
+                    ],
+                ),
+                Phase::Show => return still("show_0".into()),
+            };
+            return Pose {
+                name,
+                rod: Some(rod),
+            };
+        }
+        let since = man.since;
+        still(match man.act {
+            Some(Act::Enter | Act::Leave) if (0.5..1.45).contains(&since) => return walk(),
+            Some(Act::Stock | Act::Feed) => format!("feed_{}", cycle(since * 8., 6)),
+            Some(Act::Net) => format!("net_{}", ((since / 2.2 * 6.) as usize).min(5)),
+            Some(Act::Sow(_) | Act::Pick(_) | Act::PlantTree(_)) => {
+                format!("plant_{}", cycle(since * 6., 4))
+            }
+            Some(Act::Water(_) | Act::WaterTree(_)) => format!("water_{}", cycle(since * 4., 4)),
+            Some(Act::ShakeTree(_)) => format!("shakeR_{}", cycle(since * 11., 4)),
+            Some(Act::ShakePalm(_)) => format!("shakeL_{}", cycle(since * 11., 4)),
+            Some(Act::Wave) => format!("wave_{}", cycle(since * 10., 6)),
+            _ => format!("idle{side}_0"),
+        })
+    }
+
+    /// Everything flat: the pond, the pier's floor, shadows and beds.
+    fn ground(&mut self, pose: &Pose) {
+        let game = self.game;
+        const FIXED: Point = [0.; 2];
+        let half = [POND.radius[0] * 1.2, POND.radius[1] * KZ * 1.2];
+        self.push(
+            Kind::Pond,
+            Quad {
+                origin: [POND.at[0] - half[0], POND.at[1] - POND.water * KY - half[1]],
+                ex: [half[0] * 2., 0.],
+                ey: [0., half[1] * 2.],
+                uv: [0.; 4],
+                color: [1.; 4],
+            },
+        );
+        for name in [
+            "pondShadow",
+            "pond",
+            "deck",
+            "pierShadow",
+            "pier",
+            "houseShadow",
+            "palmShadow0",
+            "palmShadow1",
+            "fenceShadow",
+            "boardShadow_fish",
+            "boardShadow_crop",
+        ] {
+            self.put(name, FIXED);
+        }
+        for (i, tree) in TREES.iter().enumerate() {
+            let name = game.tree_picture(i).replace("tree", "treeShadow");
+            self.put(&name, land::foot(*tree));
+        }
+        let beds = BEDS.map(land::foot);
+        for at in beds {
+            self.put("bedShadow", at);
+        }
+        for (at, bed) in beds.iter().zip(&game.progress.beds) {
+            self.put("bed", *at);
+            if bed.care > 0. {
+                let alpha = (bed.care * 3.).min(1.);
+                self.put_with("bedWet", *at, Put { alpha, ..PUT });
+            }
+        }
+        for (at, bed) in beds.iter().zip(&game.progress.beds) {
+            if bed.stage > 0 {
+                self.put(&format!("cropShadow{}{}", bed.kind, bed.stage), *at);
+            }
+        }
+        if !game.man.inside {
+            let at = land::lift(game.man.at, 0.);
+            self.put(&format!("actShadow_{}", pose.name), at);
+        }
+    }
+
+    fn things(&mut self, pose: &Pose) {
+        let game = self.game;
+        let house = HOUSE.at[1];
+        let mut things = vec![
+            (house, Thing::House),
+            (FENCE_Y, Thing::Fence),
+            (BUCKET[1], Thing::Bucket),
+            (PIER.lantern[1], Thing::Lantern),
+        ];
+        things.extend(
+            TREES
+                .iter()
+                .enumerate()
+                .map(|(i, t)| (t[1], Thing::Tree(i))),
+        );
+        things.extend(
+            PALMS
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (p.at[1], Thing::Palm(i))),
+        );
+        things.extend(
+            BEDS.iter()
+                .enumerate()
+                .filter(|(i, _)| game.progress.beds[*i].stage > 0)
+                .map(|(i, b)| (b[1] + 8., Thing::Crop(i))),
+        );
+        things.extend(Board::ALL.map(|b| (b.at()[1], Thing::Board(b))));
+        let reeds = land::reeds();
+        things.extend(
+            reeds
+                .iter()
+                .enumerate()
+                .map(|(i, r)| (r[1], Thing::Reed(i))),
+        );
+        if !game.man.inside {
+            let [x, y] = game.man.at;
+            let [u, v] = land::house_local(x, y);
+            let front = game.man.in_doorway() || v > HOUSE.d / 2. || u > HOUSE.w / 2.;
+            let depth = if (x - HOUSE.at[0]).abs() >= 230. {
+                y
+            } else if front {
+                y.max(house + 1.)
+            } else {
+                y.min(house - 1.)
+            };
+            things.push((depth + if game.line.on { 1. } else { 0. }, Thing::Man));
+        }
+        things.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, thing) in things {
+            match thing {
+                Thing::House => {
+                    self.put("house", [0.; 2]);
+                    let open = (game.man.door * 4.).round() as i32;
+                    if open > 0 {
+                        self.put_with(&format!("door{open}"), [0.; 2], Put { inset: 4., ..PUT });
+                    }
+                }
+                Thing::Tree(i) => self.tree(i),
+                Thing::Palm(i) => {
+                    let (at, top) = (land::foot(PALMS[i].at), land::crown(i));
+                    let shake = (game.time * 24.).sin() * 0.02 * game.palm_shake[i];
+                    let lean = self.wind(i + 4) * 1.5 + shake;
+                    self.put_with(["trunk0", "trunk1"][i], at, Put { lean, ..PUT });
+                    self.put_with(
+                        ["crown0", "crown1"][i],
+                        [top[0] + (at[1] - top[1]) * lean, top[1]],
+                        Put {
+                            turn: lean * 1.8,
+                            ..PUT
+                        },
+                    );
+                }
+                Thing::Crop(i) => {
+                    let bed = game.progress.beds[i];
+                    let put = Put {
+                        grow: [1., 1. + (game.hop[i] * PI).sin() * 0.12],
+                        lean: self.wind(i) * 1.6,
+                        ..PUT
+                    };
+                    let name = format!("crop{}{}", bed.kind, bed.stage);
+                    self.put_with(&name, land::foot(BEDS[i]), put);
+                }
+                Thing::Fence => self.put("fence", [0.; 2]),
+                Thing::Board(board) => self.put(board.picture(), land::foot(board.at())),
+                Thing::Reed(i) => {
+                    let lean = self.wind(i + 9) * 2.4;
+                    let name = ["reed0", "reed1", "reed2"][i];
+                    self.put_with(name, land::pool(reeds[i]), Put { lean, ..PUT });
+                }
+                Thing::Bucket => self.bucket(),
+                Thing::Lantern => {
+                    let [x, y] = PIER.lantern;
+                    self.put("lantern", [x, y - PIER.top * KY]);
+                }
+                Thing::Man => self.man(pose),
+            }
+        }
+    }
+    fn tree(&mut self, i: usize) {
+        let game = self.game;
+        let tree = game.progress.trees[i];
+        let at = land::foot(TREES[i]);
+        let lean = if tree.plot.stage > 1 {
+            self.wind(i) + (game.time * 26.).sin() * 0.03 * game.tree_shake[i]
+        } else {
+            0.
+        };
+        self.put_with(&game.tree_picture(i), at, Put { lean, ..PUT });
+        if tree.plot.stage < 3 {
+            return;
+        }
+        for (j, [x, y]) in FRUIT_SPOTS.into_iter().enumerate() {
+            let size = (tree.fruit.min(FULL_TREE) - j as f32).clamp(0., 1.);
+            if size > 0.12 {
+                self.put_with(
+                    ["fruit0", "fruit1"][tree.plot.kind],
+                    [at[0] + x - y * lean, at[1] + y],
+                    Put {
+                        grow: [size; 2],
+                        turn: (self.sway * 1.6 + j as f32).sin() * 0.06,
+                        ..PUT
+                    },
+                );
+            }
+        }
+    }
+    /// The bucket on the pier, with up to three kinds of fish looking out.
+    fn bucket(&mut self) {
+        let at = [BUCKET[0], BUCKET[1] - PIER.top * KY];
+        let caught = self.game.progress.caught.iter().zip(&FISH).enumerate();
+        let kinds: Vec<usize> = caught
+            .filter(|(_, (catch, fish))| {
+                catch.count > 0 && !matches!(fish.rarity, Rarity::Pond | Rarity::Drift)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        for (i, fish) in kinds.iter().rev().take(3).enumerate() {
+            self.put_with(
+                &format!("fish{fish}"),
+                [at[0] - 5. + i as f32 * 5., at[1] - 20.],
+                Put {
+                    grow: [0.2; 2],
+                    turn: 1.45 + i as f32 * 0.18,
+                    pivot: [30., 0.],
+                    ..PUT
+                },
+            );
+        }
+        self.put("bucket", at);
+    }
+    fn man(&mut self, pose: &Pose) {
+        let game = self.game;
+        let at = land::lift(game.man.at, 0.);
+        let [u, v] = land::house_local(game.man.at[0], game.man.at[1]);
+        let deep = v - HOUSE.d / 2.;
+        let porch = (u + 10.).abs() < 30. && deep < HOUSE.porch && deep > -40.;
+        let name = format!("act_{}", pose.name);
+        let alpha = if porch { smooth(-27., -8., deep) } else { 1. };
+        self.put_with(&name, at, Put { alpha, ..PUT });
+        if porch {
+            let cover = if deep < 3. { "door_front" } else { "door_eave" };
+            self.put_with(cover, [0.; 2], Put { inset: 4., ..PUT });
+        }
+        let line = &game.line;
+        if line.on && line.phase == Phase::Show {
+            let hand = atlas::sprite(&name).map_or([0.; 2], |sprite| sprite.hand);
+            let swing = (game.time * 6.).sin() * 0.1 * (1. - smooth(0.6, 2., line.since));
+            self.put_with(
+                &format!("fish{}", line.fish),
+                [at[0] + hand[0], at[1] + hand[1] + 3.],
+                Put {
+                    grow: [fish_length(line.size) / 130. * smooth(0., 0.25, line.since); 2],
+                    turn: -PI / 2. + swing,
+                    pivot: [if line.fish == SAILFISH { 84. } else { 59. }, 0.],
+                    ..PUT
+                },
+            );
+        }
+    }
+    /// Fruit, vegetables and fish in the air.
+    fn flying(&mut self) {
+        let game = self.game;
+        for bit in &game.bits {
+            let name = match bit.kind {
+                BitKind::Fruit(kind) => format!("fruit{kind}"),
+                BitKind::Coconut => "nut".into(),
+                BitKind::Crop(kind) => format!("item{kind}"),
+                BitKind::Catch(fish) => format!("fish{fish}"),
+                BitKind::Drop | BitKind::Pellet | BitKind::Leaf => continue,
+            };
+            let mut put = Put {
+                alpha: (bit.life * 3.).clamp(0., 1.),
+                ..PUT
+            };
+            if matches!(bit.kind, BitKind::Catch(_)) {
+                put.grow = [0.3; 2];
+                put.turn = bit.turn;
+            }
+            self.put_with(&name, bit.at, put);
+        }
+        if game.line.on && game.line.phase == Phase::Reel && game.line.since > 0.55 {
+            self.put_with(
+                &format!("fish{}", game.line.fish),
+                self.line_end([0.; 2]),
+                Put {
+                    grow: [fish_length(game.line.size) / 130.; 2],
+                    turn: -1.2 + (game.time * 20.).sin() * 0.25,
+                    pivot: [59., 0.],
+                    ..PUT
+                },
+            );
+        }
+    }
+
+    // ---------- Light and smoke ----------
+
+    fn lights(&mut self) {
+        let n = self.night;
+        if n < 0.03 {
+            return;
+        }
+        let flame = hex(0xffe296);
+        let warm = hex(0xffaa46);
+        let f = 1. + (self.sway * 7.).sin() * 0.03 + (self.sway * 13.7).sin() * 0.03;
+        let lamp = [
+            PIER.lantern[0] + LAMP_OUT,
+            PIER.lantern[1] - (PIER.top + LAMP_UP) * KY,
+        ];
+        self.glow(lamp, 26., flame, n * f * 0.85);
+        self.glow(lamp, 120., warm, n * f * 0.38);
+        if !self.game.is_asleep() {
+            let porch = land::house_top(30., HOUSE.d / 2. + 11., 82.);
+            self.glow(porch, 24., flame, n * 0.8);
+            self.glow(porch, 110., warm, n * 0.3);
+            for u in [-88., 74.] {
+                let window = land::house_top(u, HOUSE.d / 2., 70.);
+                self.glow(window, 90., warm, n * 0.2);
+            }
+        }
+    }
+    fn smoke(&mut self) {
+        let chimney = land::house_top(78., -34., HOUSE.wall + 106.);
+        for puff in &self.game.smoke {
+            let q = puff.age / PUFF_LIFE;
+            let (spread, drift, rise, light, thick) = if puff.supper {
+                (30., -q.powf(1.4) * 170., 74., 0.3, 0.75)
+            } else {
+                (20., q * 34., 88. * puff.size, 0.2, 0.6)
+            };
+            let at = [
+                chimney[0] + (puff.age * 1.1 + puff.sway).sin() * 6. + drift,
+                chimney[1] - q * rise,
+            ];
+            let color = [0, 1, 2].map(|i| hex(0xf0eeea)[i] * (self.shine[i] + light).min(1.));
+            let alpha = (PI * (q * 1.4 + 0.05).min(1.)).sin() * thick * (1. - q);
+            self.glow(at, (6. + q * spread) * puff.size * 1.5, color, alpha);
+        }
+    }
+
+    // ---------- Strokes ----------
+
+    fn straight(&mut self, from: Point, to: Point, width: f32, color: Color) {
+        let middle = [0, 1].map(|i| (from[i] + to[i]) / 2.);
+        self.ink.push(Ink::Curve {
+            points: [from, middle, to],
+            width,
+            color,
+        });
+    }
+    /// The rod held at a point and reaching to the left; returns its tip.
+    fn rod(&mut self, [x, y]: Point, [angle, bend]: [f32; 2], length: f32) -> Point {
+        let (s, c) = angle.sin_cos();
+        let tip = [x - c * length, y - s * length + bend];
+        let pull = [x - c * length * 0.6, y - s * length * 0.6 - bend * 0.12];
+        for (width, color, up) in [
+            (4.4, 0x4a2f1d, 0.),
+            (2.6, 0xb98544, 0.),
+            (0.9, 0xf0cf8c, 0.8),
+        ] {
+            let color = self.dim(color, 1.);
+            self.straight(
+                [x + c * 19., y + s * 19. - up],
+                [x - c * 15., y - s * 15. - up],
+                width,
+                color,
+            );
+        }
+        for (width, color, up) in [
+            (2.9, 0x4a2f1d, 0.),
+            (1.7, 0xc89a52, 0.),
+            (0.6, 0xf6e0a8, 0.5),
+        ] {
+            let color = self.dim(color, 1.);
+            self.ink.push(Ink::Curve {
+                points: [[x, y - up], [pull[0], pull[1] - up], [tip[0], tip[1] - up]],
+                width,
+                color,
+            });
+        }
+        for (radius, color) in [(4.15, 0x3b4047), (3.05, 0x8d949c)] {
+            let color = self.dim(color, 1.);
+            self.ink.push(Ink::Oval {
+                at: [x + c * 5., y + s * 5. + 4.],
+                radius: [radius; 2],
+                turn: 0.,
+                color,
+            });
+        }
+        tip
+    }
+    /// Where the float, or the fish that took it, is right now; `tip` is that of the rod.
+    fn line_end(&self, tip: Point) -> Point {
+        let game = self.game;
+        let line = &game.line;
+        let [x, y] = line.float;
+        match line.phase {
+            Phase::Cast if line.since < 0.72 => [tip[0], tip[1] + 16.],
+            Phase::Cast => {
+                let q = ((line.since - 0.72) / 0.53).min(1.);
+                [
+                    lerp(tip[0], x, q),
+                    lerp(tip[1], y, q) - (q * PI).sin() * 70.,
+                ]
+            }
+            Phase::Bite => [x, y + 5. + (game.time * 20.).sin() * 4.],
+            Phase::Reel => {
+                let q = smooth(0.55, 1.5, line.since);
+                let man = land::lift(game.man.at, 0.);
+                [
+                    lerp(x + game.reel_wiggle(), man[0] - 34., q),
+                    lerp(y, man[1] - 62., q) - (q * PI).sin() * 96.,
+                ]
+            }
+            Phase::Wait | Phase::Show => [x, y + (game.time * 1.8).sin() * 1.6],
+        }
+    }
+    fn line(&mut self, pose: &Pose, hand: Point) {
+        let line = &self.game.line;
+        let [x, y] = PIER.end;
+        let floor = y - PIER.top * KY;
+        let Some(rod) = pose.rod else {
+            if line.on && line.phase == Phase::Show {
+                // Laid on the pier while he holds up the fish.
+                self.rod([x + 192., floor - 8.], [-0.14, 0.], 112.);
+            } else {
+                // Leaning on the corner post.
+                self.rod([x - 7., floor + 3.], [0.62, 6.], 108.);
+            }
+            return;
+        };
+        let tip = self.rod(hand, rod, 118.);
+        let [bx, by] = self.line_end(tip);
+        let sag = match line.phase {
+            Phase::Wait => 34.,
+            Phase::Bite => 6.,
+            Phase::Reel => 2.,
+            _ => 14.,
+        };
+        let color = self.dim(0xfbfbf4, 0.85);
+        self.ink.push(Ink::Curve {
+            points: [
+                tip,
+                [(tip[0] + bx) / 2., (tip[1] + by) / 2. + sag],
+                [bx, by - 6.],
+            ],
+            width: 1.1,
+            color,
+        });
+        if line.phase == Phase::Reel {
+            return;
+        }
+        // The float; the water hides its lower part.
+        let water = if line.phase == Phase::Cast {
+            by + 9.
+        } else {
+            line.float[1] + 3.
+        };
+        let white = [self.dim(0xffffff, 1.), self.dim(0xb9c3cc, 1.)];
+        let red = [self.dim(0xff8f77, 1.), self.dim(0xb32a20, 1.)];
+        for (colors, below) in [(white, water), (red, water.min(by))] {
+            self.ink.push(Ink::Ball {
+                at: [bx, by],
+                radius: [5.2, 6.],
+                colors,
+                clip: [bx - 20., by - 40., bx + 20., below],
+            });
+        }
+        let color = self.dim(0xf4efe0, 1.);
+        self.straight([bx, by - 6.], [bx, by - 11.], 1.4, color);
+    }
+    /// Water drops, fish food and leaves.
+    fn drops(&mut self) {
+        for bit in &self.game.bits {
+            let alpha = (bit.life * 3.).clamp(0., 1.);
+            let (radius, color) = match bit.kind {
+                BitKind::Drop => ([1.7, 2.5], self.dim(0xe9fbff, alpha * 0.9)),
+                BitKind::Pellet => ([1.7, 2.5], self.dim(0x7a4a26, alpha)),
+                BitKind::Leaf => ([6., 2.2], self.dim(0x86a850, alpha)),
+                _ => continue,
+            };
+            let turn = if bit.kind == BitKind::Leaf {
+                bit.turn
+            } else {
+                0.
+            };
+            self.ink.push(Ink::Oval {
+                at: bit.at,
+                radius,
+                turn,
+                color,
+            });
+            if bit.kind == BitKind::Leaf {
+                let vein = self.dim(0xc3d387, alpha);
+                let (s, c) = (turn.sin() * 6., turn.cos() * 6.);
+                let [x, y] = bit.at;
+                self.straight([x - c, y - s], [x + c, y + s], 0.7, vein);
+            }
+        }
+    }
+
+    // ---------- Words ----------
+
+    fn text(&mut self, text: impl Into<String>, at: Point, size: f32, weight: i32, color: Color) {
+        self.text_to(text, at, Font { size, weight }, Align::Center, color);
+    }
+    fn text_to(
+        &mut self,
+        text: impl Into<String>,
+        at: Point,
+        font: Font,
+        align: Align,
+        color: Color,
+    ) {
+        self.ink.push(Ink::Text {
+            text: text.into(),
+            at,
+            font,
+            align,
+            color,
+        });
+    }
+    fn words(&mut self, measure: &mut dyn FnMut(&str, Font) -> f32) {
+        let game = self.game;
+        if game.is_asleep() {
+            let [x, y] = land::house_top(0., 0., HOUSE.wall + 128.);
+            for i in 0..3 {
+                let q = (game.time * 0.22 + i as f32 / 3.).fract();
+                let at = [x - 20. + q * 46. + (q * 7.).sin() * 7., y + 34. - q * 96.];
+                let color = paint(0xdfe8ff, (q * PI).sin() * 0.9);
+                // Steps of a pixel, so that only a few sizes of the letter are ever prepared.
+                self.text("z", at, (17. + q * 17.).round(), 700, color);
+            }
+        }
+        if game.line.on && game.line.phase == Phase::Bite {
+            let [x, y] = land::lift(game.man.at, 104.);
+            let y = y + 24. + (game.time * 12.).sin() * 3.;
+            self.ink.push(Ink::Paper {
+                rect: [x - 14., y - 19., x + 14., y + 17.],
+                radius: 14.,
+                opacity: 1.,
+            });
+            self.text("!", [x, y], 26., 800, paint(0xd5402f, 1.));
+        }
+        for tag in &game.tags {
+            let q = tag.age / TAG_LIFE;
+            let [x, y] = [tag.at[0], tag.at[1] - smooth(0., 0.3, q) * 20.];
+            let font = Font {
+                size: 17.,
+                weight: 600,
+            };
+            let half = measure(&tag.text, font) / 2. + 13.;
+            // Kept on the screen even when what it speaks of stands at the edge.
+            let x = x.min(W - half - 6.);
+            let opacity = ((1. - q) * 4.).min(q * 12.).clamp(0., 1.);
+            self.ink.push(Ink::Paper {
+                rect: [x - half, y - 15., x + half, y + 15.],
+                radius: 15.,
+                opacity,
+            });
+            self.text(
+                tag.text.as_str(),
+                [x, y],
+                17.,
+                600,
+                paint(0x4a3322, opacity),
+            );
+        }
+        if game.line.on && game.line.phase == Phase::Show {
+            self.catch(measure);
+        }
+    }
+    /// The card above him that names the fish he holds up.
+    fn catch(&mut self, measure: &mut dyn FnMut(&str, Font) -> f32) {
+        let game = self.game;
+        let line = &game.line;
+        let fish = &FISH[line.fish];
+        let name = say(fish.name, game.language);
+        let new = say(("Mới", "New"), game.language);
+        let [x, y] = land::lift(game.man.at, 162.);
+        let opacity = smooth(0.1, 0.4, line.since);
+        let font = Font {
+            size: 21.,
+            weight: 700,
+        };
+        let extra = if line.fresh { 74. } else { 40. };
+        let half = (measure(name, font) + extra).max(158.) / 2.;
+        self.ink.push(Ink::Paper {
+            rect: [x - half, y - 30., x + half, y + 30.],
+            radius: 9.,
+            opacity,
+        });
+        let left = if line.fresh { 20. } else { 0. };
+        self.text(
+            name,
+            [x - left, y - 11.],
+            21.,
+            700,
+            paint(0x4a3322, opacity),
+        );
+        if line.fresh {
+            self.ink.push(Ink::Box {
+                rect: [x + half - 47., y - 22., x + half - 9., y],
+                radius: 11.,
+                color: paint(0xd5402f, opacity),
+            });
+            let at = [x + half - 28., y - 11.];
+            self.text(new, at, 13., 700, paint(0xffffff, opacity));
+        }
+        let rarity = say(fish.rarity.name(), game.language);
+        self.text(
+            format!("{} cm · {rarity}", line.size),
+            [x, y + 14.],
+            14.5,
+            600,
+            paint(fish.rarity.color(), opacity),
+        );
+    }
+    /// Both boards open as the same kind of page.
+    fn board(&mut self, board: Board) -> Run {
+        let game = self.game;
+        let tell = |name: Name| say(name, game.language);
+        struct Item {
+            picture: String,
+            met: bool,
+            name: String,
+            note: String,
+            color: u32,
+        }
+        let fish = board == Board::Fish;
+        let items: Vec<Item> = if fish {
+            FISH.iter()
+                .zip(&game.progress.caught)
+                .enumerate()
+                .map(|(i, (fish, caught))| Item {
+                    picture: format!("fish{i}"),
+                    met: caught.count > 0,
+                    name: if caught.count > 0 {
+                        tell(fish.name).into()
+                    } else {
+                        "???".into()
+                    },
+                    note: if caught.count > 0 {
+                        format!("{} cm · ×{}", caught.best, caught.count)
+                    } else {
+                        tell(fish.rarity.name()).into()
+                    },
+                    color: fish.rarity.color(),
+                })
+                .collect()
+        } else {
+            GOODS
+                .iter()
+                .zip(&game.progress.goods)
+                .enumerate()
+                .map(|(i, (name, count))| Item {
+                    picture: format!("good{i}"),
+                    met: *count > 0,
+                    name: capital(tell(*name)),
+                    note: if *count > 0 {
+                        format!("{} ×{count}", tell(("Đã hái", "Picked")))
+                    } else {
+                        tell(("Chưa hái", "None yet")).into()
+                    },
+                    color: if *count > 0 { 0x4f8a3c } else { 0x8a7a66 },
+                })
+                .collect()
+        };
+        let columns = if fish { 6 } else { 4 };
+        let (cell, row) = (112., 132.);
+        let width = columns as f32 * cell + 28.;
+        let height = 68. + row * items.len().div_ceil(columns) as f32;
+        let (x, y) = (1890. - width, (520. - height / 2.).min(H - height - 20.));
+        self.ink.push(Ink::Paper {
+            rect: [x, y, x + width, y + height],
+            radius: 14.,
+            opacity: 1.,
+        });
+        let (title, total) = if fish {
+            let (met, all) = game.met();
+            let total = match game.language {
+                Language::Vi => format!("Đã gặp {met}/{all} loài"),
+                Language::En => format!("{met} of {all} kinds met"),
+            };
+            (tell(("Bảng cá", "Fish board")), total)
+        } else {
+            let sum: u32 = game.progress.goods.iter().sum();
+            (
+                tell(("Bảng rau củ quả", "Harvest board")),
+                format!("{} {sum}", tell(("Tổng", "Total"))),
+            )
+        };
+        let head = |size, weight| Font { size, weight };
+        self.text_to(
+            title,
+            [x + 24., y + 33.],
+            head(25., 700),
+            Align::Left,
+            paint(0x4a3322, 1.),
+        );
+        self.text_to(
+            total,
+            [x + width - 24., y + 34.],
+            head(16., 600),
+            Align::Right,
+            paint(0x6f553c, 1.),
+        );
+        let first = self.quads.len() as u32;
+        let runs = self.runs.len();
+        for (i, item) in items.into_iter().enumerate() {
+            let at = [
+                x + 14. + cell * (i % columns) as f32 + cell / 2.,
+                y + 104. + row * (i / columns) as f32,
+            ];
+            self.ink.push(Ink::Box {
+                rect: [at[0] - 51., at[1] - 44., at[0] + 51., at[1] + 78.],
+                radius: 9.,
+                color: paint(0xbe9660, 0.16),
+            });
+            if let Some(sprite) = atlas::sprite(&item.picture) {
+                let size = sprite.size.map(|v| v / sprite.detail);
+                let most: f32 = if fish { 0.66 } else { 5.94 };
+                let grow = most.min(62. / size[1]).min(92. / size[0]);
+                let pivot = [0, 1].map(|k| sprite.at[k] + size[k] / 2.);
+                let put = Put {
+                    grow: [grow; 2],
+                    pivot,
+                    ..PUT
+                };
+                self.put_with(&item.picture, [at[0], at[1] - 4.], put);
+                if !item.met
+                    && let Some(quad) = self.quads.last_mut()
+                {
+                    quad.color = [0., 0., 0., 0.2];
+                }
+            }
+            let color = if item.met { 0x4a3322 } else { 0x7d6750 };
+            self.text(item.name, [at[0], at[1] + 43.], 14.5, 700, paint(color, 1.));
+            self.text(
+                item.note,
+                [at[0], at[1] + 62.],
+                12.5,
+                600,
+                paint(item.color, 1.),
+            );
+        }
+        // These quads belong to the board, not to the scene below it.
+        if self.runs.len() > runs {
+            self.runs.truncate(runs);
+        } else if let Some(run) = self.runs.last_mut() {
+            run.count = first - run.first;
+        }
+        Run {
+            kind: Kind::Sprite,
+            first,
+            count: self.quads.len() as u32 - first,
+        }
+    }
+}
+
+/// How long a fish of so many centimetres is drawn.
+fn fish_length(size: u32) -> f32 {
+    (40. + size as f32 * 0.42).clamp(44., 128.)
+}
+fn capital(word: &str) -> String {
+    let mut letters = word.chars();
+    letters.next().map_or(String::new(), |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
+}
+
+const _: () = assert!(size_of::<Uniform>().is_multiple_of(16) && size_of::<Quad>() == 56);
+
+#[cfg(test)]
+mod tests {
+    use super::super::{
+        data::{COCONUT, CROPS},
+        game::Now,
+        save::Progress,
+    };
+    use super::*;
+
+    /// A name with a typo would silently leave a hole in the scene.
+    #[test]
+    fn every_picture_the_scene_names_is_in_the_atlas() {
+        let mut names: Vec<String> =
+            "pondShadow pond deck pierShadow pier houseShadow fenceShadow \
+            boardShadow_fish boardShadow_crop bedShadow bed bedWet house fence bucket lantern nut \
+            door_front door_eave nap_0"
+                .split_whitespace()
+                .map(|n| if n == "nap_0" { "act_nap_0" } else { n }.into())
+                .collect();
+        let mut add = |stem: &str, count: usize| {
+            names.extend((0..count).map(|i| format!("{stem}{i}")));
+        };
+        add("fish", FISH.len());
+        add("good", GOODS.len());
+        add("item", CROPS);
+        add("fruit", COCONUT - CROPS);
+        add("reed", 3);
+        add("palmShadow", 2);
+        for (stem, count) in [
+            ("sit", 4),
+            ("bite", 2),
+            ("cast", 9),
+            ("reel", 4),
+            ("show", 1),
+            ("feed", 6),
+            ("net", 6),
+            ("plant", 4),
+            ("water", 4),
+            ("shakeR", 4),
+            ("shakeL", 4),
+            ("wave", 6),
+        ] {
+            add(&format!("act_{stem}_"), count);
+            add(&format!("actShadow_{stem}_"), count);
+        }
+        for side in 0..8 {
+            add(&format!("act_walk{side}_"), 8);
+            add(&format!("act_idle{side}_"), 1);
+        }
+        for kind in 0..CROPS {
+            for stage in 1..=3 {
+                names.push(format!("crop{kind}{stage}"));
+                names.push(format!("cropShadow{kind}{stage}"));
+            }
+        }
+        for tree in ["tree00", "tree03", "tree13", "treeShadow00", "treeShadow13"] {
+            names.push(tree.into());
+        }
+        names.extend((1..=4).map(|i| format!("door{i}")));
+        let missing: Vec<_> = names
+            .iter()
+            .filter(|n| atlas::sprite(n).is_none())
+            .collect();
+        assert!(missing.is_empty(), "{missing:?}");
+    }
+
+    #[test]
+    fn a_frame_keeps_the_board_pictures_apart_and_fits_the_buffer() {
+        let now = Now {
+            unix: 0.,
+            hour: 10.,
+        };
+        let mut game = Game::new(Progress::default(), now, 3);
+        let plain = draw(&mut game, [1920, 1080], None, &mut |_, _| 50.);
+        assert!(plain.pictures.is_none());
+        let covered: u32 = plain.runs.iter().map(|r| r.count).sum();
+        assert_eq!(covered as usize, plain.quads.len());
+        game.board = Some(Board::Fish);
+        let open = draw(&mut game, [3440, 1440], None, &mut |_, _| 50.);
+        assert_eq!(open.pictures.unwrap().count as usize, FISH.len());
+        let below: u32 = open.runs.iter().map(|r| r.count).sum();
+        assert_eq!(below, open.pictures.unwrap().first);
+        assert_eq!(open.sea[1], SEA_ROWS);
+    }
+}
