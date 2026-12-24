@@ -52,6 +52,8 @@ Birds, butterflies and bees visit by day, fireflies and shooting stars by night.
 
 Shaking the tree may drop one of 100 items to drag or throw, including a few adult joke items. If there is too much movement, turn on Reduce motion next to Floating Garden under Theme.
 
+To keep one time of day or one kind of weather, pick it in the Time and Weather lists next to Floating Garden under Theme.
+
 ## Fishing Island
 
 The old man fishes by himself during the day. Click the pier, a vegetable bed, a fruit tree or the pond to give him another job. The two stalls on the beach open the fish board and the crop board, and puwdesk remembers what he has caught and picked.

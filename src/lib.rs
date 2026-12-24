@@ -1,6 +1,7 @@
 pub mod autostart;
 pub mod frame_clock;
 pub mod i18n;
+pub mod mood;
 pub mod portable;
 pub mod run_state;
 pub mod settings;

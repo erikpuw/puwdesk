@@ -52,6 +52,8 @@ Ban ngày có chim, bướm và ong, ban đêm có đom đóm và sao băng. Tr�
 
 Rung cây có thể làm rơi một trong 100 món đồ để bạn kéo hoặc ném, trong đó có vài món đùa dành cho người lớn. Nếu thấy cảnh chuyển động nhiều quá, bật Giảm chuyển động cạnh Floating Garden ở mục Theme.
 
+Muốn giữ một buổi trong ngày hay một kiểu thời tiết, chọn ở ô Thời gian và Thời tiết cạnh Floating Garden trong mục Theme.
+
 ## Câu cá
 
 Ban ngày ông lão tự ngồi câu. Bấm vào cầu câu, luống rau, cây ăn quả hay ao cá để giao việc khác cho ông. Hai sạp nhỏ gần bãi cát mở bảng cá và bảng rau củ quả, puwdesk nhớ những gì ông đã câu và hái được.

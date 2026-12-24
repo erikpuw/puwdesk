@@ -4,6 +4,7 @@ use crate::{
 };
 use puwdesk::{
     i18n::{Language, TextKey, text},
+    mood::{Sky, TimeOfDay},
     settings::{
         Known, Media, PictureFit, Settings, Wallpaper, folder_files, save_settings, validate_file,
     },
@@ -109,7 +110,21 @@ struct ThemeCard {
     reduced: i32,
     /// What its interaction option says.
     interact: TextKey,
+    mood: Option<MoodControls>,
 }
+/// Dropdowns with their labels.
+struct MoodControls {
+    time_label: i32,
+    time: i32,
+    sky_label: i32,
+    sky: i32,
+}
+const GARDEN: MoodControls = MoodControls {
+    time_label: 128,
+    time: 129,
+    sky_label: 130,
+    sky: 131,
+};
 const CARDS: [ThemeCard; ThemeId::ALL.len()] = [
     ThemeCard {
         theme: ThemeId::FloatingGarden,
@@ -117,6 +132,7 @@ const CARDS: [ThemeCard; ThemeId::ALL.len()] = [
         interaction: 103,
         reduced: 104,
         interact: TextKey::Interaction,
+        mood: Some(GARDEN),
     },
     ThemeCard {
         theme: ThemeId::FishingIsland,
@@ -124,8 +140,44 @@ const CARDS: [ThemeCard; ThemeId::ALL.len()] = [
         interaction: 126,
         reduced: 127,
         interact: TextKey::IslandInteraction,
+        mood: None,
     },
 ];
+impl ThemeCard {
+    fn owns(&self, id: i32) -> bool {
+        [self.tile, self.interaction, self.reduced].contains(&id)
+            || self
+                .mood
+                .as_ref()
+                .is_some_and(|m| m.time == id || m.sky == id)
+    }
+}
+/// The dropdowns and labels of every theme.
+fn moods() -> impl Iterator<Item = MoodControls> {
+    CARDS.into_iter().filter_map(|card| card.mood)
+}
+fn is_dropdown(id: i32) -> bool {
+    matches!(id, LANG | FIT) || moods().any(|m| m.time == id || m.sky == id)
+}
+fn time_name(time: TimeOfDay) -> TextKey {
+    match time {
+        TimeOfDay::Clock => TextKey::TimeClock,
+        TimeOfDay::Morning => TextKey::TimeMorning,
+        TimeOfDay::Noon => TextKey::TimeNoon,
+        TimeOfDay::Afternoon => TextKey::TimeAfternoon,
+        TimeOfDay::Evening => TextKey::TimeEvening,
+        TimeOfDay::Night => TextKey::TimeNight,
+    }
+}
+fn sky_name(sky: Sky) -> TextKey {
+    match sky {
+        Sky::Auto => TextKey::SkyAuto,
+        Sky::Clear => TextKey::SkyClear,
+        Sky::Windy => TextKey::SkyWindy,
+        Sky::Rain => TextKey::SkyRain,
+        Sky::Storm => TextKey::SkyStorm,
+    }
+}
 fn theme_name(theme: ThemeId, language: Language) -> &'static str {
     match theme {
         ThemeId::FloatingGarden => "Floating Garden",
@@ -146,9 +198,14 @@ const FILE_TILE: (i32, i32) = (144, 81);
 const THEME_TILE: (i32, i32) = (204, 115);
 /// Left, top, width and height of the full-width row of the theme at `index`.
 fn card_rect(index: usize) -> (i32, i32, i32, i32) {
-    const HEIGHT: i32 = 165;
-    let top = 50 + index as i32 * (HEIGHT + 12);
-    (NAV_WIDTH + 20, top, CLIENT.0 - NAV_WIDTH - 40, HEIGHT)
+    const HEIGHTS: [i32; CARDS.len()] = [180, 165];
+    let top = 50 + HEIGHTS[..index].iter().map(|h| h + 12).sum::<i32>();
+    (
+        NAV_WIDTH + 20,
+        top,
+        CLIENT.0 - NAV_WIDTH - 40,
+        HEIGHTS[index],
+    )
 }
 const WIN_TILE: (i32, i32) = (160, 90);
 const TILE_BORDER: i32 = 3;
@@ -679,8 +736,8 @@ struct UiState {
     dpi: Cell<i32>,
     page: Cell<usize>,
     startup: Cell<bool>,
-    /// The language the fit choices are listed in.
-    fit_language: Cell<Option<Language>>,
+    /// The language the choices in dropdowns are listed in.
+    list_language: Cell<Option<Language>>,
     picker: RefCell<Option<PendingPicker>>,
     close_pending: Cell<bool>,
     /// The files the list control currently holds, in order.
@@ -710,7 +767,7 @@ impl UiState {
             dpi: Cell::new(96),
             page: Cell::new(VIDEO_PAGE),
             startup: Cell::new(startup),
-            fit_language: Cell::new(None),
+            list_language: Cell::new(None),
             picker: RefCell::new(None),
             close_pending: Cell::new(false),
             listed: RefCell::default(),
@@ -761,8 +818,57 @@ impl UiState {
             ]) {
                 SetWindowTextW(GetDlgItem(hwnd, id), wide(text(key, s.language)).as_ptr());
             }
+            let relist = self.list_language.replace(Some(s.language)) != Some(s.language);
+            // Lists `names` in a dropdown when the language changed, and picks the one in use.
+            let choose = |id: i32, names: &mut dyn Iterator<Item = (TextKey, bool)>| {
+                let list = GetDlgItem(hwnd, id);
+                if relist {
+                    SendMessageW(list, CB_RESETCONTENT, 0, 0);
+                }
+                for (index, (name, chosen)) in names.enumerate() {
+                    if relist {
+                        let name = wide(text(name, s.language));
+                        SendMessageW(list, CB_ADDSTRING, 0, name.as_ptr() as isize);
+                    }
+                    if chosen {
+                        SendMessageW(list, CB_SETCURSEL, index, 0);
+                    }
+                }
+            };
             for card in CARDS {
                 let options = s.options(card.theme);
+                if let Some(controls) = card.mood {
+                    let MoodControls {
+                        time_label,
+                        time,
+                        sky_label,
+                        sky,
+                    } = controls;
+                    let mood = options.mood;
+                    choose(
+                        time,
+                        &mut TimeOfDay::ALL
+                            .iter()
+                            .map(|t| (time_name(*t), *t == mood.time)),
+                    );
+                    choose(
+                        sky,
+                        &mut Sky::ALL.iter().map(|k| (sky_name(*k), *k == mood.sky)),
+                    );
+                    for (id, words) in [(time_label, TextKey::TimeOfDay), (sky_label, TextKey::Sky)]
+                    {
+                        let words = wide(text(words, s.language));
+                        SetWindowTextW(GetDlgItem(hwnd, id), words.as_ptr());
+                    }
+                    let show = if page == THEME_PAGE {
+                        SW_SHOWNA
+                    } else {
+                        SW_HIDE
+                    };
+                    for id in [time_label, time, sky_label, sky] {
+                        ShowWindow(GetDlgItem(hwnd, id), show);
+                    }
+                }
                 for (id, words, on) in [
                     (card.tile, theme_name(card.theme, s.language), false),
                     (
@@ -804,16 +910,12 @@ impl UiState {
                 usize::from(s.language == Language::En),
                 0,
             );
-            let fit = GetDlgItem(hwnd, FIT);
-            if self.fit_language.replace(Some(s.language)) != Some(s.language) {
-                SendMessageW(fit, CB_RESETCONTENT, 0, 0);
-                for choice in PictureFit::ALL {
-                    let name = wide(text(fit_name(choice), s.language));
-                    SendMessageW(fit, CB_ADDSTRING, 0, name.as_ptr() as isize);
-                }
-            }
-            let chosen = PictureFit::ALL.iter().position(|f| *f == s.picture_fit);
-            SendMessageW(fit, CB_SETCURSEL, chosen.unwrap_or(0), 0);
+            choose(
+                FIT,
+                &mut PictureFit::ALL
+                    .iter()
+                    .map(|fit| (fit_name(*fit), *fit == s.picture_fit)),
+            );
             for (id, on) in [
                 (STARTUP, self.startup.get()),
                 (NAV[0].0, page == 0),
@@ -1022,14 +1124,31 @@ impl UiState {
             let width = CLIENT.0 - left - 20;
             let tile = |(w, h): (i32, i32)| (w + 2 * TILE_BORDER, h + 2 * TILE_BORDER + CAPTION);
             let theme = tile(THEME_TILE);
+            let moods = CARDS.into_iter().enumerate().filter_map(|(index, card)| {
+                let (x, y, w, _) = card_rect(index);
+                let (left, list) = (x + 10 + theme.0 + 16, x + w - 152);
+                card.mood.map(|m| {
+                    [
+                        (m.time_label, left, y + 14, list - left - 8, 24),
+                        (m.time, list, y + 12, 140, 200),
+                        (m.sky_label, left, y + 50, list - left - 8, 24),
+                        (m.sky, list, y + 48, 140, 200),
+                    ]
+                })
+            });
             let cards = CARDS.iter().enumerate().flat_map(|(index, card)| {
                 let (x, y, w, _) = card_rect(index);
                 // The options sit right of the picture, centered on its height.
                 let options = 10 + theme.0 + 16;
+                // The dropdowns come first.
+                let (tile, first) = match card.mood {
+                    Some(_) => (y + 17, y + 88),
+                    None => (y + 10, y + 38),
+                };
                 [
-                    (card.tile, x + 10, y + 10, theme.0, theme.1),
-                    (card.interaction, x + options, y + 38, w - options - 12, 32),
-                    (card.reduced, x + options, y + 70, w - options - 12, 32),
+                    (card.tile, x + 10, tile, theme.0, theme.1),
+                    (card.interaction, x + options, first, w - options - 12, 32),
+                    (card.reduced, x + options, first + 32, w - options - 12, 32),
                 ]
             });
             let others = [
@@ -1055,7 +1174,7 @@ impl UiState {
                 (EXIT, left, 392, 130, 32),
                 (VERSION, left + 140, 398, width - 140, 20),
             ];
-            for (id, x, y, w, h) in others.into_iter().chain(cards) {
+            for (id, x, y, w, h) in others.into_iter().chain(cards).chain(moods.flatten()) {
                 let child = GetDlgItem(hwnd, id);
                 let [x, y, mut w, h] = [x, y, w, h].map(|v| self.scale(v));
                 if id == FILES {
@@ -1360,7 +1479,9 @@ impl UiState {
         d2d.fill_rect(r, BACKGROUND);
         match id {
             HEADING => d2d.draw_text(&words, r, &d2d.heading, DWRITE_TEXT_ALIGNMENT_LEADING, TEXT),
-            LANG_LABEL => d2d.draw_text(&words, r, &d2d.body, DWRITE_TEXT_ALIGNMENT_LEADING, TEXT),
+            id if id == LANG_LABEL || moods().any(|m| m.time_label == id || m.sky_label == id) => {
+                d2d.draw_text(&words, r, &d2d.body, DWRITE_TEXT_ALIGNMENT_LEADING, TEXT)
+            }
             FIT_LABEL => d2d.draw_text(&words, r, &d2d.body, DWRITE_TEXT_ALIGNMENT_TRAILING, TEXT),
             HINT => d2d.draw_text(
                 &words,
@@ -1701,17 +1822,25 @@ impl UiState {
                     settings.picture_fit = *fit;
                 }
                 _ => {
-                    let owns = |c: &&ThemeCard| [c.tile, c.interaction, c.reduced].contains(&id);
-                    let Some(card) = CARDS.iter().find(owns) else {
+                    let Some(card) = CARDS.iter().find(|card| card.owns(id)) else {
                         return;
                     };
                     let mut options = settings.options(card.theme);
+                    let picked =
+                        |id: i32| SendMessageW(GetDlgItem(hwnd, id), CB_GETCURSEL, 0, 0) as usize;
                     if id == card.tile {
                         settings.wallpaper = Wallpaper::theme(card.theme);
                     } else if id == card.interaction {
                         options.interaction = checked;
-                    } else {
+                    } else if id == card.reduced {
                         options.reduced_motion = checked;
+                    } else if let Some(controls) = &card.mood {
+                        let mood = &mut options.mood;
+                        if id == controls.time {
+                            mood.time = TimeOfDay::ALL.get(picked(id)).copied().unwrap_or_default();
+                        } else {
+                            mood.sky = Sky::ALL.get(picked(id)).copied().unwrap_or_default();
+                        }
                     }
                     settings.set_options(card.theme, options);
                 }
@@ -2187,7 +2316,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                     }
                 }
             } else if (w >> 16) as u32
-                == if matches!(id, LANG | FIT) {
+                == if is_dropdown(id) {
                     CBN_SELCHANGE
                 } else {
                     BN_CLICKED
@@ -2378,6 +2507,7 @@ impl SettingsWindow {
             let nav = (BS_AUTORADIOBUTTON | BS_PUSHLIKE) as u32;
             let push = BS_PUSHBUTTON as u32 | WS_TABSTOP;
             let check = BS_AUTOCHECKBOX as u32 | WS_TABSTOP;
+            let list = CBS_DROPDOWNLIST as u32 | WS_TABSTOP | WS_VSCROLL;
             for (id, class, style) in [
                 (NAV[0].0, "BUTTON", nav | WS_GROUP | WS_TABSTOP),
                 (NAV[1].0, "BUTTON", nav),
@@ -2385,11 +2515,7 @@ impl SettingsWindow {
                 (NAV[3].0, "BUTTON", nav),
                 (HEADING, "STATIC", WS_GROUP | SS_OWNERDRAW),
                 (FIT_LABEL, "STATIC", SS_OWNERDRAW),
-                (
-                    FIT,
-                    "COMBOBOX",
-                    CBS_DROPDOWNLIST as u32 | WS_TABSTOP | WS_VSCROLL,
-                ),
+                (FIT, "COMBOBOX", list),
                 (
                     FILES,
                     "SysListView32",
@@ -2406,17 +2532,17 @@ impl SettingsWindow {
                 (ADD_FOLDER, "BUTTON", push),
                 (REMOVE, "BUTTON", push),
                 (CARDS[0].tile, "BUTTON", push),
+                (GARDEN.time_label, "STATIC", SS_OWNERDRAW),
+                (GARDEN.time, "COMBOBOX", list),
+                (GARDEN.sky_label, "STATIC", SS_OWNERDRAW),
+                (GARDEN.sky, "COMBOBOX", list),
                 (CARDS[0].interaction, "BUTTON", check),
                 (CARDS[0].reduced, "BUTTON", check),
                 (CARDS[1].tile, "BUTTON", push),
                 (CARDS[1].interaction, "BUTTON", check),
                 (CARDS[1].reduced, "BUTTON", check),
                 (LANG_LABEL, "STATIC", SS_OWNERDRAW),
-                (
-                    LANG,
-                    "COMBOBOX",
-                    CBS_DROPDOWNLIST as u32 | WS_TABSTOP | WS_VSCROLL,
-                ),
+                (LANG, "COMBOBOX", list),
                 (STARTUP, "BUTTON", check),
                 (HINT, "STATIC", SS_OWNERDRAW),
                 (WIN_WALLPAPER, "STATIC", SS_OWNERDRAW),
@@ -2454,8 +2580,9 @@ impl SettingsWindow {
             SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, extended as isize);
             SendMessageW(list, LVM_SETBKCOLOR, 0, BACKGROUND as isize);
             let languages = GetDlgItem(hwnd, LANG);
-            for combo in [languages, GetDlgItem(hwnd, FIT)] {
-                SetWindowTheme(combo, wide("DarkMode_CFD").as_ptr(), null());
+            let dropdowns = moods().flat_map(|m| [m.time, m.sky]);
+            for id in [LANG, FIT].into_iter().chain(dropdowns) {
+                SetWindowTheme(GetDlgItem(hwnd, id), wide("DarkMode_CFD").as_ptr(), null());
             }
             for name in ["Tiếng Việt", "English"] {
                 SendMessageW(languages, CB_ADDSTRING, 0, wide(name).as_ptr() as isize);
@@ -2573,12 +2700,16 @@ mod tests {
         let mut ids: Vec<i32> = CARDS
             .iter()
             .flat_map(|c| [c.tile, c.interaction, c.reduced])
+            .chain(moods().flat_map(|m| [m.time_label, m.time, m.sky_label, m.sky]))
             .chain(NAV.map(|(id, _)| id))
             .chain([WIN_WALLPAPER])
             .collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), CARDS.len() * 3 + NAV.len() + 1);
+        assert_eq!(
+            ids.len(),
+            CARDS.len() * 3 + moods().count() * 4 + NAV.len() + 1
+        );
     }
 
     #[test]

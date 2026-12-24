@@ -1,3 +1,4 @@
+use crate::mood::TimeOfDay;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::{Foundation::SYSTEMTIME, System::SystemInformation::GetLocalTime};
 
@@ -30,6 +31,18 @@ pub fn lighting_at(local_seconds: u32) -> [f32; 4] {
     [day, twilight, (1. - day).powi(2), fraction]
 }
 
+/// The hour a chosen time of day stands still at; none while it follows the clock.
+fn hour(time: TimeOfDay) -> Option<f32> {
+    match time {
+        TimeOfDay::Clock => None,
+        TimeOfDay::Morning => Some(8.),
+        TimeOfDay::Noon => Some(12.),
+        TimeOfDay::Afternoon => Some(17.),
+        TimeOfDay::Evening => Some(18.4),
+        TimeOfDay::Night => Some(23.),
+    }
+}
+
 /// Animals visit only in daylight. Scaling them by the light itself left half-transparent
 /// ghosts through the long dusk, so they switch over a narrow band of a few minutes instead.
 pub fn animal_visibility(day: f32) -> f32 {
@@ -40,6 +53,7 @@ pub fn animal_visibility(day: f32) -> f32 {
 #[derive(Clone)]
 pub struct LightingClock {
     sampled_at: Instant,
+    time: TimeOfDay,
     pub light: [f32; 4],
 }
 
@@ -47,6 +61,7 @@ impl Default for LightingClock {
     fn default() -> Self {
         let mut clock = Self {
             sampled_at: Instant::now(),
+            time: TimeOfDay::Clock,
             light: [0.; 4],
         };
         clock.sample();
@@ -66,8 +81,11 @@ impl LightingClock {
         self.sampled_at = Instant::now();
     }
 
-    pub fn refresh(&mut self) {
-        if self.sampled_at.elapsed() >= Duration::from_secs(1) {
+    pub fn refresh(&mut self, time: TimeOfDay) {
+        let changed = std::mem::replace(&mut self.time, time) != time;
+        if let Some(hour) = hour(time) {
+            self.light = lighting_at((hour * 3600.) as u32);
+        } else if changed || self.sampled_at.elapsed() >= Duration::from_secs(1) {
             self.sample();
         }
     }
@@ -81,9 +99,10 @@ mod tests {
     fn refresh_after_pause_reads_windows_local_clock() {
         let mut clock = LightingClock {
             sampled_at: Instant::now() - Duration::from_secs(2),
+            time: TimeOfDay::Clock,
             light: [-1.; 4],
         };
-        clock.refresh();
+        clock.refresh(TimeOfDay::Clock);
         let mut local: SYSTEMTIME = unsafe { std::mem::zeroed() };
         unsafe {
             GetLocalTime(&mut local);
@@ -94,5 +113,27 @@ mod tests {
         for (actual, expected) in clock.light[..3].iter().zip(expected) {
             assert!((*actual - expected).abs() < 0.002);
         }
+    }
+
+    #[test]
+    fn a_chosen_time_stands_still_until_the_clock_returns() {
+        let mut clock = LightingClock::default();
+        clock.refresh(TimeOfDay::Noon);
+        assert_eq!(clock.light[0], 1.);
+        clock.refresh(TimeOfDay::Night);
+        assert_eq!(clock.light[0], 0.);
+        let looks: Vec<_> = TimeOfDay::ALL[1..]
+            .iter()
+            .map(|time| {
+                clock.refresh(*time);
+                clock.light
+            })
+            .collect();
+        for (index, look) in looks.iter().enumerate() {
+            assert!(!looks[..index].contains(look));
+        }
+        let real = LightingClock::default().light;
+        clock.refresh(TimeOfDay::Clock);
+        assert!((clock.light[3] - real[3]).abs() < 0.001);
     }
 }

@@ -1,4 +1,7 @@
-use puwdesk::themes::floating_garden::weather::{CHANGE, FLASH_GAP, Kind, Weather};
+use puwdesk::{
+    mood::Sky,
+    themes::floating_garden::weather::{CHANGE, FLASH_GAP, Kind, QUICK_CHANGE, Weather},
+};
 
 #[test]
 fn spells_last_eight_to_twenty_minutes_and_every_kind_comes_round() {
@@ -87,4 +90,33 @@ fn reduced_motion_never_flashes_even_in_a_storm() {
         assert_eq!(weather.flash(time, true), 0.);
         assert_eq!(weather.flash(time, false), 0.);
     }
+}
+
+#[test]
+fn chosen_weather_arrives_smoothly_and_stays_until_the_cycle_returns() {
+    let mut weather = Weather::starting(5, Kind::Clear);
+    let mut last = weather.levels(0.);
+    for tick in 1..(3 * 3600 * 10) {
+        let time = tick as f32 * 0.1;
+        // The choice changes again before the first one has settled.
+        let sky = if time < 2. { Sky::Rain } else { Sky::Storm };
+        weather.choose(sky, time);
+        weather.update(time, false);
+        let now = weather.levels(time);
+        for (a, b) in last.iter().zip(now) {
+            assert!((a - b).abs() <= 0.1 / QUICK_CHANGE * 1.6, "jump at {time}s");
+        }
+        if time > 2. + QUICK_CHANGE {
+            assert_eq!(weather.kind(), Kind::Storm);
+            assert_eq!(now[2], 1.);
+        }
+        last = now;
+    }
+    let mut kinds = std::collections::BTreeSet::new();
+    for tick in (3 * 3600)..(15 * 3600) {
+        weather.choose(Sky::Auto, tick as f32);
+        weather.update(tick as f32, false);
+        kinds.insert(format!("{:?}", weather.kind()));
+    }
+    assert!(kinds.len() > 1);
 }

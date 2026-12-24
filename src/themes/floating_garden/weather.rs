@@ -2,6 +2,7 @@
 //! minute. Nothing is fetched; the cycle runs from a seed on this machine.
 
 use super::habitat::random_unit;
+use crate::mood::Sky;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -27,6 +28,8 @@ impl Kind {
 const SPELL: (f32, f32) = (480., 720.);
 /// Seconds one spell takes to turn into the next.
 pub const CHANGE: f32 = 60.;
+/// The same when the user picks the weather and waits to see it.
+pub const QUICK_CHANGE: f32 = 4.;
 /// Lightning waits at least this long between strikes, so flashes stay rare.
 pub const FLASH_GAP: (f32, f32) = (25., 45.);
 /// Seconds a strike lights the sky: two soft pulses.
@@ -35,9 +38,12 @@ pub const FLASH_TIME: f32 = 0.7;
 #[derive(Clone)]
 pub struct Weather {
     seed: u32,
-    previous: Kind,
+    /// Strengths the current spell grew out of.
+    from: [f32; 3],
     kind: Kind,
+    held: bool,
     started: f32,
+    change: f32,
     ends: f32,
     next_flash: f32,
     flash_started: f32,
@@ -57,10 +63,12 @@ impl Weather {
         let ends = SPELL.0 + random_unit(&mut seed) * SPELL.1;
         Self {
             seed,
-            previous: kind,
+            from: kind.levels(),
             kind,
+            held: false,
             // Already settled at launch: no fade in from clear.
             started: -CHANGE,
+            change: CHANGE,
             ends,
             // A storm met at launch still waits a little before its first strike.
             next_flash: FLASH_GAP.0 * 0.5,
@@ -73,11 +81,37 @@ impl Weather {
         self.kind
     }
 
+    /// Keeps to the weather the user chose, or takes up the cycle again.
+    pub fn choose(&mut self, sky: Sky, time: f32) {
+        let kind = match sky {
+            Sky::Auto => {
+                if self.held {
+                    self.held = false;
+                    self.ends = time;
+                }
+                return;
+            }
+            Sky::Clear => Kind::Clear,
+            Sky::Windy => Kind::Windy,
+            Sky::Rain => Kind::Rain,
+            Sky::Storm => Kind::Storm,
+        };
+        self.held = true;
+        if kind != self.kind {
+            self.turn(kind, time, QUICK_CHANGE);
+        }
+    }
+    fn turn(&mut self, kind: Kind, time: f32, change: f32) {
+        self.from = self.levels(time);
+        self.kind = kind;
+        self.started = time;
+        self.change = change;
+    }
+
     pub fn update(&mut self, time: f32, reduced_motion: bool) {
-        if time >= self.ends {
-            self.previous = self.kind;
-            self.kind = pick(&mut self.seed);
-            self.started = time;
+        if time >= self.ends && !self.held {
+            let kind = pick(&mut self.seed);
+            self.turn(kind, time, CHANGE);
             self.ends = time + SPELL.0 + random_unit(&mut self.seed) * SPELL.1;
         }
         let storm = self.levels(time)[2];
@@ -96,9 +130,9 @@ impl Weather {
 
     /// Wind, rain and storm strength now, cross-faded between spells.
     pub fn levels(&self, time: f32) -> [f32; 3] {
-        let t = ((time - self.started) / CHANGE).clamp(0., 1.);
+        let t = ((time - self.started) / self.change).clamp(0., 1.);
         let t = t * t * (3. - 2. * t);
-        let (from, to) = (self.previous.levels(), self.kind.levels());
+        let (from, to) = (self.from, self.kind.levels());
         std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t)
     }
 

@@ -1,5 +1,6 @@
 use puwdesk::{
     i18n::{Language, TextKey, text},
+    mood::{Mood, Sky, TimeOfDay},
     settings::{
         Known, Media, PictureFit, Settings, ThemeOptions, Wallpaper, folder_files, load_settings,
         save_settings, validate_file,
@@ -42,9 +43,14 @@ fn first_run_defaults_to_vietnamese_and_roundtrips_english_and_options() {
         language: Language::En,
         interaction: false,
         reduced_motion: true,
+        floating_garden: Mood {
+            time: TimeOfDay::Evening,
+            sky: Sky::Storm,
+        },
         fishing_island: ThemeOptions {
             interaction: true,
             reduced_motion: true,
+            mood: Mood::default(),
         },
         wallpaper: Wallpaper::theme(ThemeId::FishingIsland),
         videos: vec!["C:/clips/one.mp4".into()],
@@ -80,6 +86,10 @@ fn each_theme_keeps_its_own_options() {
     let calm = ThemeOptions {
         interaction: false,
         reduced_motion: true,
+        mood: Mood {
+            sky: Sky::Rain,
+            ..Mood::default()
+        },
     };
     s.set_options(ThemeId::FishingIsland, calm);
     assert_eq!(s.options(ThemeId::FishingIsland), calm);

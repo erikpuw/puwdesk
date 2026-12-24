@@ -1,3 +1,4 @@
+use crate::mood::Mood;
 use std::time::Duration;
 
 pub const FIREFLY_COUNT: u32 = 12;
@@ -62,6 +63,7 @@ struct Particle {
 #[derive(Clone)]
 pub struct Scene {
     pub reduced_motion: bool,
+    pub mood: Mood,
     time: f32,
     pointer: [f32; 2],
     wind: [f32; 2],
@@ -92,6 +94,7 @@ impl Scene {
             ^ std::process::id();
         Self {
             reduced_motion: false,
+            mood: Mood::default(),
             time: 0.,
             pointer: [0.5, 0.5],
             wind: [0., 0.],
@@ -110,7 +113,8 @@ impl Scene {
     pub fn update(&mut self, dt: Duration, pointer: Option<PointerInput>) {
         let dt = dt.as_secs_f32().min(0.1);
         self.time += dt;
-        self.clock.refresh();
+        self.clock.refresh(self.mood.time);
+        self.weather.choose(self.mood.sky, self.time);
         self.weather.update(self.time, self.reduced_motion);
         let [wind, ..] = self.weather.levels(self.time);
         self.cloud_time += dt * (1. + 2.5 * wind);

@@ -1,4 +1,4 @@
-use crate::{i18n::Language, themes::ThemeId};
+use crate::{i18n::Language, mood::Mood, themes::ThemeId};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -189,12 +189,14 @@ impl PictureFit {
 pub struct ThemeOptions {
     pub interaction: bool,
     pub reduced_motion: bool,
+    pub mood: Mood,
 }
 impl Default for ThemeOptions {
     fn default() -> Self {
         Self {
             interaction: true,
             reduced_motion: false,
+            mood: Mood::default(),
         }
     }
 }
@@ -206,6 +208,7 @@ pub struct Settings {
     /// Floating Garden's options; they sit here because they predate the other themes.
     pub interaction: bool,
     pub reduced_motion: bool,
+    pub floating_garden: Mood,
     pub fishing_island: ThemeOptions,
     pub wallpaper: Wallpaper,
     /// Videos offered in the settings window; the files stay where the user keeps them.
@@ -229,6 +232,7 @@ impl Settings {
             ThemeId::FloatingGarden => ThemeOptions {
                 interaction: self.interaction,
                 reduced_motion: self.reduced_motion,
+                mood: self.floating_garden,
             },
             ThemeId::FishingIsland => self.fishing_island,
         }
@@ -238,6 +242,7 @@ impl Settings {
             ThemeId::FloatingGarden => {
                 self.interaction = options.interaction;
                 self.reduced_motion = options.reduced_motion;
+                self.floating_garden = options.mood;
             }
             ThemeId::FishingIsland => self.fishing_island = options,
         }
@@ -285,6 +290,7 @@ impl Default for Settings {
             language: Language::Vi,
             interaction: true,
             reduced_motion: false,
+            floating_garden: Mood::default(),
             fishing_island: ThemeOptions::default(),
             wallpaper: Wallpaper::default(),
             videos: Vec::new(),

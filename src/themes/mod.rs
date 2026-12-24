@@ -119,6 +119,7 @@ impl Scene {
                     .unwrap_or_default();
                 *last = position;
                 scene.reduced_motion = options.reduced_motion;
+                scene.mood = options.mood;
                 scene.update(
                     dt,
                     position.map(|position| floating_garden::scene::PointerInput {
