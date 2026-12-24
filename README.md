@@ -15,6 +15,17 @@
 
 > **Only download from the author.** puwdesk is released only at [github.com/erikpuw/puwdesk](https://github.com/erikpuw/puwdesk). Copies from other places may have been modified.
 
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/floating-garden.jpg" alt="A tree and a small pond on an island floating above the clouds"></td>
+    <td width="50%"><img src="docs/images/fishing-island.jpg" alt="An old man fishing from a pier, with his house, garden and pond behind him"></td>
+  </tr>
+  <tr>
+    <td align="center">Floating Garden at noon</td>
+    <td align="center">Fishing Island, just as a fish bites</td>
+  </tr>
+</table>
+
 ## Features
 
 | Feature | What it does |
@@ -38,6 +49,8 @@ The installer is not code signed, so Windows SmartScreen may warn you. To uninst
 Right-click the puwdesk icon in the system tray to open settings or quit.
 
 Go to Video or Pictures, add a file or click "Add folder...", then click a preview to change the wallpaper. Floating Garden and Fishing Island are under Theme. Language and Start with Windows are under General.
+
+<p align="center"><img src="docs/images/settings-en.png" width="560" alt="The puwdesk settings window on the Pictures tab, with the Saigon painting in the list"></p>
 
 Good to know:
 

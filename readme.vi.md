@@ -15,6 +15,17 @@
 
 > **Chỉ tải từ nguồn của tác giả.** puwdesk chỉ phát hành tại [github.com/erikpuw/puwdesk](https://github.com/erikpuw/puwdesk). Bản tải từ nơi khác có thể đã bị chỉnh sửa.
 
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/floating-garden.jpg" alt="Cây cổ thụ và ao nhỏ trên hòn đảo nổi giữa mây"></td>
+    <td width="50%"><img src="docs/images/fishing-island.jpg" alt="Ông lão ngồi câu ở đầu cầu, phía sau là nhà, vườn rau và ao cá"></td>
+  </tr>
+  <tr>
+    <td align="center">Đảo nổi buổi trưa</td>
+    <td align="center">Câu cá, đúng lúc cá cắn câu</td>
+  </tr>
+</table>
+
 ## Tính năng
 
 | Tính năng | Làm gì |
@@ -38,6 +49,8 @@ Bộ cài chưa có chữ ký số nên Windows SmartScreen có thể cảnh bá
 Nhấp phải vào icon puwdesk ở khay hệ thống để mở cài đặt hoặc thoát.
 
 Chọn mục Video hoặc Hình nền, bấm nút thêm file hay "Thêm thư mục...", rồi bấm vào ảnh xem trước để đổi hình nền. Đảo nổi và Câu cá nằm ở mục Theme. Ngôn ngữ và chạy cùng Windows nằm ở mục Chung.
+
+<p align="center"><img src="docs/images/settings-vi.png" width="560" alt="Cửa sổ cài đặt của puwdesk ở mục Hình nền, có sẵn tranh Sài Gòn trong danh sách"></p>
 
 Vài điều nên biết:
 
