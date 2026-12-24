@@ -295,6 +295,8 @@ pub const PUFF_LIFE: f32 = 4.5;
 /// Seconds after which the scene's clock starts over, to stay precise.
 const TIME_LOOP: f32 = 4. * 3600.;
 pub const RINGS: usize = 12;
+/// Where he throws the food for the pond fish.
+const MEAL: Point = [DECK.x, DECK.y1 + 34.];
 /// Seconds a hooked fish fights in the water, and until it hangs from the rod on the pier.
 pub const FIGHT: f32 = 2.6;
 pub const LANDED: f32 = 3.6;
@@ -1261,14 +1263,24 @@ impl Game {
             self.cues.push(Cue::Step { wood });
         }
     }
+    /// How large the pond fish have grown.
+    pub fn pond_size(&self) -> f32 {
+        [0., 0.24, 0.37, 0.5][self.progress.pond.stage as usize]
+    }
     fn swim_pond(&mut self, dt: f32) {
         self.food = (self.food - dt).max(0.);
-        if self.food > 0. && self.chance(dt * 5.) {
+        let mouth = 27. * self.pond_size();
+        if self.food > 0. && self.chance(dt * 9.) {
+            // One of those at the food snaps at it.
+            let i = (self.unit() * self.school.len() as f32) as usize % self.school.len();
+            let fish = self.school[i];
             let at = [
-                DECK.x + self.between(-34., 34.),
-                DECK.y1 + self.between(16., 48.),
+                fish.at[0] + fish.heading.cos() * mouth,
+                fish.at[1] + fish.heading.sin() * mouth * KZ,
             ];
-            self.ring(land::pool(at), 0.32);
+            if land::is_near(at, MEAL, 30., 22.) {
+                self.ring(land::pool(at), 0.32);
+            }
         }
         for i in 0..self.school.len() {
             let mut fish = self.school[i];
@@ -1278,13 +1290,16 @@ impl Game {
                 fish.want = fish.heading + self.between(-1.5, 1.5);
             }
             let [x, y] = fish.at;
-            let meal = [
-                DECK.x + (i as f32 - 2.5) * 13.,
-                DECK.y1 + 26. + (i % 3) as f32 * 9.,
-            ];
             if self.food > 0. {
-                fish.want = ((meal[1] - y) / KZ).atan2(meal[0] - x);
-                let speed = (6. + (meal[0] - x).hypot(meal[1] - y) * 1.5).min(70.);
+                // Each comes from its own side, stops with its mouth at the food and snaps at it,
+                // backing off a little in between.
+                let (dx, dy) = (MEAL[0] - x, (MEAL[1] - y) / KZ);
+                let far = dx.hypot(dy);
+                if far > 8. {
+                    fish.want = dy.atan2(dx);
+                }
+                let snap = (self.time * 5.5 + i as f32 * 1.7).sin() * 5.;
+                let speed = ((far - mouth - 6. - snap) * 3.).clamp(-22., 80.);
                 fish.swim(dt, 5., speed, KZ);
             } else {
                 if land::pond_distance(x, y / KZ) < 27. {
@@ -1293,6 +1308,35 @@ impl Game {
                 fish.swim(dt, 2., fish.speed, KZ);
             }
             self.school[i] = fish;
+        }
+        if self.food > 0. {
+            self.make_room(dt, 17. * self.pond_size());
+        }
+    }
+    /// Pond fish that crowd the food slide apart until they lie side by side.
+    fn make_room(&mut self, dt: f32, room: f32) {
+        for i in 1..self.school.len() {
+            for k in 0..i {
+                let ([ax, ay], [bx, by]) = (self.school[k].at, self.school[i].at);
+                let (dx, dy) = (bx - ax, (by - ay) / KZ);
+                let far = dx.hypot(dy);
+                if far >= room {
+                    continue;
+                }
+                let push = (room - far) * (dt * 4.).min(0.5);
+                let [ux, uy] = if far > 0.5 {
+                    [dx / far, dy / far]
+                } else {
+                    [1., 0.]
+                };
+                for (fish, side) in [(k, -1.), (i, 1.)] {
+                    let [x, y] = self.school[fish].at;
+                    let to = [x + ux * push * side, y + uy * push * side * KZ];
+                    if land::pond_distance(to[0], to[1] / KZ) > 20. {
+                        self.school[fish].at = to;
+                    }
+                }
+            }
         }
     }
     fn swim_sea(&mut self, dt: f32) {
@@ -1531,6 +1575,31 @@ mod tests {
         assert!(phases.ends_with(&[Phase::Bite, Phase::Reel, Phase::Show]));
         assert!(sides[0] < -15. && sides[1] > 15., "{sides:?}");
         assert!(drops > 20 && leaps >= 3, "{drops} drops, {leaps} leaps");
+    }
+    #[test]
+    fn pond_fish_gather_at_the_food_without_circling_it() {
+        for stage in 1..=RIPE {
+            let mut game = game(DAY);
+            game.progress.pond.stage = stage;
+            let mut turned = [0f32; 6];
+            for frame in 0..30 * 10 {
+                game.food = 4.;
+                let before = game.school;
+                game.swim_pond(1. / 30.);
+                game.time += 1. / 30.;
+                if frame < 30 * 5 {
+                    continue;
+                }
+                for (i, fish) in game.school.iter().enumerate() {
+                    turned[i] += angle(fish.heading - before[i].heading).abs();
+                    let (dx, dy) = (fish.at[0] - MEAL[0], (fish.at[1] - MEAL[1]) / KZ);
+                    let gap = dx.hypot(dy) - 27. * game.pond_size();
+                    assert!((-4. ..18.).contains(&gap), "stage {stage}, fish {i}: {gap}");
+                }
+            }
+            // Less than a quarter turn each in five seconds.
+            assert!(turned.iter().all(|t| *t < 1.5), "stage {stage}: {turned:?}");
+        }
     }
     #[test]
     fn left_alone_he_tends_the_island_and_then_goes_fishing() {

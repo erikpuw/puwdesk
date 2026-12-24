@@ -384,7 +384,7 @@ pub fn draw(
     for (slot, ring) in uniform.rings.iter_mut().zip(&game.rings) {
         *slot = [ring.at[0], ring.at[1], ring.strength, ring.age];
     }
-    let grown = [0., 0.24, 0.37, 0.5][game.progress.pond.stage as usize];
+    let grown = game.pond_size();
     for (slot, fish) in uniform.school.iter_mut().zip(&game.school) {
         let [x, y] = land::pool(fish.at);
         *slot = [x, y, fish.heading, grown];
