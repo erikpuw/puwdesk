@@ -180,6 +180,15 @@ pub struct Settings {
     pub picture_fit: PictureFit,
 }
 impl Settings {
+    /// What a new user starts with: the picture shipped in `app_folder` is already in the list.
+    pub fn first_run(app_folder: &Path) -> Self {
+        let mut settings = Self::default();
+        let picture = app_folder.join("pictures").join("Saigon.jpg");
+        if validate_file(Media::Image, &picture).is_ok() {
+            settings.images.push(picture);
+        }
+        settings
+    }
     pub fn files(&self, media: Media) -> &[PathBuf] {
         match media {
             Media::Video => &self.videos,

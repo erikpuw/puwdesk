@@ -10,11 +10,13 @@ fn main() {
     let root = manifest_dir.parent().unwrap();
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
 
-    // The packaging script points PUWDESK_PAYLOAD at the verified release puwdesk.exe and
-    // PUWDESK_THEMES at the folder of .pdtheme packs and their .png previews. The payload is a gzip of entries:
-    // u32 count, then per file u16 name length, UTF-8 name, u32 size, bytes.
+    // The packaging script points PUWDESK_PAYLOAD at the verified release puwdesk.exe, PUWDESK_THEMES at the
+    // folder of .pdtheme packs and their .png previews, and PUWDESK_PICTURE at the picture new users find in
+    // their list. The payload is a gzip of entries: u32 count, then per file u16 name length, UTF-8 name,
+    // u32 size, bytes.
     println!("cargo:rerun-if-env-changed=PUWDESK_PAYLOAD");
     println!("cargo:rerun-if-env-changed=PUWDESK_THEMES");
+    println!("cargo:rerun-if-env-changed=PUWDESK_PICTURE");
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     if let Some(exe) = env::var_os("PUWDESK_PAYLOAD").map(PathBuf::from) {
         println!("cargo:rerun-if-changed={}", exe.display());
@@ -47,6 +49,14 @@ fn main() {
                 fs::read(&pack).expect("read theme pack"),
             ));
         }
+    }
+    if let Some(picture) = env::var_os("PUWDESK_PICTURE").map(PathBuf::from) {
+        println!("cargo:rerun-if-changed={}", picture.display());
+        let name = picture.file_name().unwrap().to_str();
+        files.push((
+            format!("pictures/{}", name.expect("picture file name")),
+            fs::read(&picture).expect("read PUWDESK_PICTURE"),
+        ));
     }
     let mut archive = (files.len() as u32).to_le_bytes().to_vec();
     for (name, data) in &files {

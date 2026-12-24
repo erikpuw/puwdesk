@@ -28,12 +28,13 @@ try {
     New-Item -ItemType Directory -Path $output -Force | Out-Null
     $env:PUWDESK_PAYLOAD = $binary
     $env:PUWDESK_THEMES = $themes
+    $env:PUWDESK_PICTURE = Join-Path $root 'assets\pictures\Saigon.jpg'
     try {
         & rtk cargo test --locked -p puwdesk_setup --target x86_64-pc-windows-msvc
         if ($LASTEXITCODE -ne 0) { throw 'Installer tests failed' }
         & rtk cargo build --release --locked -p puwdesk_setup --target x86_64-pc-windows-msvc
         if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
-    } finally { Remove-Item Env:PUWDESK_PAYLOAD, Env:PUWDESK_THEMES }
+    } finally { Remove-Item Env:PUWDESK_PAYLOAD, Env:PUWDESK_THEMES, Env:PUWDESK_PICTURE }
     $setup = Join-Path $release 'puwdesk_setup.exe'
     & rtk proxy (Join-Path $release 'portable-check.exe') $setup
     if ($LASTEXITCODE -ne 0) { throw 'Installer import verification failed' }

@@ -53,6 +53,18 @@ fn first_run_defaults_to_vietnamese_and_roundtrips_english_and_options() {
 }
 
 #[test]
+fn a_new_user_finds_the_shipped_picture_in_the_list_and_the_theme_running() {
+    let f = Fixture::new();
+    assert_eq!(Settings::first_run(&f.0), Settings::default());
+    let picture = f.0.join("pictures").join("Saigon.jpg");
+    fs::create_dir(f.0.join("pictures")).unwrap();
+    fs::write(&picture, b"test path only").unwrap();
+    let s = Settings::first_run(&f.0);
+    assert_eq!(s.files(Media::Image), [picture]);
+    assert_eq!(s.wallpaper, Wallpaper::Theme);
+}
+
+#[test]
 fn old_settings_keep_theme_and_video_path_roundtrips_without_copying_the_clip() {
     let f = Fixture::new();
     fs::write(

@@ -21,7 +21,7 @@
 |---|---|
 | **Floating Garden** | Khu vườn trên mây có ngày và đêm theo giờ máy, thời tiết tự đổi. Bấm vào chim, chọc ong hay rung cây đều có phản ứng. |
 | **Video** | Phát lặp file MP4 hoặc MKV, không tiếng. |
-| **Hình nền** | Dùng file JPG hoặc PNG. Có bốn kiểu hiển thị: Fill, Fit, Stretch và Center. |
+| **Hình nền** | Dùng file JPG hoặc PNG. Có bốn kiểu hiển thị: Fill, Fit, Stretch và Center. Lần đầu mở puwdesk đã có sẵn một bức tranh Sài Gòn trong danh sách. |
 | **Danh sách** | Thêm từng file hoặc cả thư mục, có ảnh xem trước. File trùng nội dung tự được bỏ qua. |
 | **Tự tạm dừng** | Hình nền động dừng về ảnh tĩnh và giải phóng bộ nhớ khi có cửa sổ phóng to, chơi game, khóa máy hay tắt màn hình. |
 | **Song ngữ** | Tiếng Việt và tiếng Anh, đổi ngay trong cài đặt. |

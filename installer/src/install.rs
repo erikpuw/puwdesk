@@ -29,6 +29,8 @@ pub const APP_URL: &str = "https://github.com/erikpuw/puwdesk";
 pub const EXE_NAME: &str = "puwdesk.exe";
 pub const UNINSTALLER_NAME: &str = "puwdesk_uninstall.exe";
 const THEMES_DIR: &str = "themes";
+// The picture new users find in their list; the app looks for it under the same name (src/settings.rs).
+const PICTURE: &str = "pictures/Saigon.jpg";
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const PAYLOAD_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/puwdesk_payload.gz"));
@@ -138,7 +140,7 @@ pub fn desktop_shortcut_path() -> Option<PathBuf> {
         .map(|home| PathBuf::from(home).join("Desktop").join(SHORTCUT_NAME))
 }
 
-/// Files carried in the installer: `puwdesk.exe` and `themes/<name>.pdtheme` with its `.png` preview.
+/// Files carried in the installer: `puwdesk.exe`, `themes/<name>.pdtheme` with its `.png` preview, and `PICTURE`.
 pub struct PayloadFile {
     pub path: String,
     pub data: Vec<u8>,
@@ -152,6 +154,7 @@ pub fn decompress_payload() -> Result<Vec<PayloadFile>, String> {
     let files = parse_payload(&bytes)?;
     if !files.iter().any(|f| f.path == EXE_NAME)
         || !files.iter().any(|f| f.path.ends_with(".pdtheme"))
+        || !files.iter().any(|f| f.path == PICTURE)
     {
         return Err("Installer payload is incomplete. Build it with scripts/package.ps1.".into());
     }
@@ -174,6 +177,7 @@ pub fn parse_payload(mut bytes: &[u8]) -> Result<Vec<PayloadFile>, String> {
         let path = String::from_utf8(take(name_len)?.to_vec())
             .map_err(|_| "Installer payload is damaged".to_string())?;
         let valid = path == EXE_NAME
+            || path == PICTURE
             || path.strip_prefix("themes/").is_some_and(|name| {
                 (name.ends_with(".pdtheme") || name.ends_with(".png"))
                     && !name.contains(['/', '\\', ':'])
@@ -349,9 +353,19 @@ pub fn perform_uninstall(install_dir: &Path) -> Result<(), String> {
 
     let _ = fs::remove_file(install_dir.join(EXE_NAME));
     let _ = fs::remove_dir_all(install_dir.join(THEMES_DIR));
+    remove_picture(install_dir);
     let _ = fs::remove_file(install_dir.join("LICENSE.txt"));
 
     Ok(())
+}
+
+/// Deletes the shipped picture, and its folder unless the user keeps pictures of their own there.
+fn remove_picture(install_dir: &Path) {
+    let picture = install_dir.join(PICTURE);
+    let _ = fs::remove_file(&picture);
+    if let Some(folder) = picture.parent() {
+        let _ = fs::remove_dir(folder);
+    }
 }
 
 /// Deletes the uninstaller and the then-empty folder. Call right before this process exits, because Windows
@@ -485,6 +499,25 @@ mod tests {
     }
 
     #[test]
+    fn uninstalling_removes_the_shipped_picture_but_not_the_users_own() {
+        let dir = std::env::temp_dir().join(format!("puwdesk-pictures-{}", std::process::id()));
+        let pictures = dir.join("pictures");
+        fs::create_dir_all(&pictures).unwrap();
+        fs::write(dir.join(PICTURE), b"shipped").unwrap();
+        fs::write(pictures.join("mine.jpg"), b"mine").unwrap();
+        remove_picture(&dir);
+        let kept = (
+            dir.join(PICTURE).exists(),
+            pictures.join("mine.jpg").exists(),
+        );
+        fs::remove_file(pictures.join("mine.jpg")).unwrap();
+        remove_picture(&dir);
+        let folder_left = pictures.exists();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((kept, folder_left), ((false, true), false));
+    }
+
+    #[test]
     fn startup_command_is_quoted_like_the_app_writes_it() {
         assert_eq!(
             startup_command(Path::new(r"C:\Program Files\puwdesk\puwdesk.exe")),
@@ -501,20 +534,24 @@ mod tests {
     }
 
     #[test]
-    fn payload_parses_exe_and_theme_packs_and_rejects_escaping_paths() {
-        let mut ok = 3u32.to_le_bytes().to_vec();
+    fn payload_parses_exe_theme_packs_and_picture_and_rejects_escaping_paths() {
+        let mut ok = 4u32.to_le_bytes().to_vec();
         ok.extend(entry("puwdesk.exe", b"MZ"));
         ok.extend(entry("themes/floating-garden.pdtheme", b"PD"));
         ok.extend(entry("themes/floating-garden.png", b"PNG"));
+        ok.extend(entry(PICTURE, b"JPG"));
         let files = parse_payload(&ok).unwrap();
         assert_eq!(files[1].path, "themes/floating-garden.pdtheme");
         assert_eq!(files[1].data, b"PD");
         assert_eq!(files[2].path, "themes/floating-garden.png");
+        assert_eq!(files[3].path, PICTURE);
         for bad in [
             "themes/../evil.pdtheme",
             "themes/a\\b.pdtheme",
             "other.exe",
             "themes/x.dll",
+            "pictures/../evil.jpg",
+            "pictures/other.jpg",
         ] {
             let mut data = 1u32.to_le_bytes().to_vec();
             data.extend(entry(bad, b"x"));

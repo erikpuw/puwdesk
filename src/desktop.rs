@@ -915,7 +915,12 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
         let config_path =
             PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is unavailable")?)
                 .join("PuwDesk/settings.json");
+        let first_run = !config_path.exists();
         let settings = Rc::new(RefCell::new(match load_settings(&config_path) {
+            Ok(_) if first_run => {
+                let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+                Settings::first_run(exe.parent().ok_or("Cannot locate the puwdesk folder")?)
+            }
             Ok(s) => s,
             Err(e) => {
                 let message = format!(
@@ -934,8 +939,7 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
         }));
         let mut tray = Tray::new(controller.hwnd)?;
         let mut ui: Option<SettingsWindow> = None;
-        let mut open_settings =
-            show_settings || (!preview && seconds.is_none() && !config_path.exists());
+        let mut open_settings = show_settings || (!preview && seconds.is_none() && first_run);
         let mut displays = screens()?;
         let mut walls = create_walls(instance, preview, &displays)?;
         let start = Instant::now();
