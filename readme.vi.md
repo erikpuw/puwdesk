@@ -11,7 +11,7 @@
   Viết bằng Rust, tự tạm dừng khi bạn chơi game hay mở cửa sổ toàn màn hình.
 </p>
 
-<p align="center"><b>Tiếng Việt</b> · <a href="README.md">English</a> · <a href="https://github.com/erikpuw/puwdesk/releases/latest"><img src="https://img.shields.io/github/v/release/erikpuw/puwdesk?label=B%E1%BA%A3n%20m%E1%BB%9Bi%20nh%E1%BA%A5t" alt="Bản mới nhất" valign="middle"></a></p>
+<p align="center"><b>Tiếng Việt</b> · <a href="README.md">English</a> · <a href="readme.zh.md">简体中文</a> · <a href="readme.ko.md">한국어</a> · <a href="readme.ja.md">日本語</a> · <a href="readme.th.md">ไทย</a> · <a href="https://github.com/erikpuw/puwdesk/releases/latest"><img src="https://img.shields.io/github/v/release/erikpuw/puwdesk?label=B%E1%BA%A3n%20m%E1%BB%9Bi%20nh%E1%BA%A5t" alt="Bản mới nhất" valign="middle"></a></p>
 
 > **Chỉ tải từ nguồn của tác giả.** puwdesk chỉ phát hành tại [github.com/erikpuw/puwdesk](https://github.com/erikpuw/puwdesk). Bản tải từ nơi khác có thể đã bị chỉnh sửa.
 
