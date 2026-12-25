@@ -506,6 +506,7 @@ impl Renderer {
                     &self.gpu.raster,
                     &mut self.island,
                     [self.width, self.height],
+                    scene.language(),
                     |measure| scene.frame([self.width, self.height], measure),
                 )?,
                 _ => {} // `ensure_theme` has loaded the scene's own theme.
@@ -727,9 +728,11 @@ impl Drop for Renderer {
 mod tests {
     use super::*;
     use puwdesk::{
+        i18n::Language,
         mood::{Sky, TimeOfDay},
         themes::{
             fishing_island::{
+                data::FISH,
                 game::{Board, Game, Now},
                 save::Progress,
                 view,
@@ -788,6 +791,7 @@ mod tests {
                     &gpu.raster,
                     &mut renderer.island,
                     size,
+                    game.language,
                     |measure| view::draw(game, size, at, measure),
                 )
                 .unwrap();
@@ -843,6 +847,30 @@ mod tests {
                         "{}, {size:?}, {name}: {each:.1} ms per frame",
                         renderer.adapter_name
                     );
+                }
+            }
+            if !fast || size != [1920, 1080] {
+                continue;
+            }
+            // Both boards full, in every language.
+            for language in Language::ALL {
+                for (name, board) in [("fish", Board::Fish), ("crop", Board::Goods)] {
+                    let mut progress = Progress::default();
+                    for (caught, fish) in progress.caught.iter_mut().zip(&FISH) {
+                        (caught.count, caught.best) = (12, fish.size[1] as _);
+                    }
+                    progress.goods.fill(128);
+                    let now = Now {
+                        unix: 0.,
+                        hour: 10.,
+                    };
+                    let mut game = Game::new(progress, now, 5);
+                    game.language = language;
+                    game.board = Some(board);
+                    paint(&mut renderer, &mut game, None);
+                    let (_, _, pixels) = renderer.read_back().unwrap();
+                    std::fs::write(folder.join(format!("{name}-{language:?}.bgra")), pixels)
+                        .unwrap();
                 }
             }
         }

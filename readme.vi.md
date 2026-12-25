@@ -36,7 +36,7 @@
 | **Hình nền** | Dùng file JPG hoặc PNG. Có bốn kiểu hiển thị: Fill, Fit, Stretch và Center. Lần đầu mở puwdesk đã có sẵn một bức tranh Sài Gòn trong danh sách. |
 | **Danh sách** | Thêm từng file hoặc cả thư mục, có ảnh xem trước. File trùng nội dung tự được bỏ qua. |
 | **Tự tạm dừng** | Hình nền động dừng về ảnh tĩnh và giải phóng bộ nhớ khi có cửa sổ phóng to, chơi game, khóa máy hay tắt màn hình. |
-| **Song ngữ** | Tiếng Việt và tiếng Anh, đổi ngay trong cài đặt. |
+| **Sáu ngôn ngữ** | Tiếng Việt, Anh, Trung giản thể, Hàn, Nhật và Thái, đổi ngay trong cài đặt. |
 
 ## Cài đặt
 

@@ -3,7 +3,7 @@
 use super::{
     atlas,
     crabs::Crabs,
-    data::{COCONUT, CROPS, FISH, GOODS, Name, POND_FISH, POND_KINDS, Rarity, TREE_GOODS, say},
+    data::{COCONUT, CROPS, FISH, GOODS, POND_FISH, POND_KINDS, Rarity, TREE_GOODS},
     route::Walk,
     save::{Catch, Progress},
     terrain::{
@@ -12,7 +12,12 @@ use super::{
     },
     yard::Yard,
 };
-use crate::{audio::Cue, i18n::Language, mood::Sky, themes::weather::Weather};
+use crate::{
+    audio::Cue,
+    i18n::{Language, Words},
+    mood::Sky,
+    themes::weather::Weather,
+};
 use std::f32::consts::{PI, TAU};
 
 /// Seconds a vegetable bed or a school of pond fish needs for each stage.
@@ -442,8 +447,12 @@ impl Game {
     fn chance(&mut self, p: f32) -> bool {
         self.unit() < p
     }
-    fn say(&self, vi: &'static str, en: &'static str) -> &'static str {
-        say((vi, en), self.language)
+    fn say(&self, words: Words) -> String {
+        self.language.pick(words).into()
+    }
+    /// `{}` in `words` stands for `name`, whose place depends on the language.
+    fn say_of(&self, words: Words, name: &str) -> String {
+        self.language.pick(words).replace("{}", name)
     }
 
     /// Evenings are for home, and nobody works before dawn.
@@ -596,13 +605,33 @@ impl Game {
                 let kind = bed.kind;
                 let name = self.good(kind);
                 self.hop[i] = 1.;
-                let text = format!("{} {name}", self.say("Gieo", "Sowed"));
+                let text = self.say_of(
+                    [
+                        "Gieo {}",
+                        "Sowed {}",
+                        "播下{}种子",
+                        "{} 씨를 뿌렸어요",
+                        "{}の種をまいた",
+                        "หว่านเมล็ด{}",
+                    ],
+                    name,
+                );
                 self.tag(raise(land::foot(BEDS[i]), 40.), text);
             }
             Act::Water(i) => {
                 self.progress.beds[i].care = 1.;
                 let name = self.good(self.progress.beds[i].kind);
-                let text = format!("{} {name}", self.say("Đã tưới", "Watered"));
+                let text = self.say_of(
+                    [
+                        "Đã tưới {}",
+                        "Watered {}",
+                        "给{}浇了水",
+                        "{}에 물을 줬어요",
+                        "{}に水をやった",
+                        "รดน้ำ{}แล้ว",
+                    ],
+                    name,
+                );
                 self.tag(raise(land::foot(BEDS[i]), 56.), text);
             }
             Act::Pick(i) => {
@@ -626,19 +655,33 @@ impl Game {
                 let plot = &mut self.progress.trees[i].plot;
                 *plot = Plot::new(plot.kind, 1);
                 let name = self.good(TREE_GOODS[self.progress.trees[i].plot.kind]);
-                let text = match self.language {
-                    Language::Vi => format!("Trồng cây {name}"),
-                    Language::En => format!("Planted: {name} tree"),
-                };
+                let text = self.say_of(
+                    [
+                        "Trồng cây {}",
+                        "Planted: {} tree",
+                        "种下{}树",
+                        "{}나무를 심었어요",
+                        "{}の木を植えた",
+                        "ปลูกต้น{}",
+                    ],
+                    name,
+                );
                 self.tag(raise(land::foot(TREES[i]), 60.), text);
             }
             Act::WaterTree(i) => {
                 self.progress.trees[i].plot.care = 1.;
                 let name = self.good(TREE_GOODS[self.progress.trees[i].plot.kind]);
-                let text = match self.language {
-                    Language::Vi => format!("Đã tưới cây {name}"),
-                    Language::En => format!("Watered the {name} tree"),
-                };
+                let text = self.say_of(
+                    [
+                        "Đã tưới cây {}",
+                        "Watered the {} tree",
+                        "给{}树浇了水",
+                        "{}나무에 물을 줬어요",
+                        "{}の木に水をやった",
+                        "รดน้ำต้น{}แล้ว",
+                    ],
+                    name,
+                );
                 self.tag(raise(land::foot(TREES[i]), 110.), text);
             }
             Act::ShakeTree(i) => self.shake_tree(i),
@@ -668,15 +711,29 @@ impl Game {
                 self.splash(land::pool([DECK.x, DECK.y1 + 26.]), 10, 0.5);
                 self.cues.push(Cue::Splash);
                 let name = self.pond_fish();
-                let text = match self.language {
-                    Language::Vi => format!("Thả {name} con"),
-                    Language::En => format!("Released young {name}"),
-                };
+                let text = self.say_of(
+                    [
+                        "Thả {} con",
+                        "Released young {}",
+                        "放养了{}苗",
+                        "어린 {}를 풀어줬어요",
+                        "{}の稚魚を放した",
+                        "ปล่อยลูก{}",
+                    ],
+                    &name,
+                );
                 self.tag(land::lift(self.man.at, 118.), text);
             }
             Act::Feed => {
                 self.progress.pond.care = 1.;
-                let text = self.say("Đã cho cá ăn", "Fed the fish").into();
+                let text = self.say([
+                    "Đã cho cá ăn",
+                    "Fed the fish",
+                    "喂过鱼了",
+                    "물고기에게 먹이를 줬어요",
+                    "魚にエサをやった",
+                    "ให้อาหารปลาแล้ว",
+                ]);
                 self.tag(land::lift(self.man.at, 118.), text);
             }
             Act::Net => self.empty_pond(),
@@ -707,7 +764,14 @@ impl Game {
         let tree = &mut self.progress.trees[i];
         let (kind, count) = (tree.plot.kind, tree.fruit as usize);
         if count == 0 {
-            let text = self.say("Quả chưa chín lại", "No ripe fruit yet").into();
+            let text = self.say([
+                "Quả chưa chín lại",
+                "No ripe fruit yet",
+                "果子还没熟",
+                "아직 익은 열매가 없어요",
+                "まだ実が熟していない",
+                "ผลไม้ยังไม่สุก",
+            ]);
             return self.tag([x, y - 130.], text);
         }
         tree.fruit = 0.;
@@ -751,11 +815,11 @@ impl Game {
         self.tag(land::lift(self.man.at, 118.), format!("+{count} {name}"));
     }
     fn good(&self, good: usize) -> &'static str {
-        say(GOODS[good], self.language)
+        self.language.pick(GOODS[good])
     }
     fn pond_fish(&self) -> String {
-        let name: Name = FISH[POND_FISH + self.progress.pond.kind].name;
-        say(name, self.language).to_lowercase()
+        let name = FISH[POND_FISH + self.progress.pond.kind].name;
+        self.language.pick(name).to_lowercase()
     }
     fn earn(&mut self, good: usize, count: u32, at: Point) {
         let total = &mut self.progress.goods[good];
@@ -865,7 +929,14 @@ impl Game {
                     if self.chance(0.5) {
                         self.hook(false);
                     } else {
-                        let text = self.say("Sẩy rồi!", "It got away!").into();
+                        let text = self.say([
+                            "Sẩy rồi!",
+                            "It got away!",
+                            "跑掉了！",
+                            "놓쳤어요!",
+                            "逃げられた！",
+                            "หลุดไปแล้ว!",
+                        ]);
                         self.tag(raise(self.line.float, 40.), text);
                         self.phase(Phase::Wait);
                         self.line.bite = self.between(3.5, 8.);
@@ -1056,23 +1127,46 @@ impl Game {
                 self.ring(p, 0.7);
             }
             let text = if self.is_asleep() {
-                self.say("Suỵt, ông đang ngủ", "Shh, he is asleep")
+                self.say([
+                    "Suỵt, ông đang ngủ",
+                    "Shh, he is asleep",
+                    "嘘，老爷爷睡着了",
+                    "쉿, 할아버지가 주무세요",
+                    "しーっ、おじいさんは寝ています",
+                    "ชู่ว์ คุณตาหลับอยู่",
+                ])
             } else if !self.is_home_time() {
-                self.say(
+                self.say([
                     "Bão lớn, ông trú trong nhà",
                     "He is sheltering from the storm",
-                )
+                    "暴风雨太大，老爷爷在屋里躲着",
+                    "폭풍이 심해서 할아버지가 집에 계세요",
+                    "嵐なので、おじいさんは家にいます",
+                    "พายุแรง คุณตาหลบอยู่ในบ้าน",
+                ])
             } else {
-                self.say("Tối rồi, ông nghỉ tay", "It is late, he is done for today")
+                self.say([
+                    "Tối rồi, ông nghỉ tay",
+                    "It is late, he is done for today",
+                    "天黑了，老爷爷休息了",
+                    "날이 저물어 할아버지가 쉬고 계세요",
+                    "もう遅いので、おじいさんはお休みです",
+                    "ค่ำแล้ว คุณตาพักแล้ว",
+                ])
             };
-            return self.tag(land::house_top(0., 0., HOUSE.wall + 128.), text.into());
+            return self.tag(land::house_top(0., 0., HOUSE.wall + 128.), text);
         }
         match hit {
             Hit::Man if self.line.on => {
                 if self.line.phase == Phase::Wait {
-                    let text = self
-                        .say("Suỵt, cá đang tới…", "Shh, a fish is coming…")
-                        .into();
+                    let text = self.say([
+                        "Suỵt, cá đang tới…",
+                        "Shh, a fish is coming…",
+                        "嘘，鱼要来了…",
+                        "쉿, 물고기가 오고 있어요…",
+                        "しーっ、魚が来ています…",
+                        "ชู่ว์ ปลากำลังมา…",
+                    ]);
                     self.tag(land::lift(self.man.at, 104.), text);
                 }
             }

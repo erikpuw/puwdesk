@@ -3,6 +3,7 @@
 
 use crate::renderer::{Program, required, upload};
 use puwdesk::{
+    i18n::Language,
     theme_pack::Pack,
     themes::fishing_island::{
         TEXTURES,
@@ -22,7 +23,7 @@ use windows::{
             Dxgi::{Common::*, *},
         },
     },
-    core::{Error, Interface, Result, s, w},
+    core::{Error, HSTRING, Interface, Result, s, w},
 };
 use windows_numerics::{Matrix3x2, Vector2};
 
@@ -206,9 +207,10 @@ impl IslandGpu {
         raster: &ID3D11RasterizerState,
         target: &mut Option<IslandTarget>,
         size: [u32; 2],
+        language: Language,
         compose: impl FnOnce(&mut dyn FnMut(&str, Font) -> f32) -> Frame,
     ) -> Result<()> {
-        let frame = compose(&mut |text, font| self.pen.measure(text, font));
+        let frame = compose(&mut |text, font| self.pen.measure(text, font, language));
         if target.as_ref().is_none_or(|t| t.sea_size != frame.sea) {
             *target = None;
             *target = Some(self.target(device, swapchain, frame.sea)?);
@@ -239,7 +241,7 @@ impl IslandGpu {
                 self.run(ctx, *run);
             }
             ctx.OMSetRenderTargets(None, None);
-            self.pen.draw(&target.page, &frame)?;
+            self.pen.draw(&target.page, &frame, language)?;
             if let Some(pictures) = frame.pictures {
                 write(ctx, &self.uniform, bytemuck::bytes_of(&frame.noon))?;
                 self.bind(ctx, raster);
@@ -436,11 +438,11 @@ impl Pen {
             })
         }
     }
-    fn layout(&self, text: &str, font: Font) -> Result<IDWriteTextLayout> {
+    fn layout(&self, text: &str, font: Font, language: Language) -> Result<IDWriteTextLayout> {
         let text: Vec<u16> = text.encode_utf16().collect();
         unsafe {
             let format = self.write.CreateTextFormat(
-                w!("Segoe UI"),
+                &HSTRING::from(language.font()),
                 None,
                 DWRITE_FONT_WEIGHT(font.weight),
                 DWRITE_FONT_STYLE_NORMAL,
@@ -458,13 +460,13 @@ impl Pen {
         unsafe { layout.GetMetrics(&mut metrics)? };
         Ok([metrics.width, metrics.height])
     }
-    fn measure(&self, text: &str, font: Font) -> f32 {
-        self.layout(text, font)
+    fn measure(&self, text: &str, font: Font, language: Language) -> f32 {
+        self.layout(text, font, language)
             .and_then(|layout| Self::extent(&layout))
             .map_or(text.chars().count() as f32 * font.size * 0.55, |e| e[0])
     }
 
-    fn draw(&self, page: &ID2D1Bitmap1, frame: &Frame) -> Result<()> {
+    fn draw(&self, page: &ID2D1Bitmap1, frame: &Frame, language: Language) -> Result<()> {
         unsafe {
             let ctx = &self.context;
             ctx.SetTarget(page);
@@ -477,7 +479,7 @@ impl Pen {
                 M31: frame.corner[0],
                 M32: frame.corner[1],
             });
-            let drawn = frame.ink.iter().try_for_each(|ink| self.ink(ink));
+            let drawn = frame.ink.iter().try_for_each(|ink| self.ink(ink, language));
             let ended = ctx.EndDraw(None, None);
             ctx.SetTarget(None);
             drawn.and(ended)
@@ -502,7 +504,7 @@ impl Pen {
             Ok(path)
         }
     }
-    unsafe fn ink(&self, ink: &Ink) -> Result<()> {
+    unsafe fn ink(&self, ink: &Ink, language: Language) -> Result<()> {
         let ctx = &self.context;
         unsafe {
             match ink {
@@ -613,7 +615,7 @@ impl Pen {
                     align,
                     color,
                 } => {
-                    let layout = self.layout(text, *font)?;
+                    let layout = self.layout(text, *font, language)?;
                     let [width, height] = Self::extent(&layout)?;
                     let left = match align {
                         Align::Left => *x,

@@ -302,7 +302,7 @@ fn oversized_config_is_rejected() {
 }
 
 #[test]
-fn ui_has_readable_distinct_translations_in_both_languages() {
+fn ui_has_readable_distinct_translations_in_every_language() {
     for key in [
         TextKey::Title,
         TextKey::Language,
@@ -332,18 +332,33 @@ fn ui_has_readable_distinct_translations_in_both_languages() {
         TextKey::VideoFailed,
         TextKey::ImageFailed,
     ] {
-        assert!(!text(key, Language::Vi).is_empty());
-        assert!(!text(key, Language::En).is_empty());
-        if !matches!(key, TextKey::Title | TextKey::Error) {
-            assert_ne!(text(key, Language::Vi), text(key, Language::En));
+        for language in Language::ALL {
+            assert!(!text(key, language).is_empty());
+            if language != Language::En && !matches!(key, TextKey::Title | TextKey::Error) {
+                assert_ne!(text(key, language), text(key, Language::En));
+            }
         }
     }
 }
 
 #[test]
-fn application_title_is_only_puwdesk_in_both_languages() {
-    assert_eq!(text(TextKey::Title, Language::Vi), "puwdesk");
-    assert_eq!(text(TextKey::Title, Language::En), "puwdesk");
+fn application_title_is_only_puwdesk_in_every_language() {
+    for language in Language::ALL {
+        assert_eq!(text(TextKey::Title, language), "puwdesk");
+    }
+}
+#[test]
+fn every_language_is_listed_in_order_and_survives_a_restart() {
+    let f = Fixture::new();
+    for (index, language) in Language::ALL.into_iter().enumerate() {
+        assert_eq!(language as usize, index);
+        let settings = Settings {
+            language,
+            ..Settings::default()
+        };
+        save_settings(&f.file(), &settings).unwrap();
+        assert_eq!(load_settings(&f.file()).unwrap(), settings);
+    }
 }
 
 #[test]

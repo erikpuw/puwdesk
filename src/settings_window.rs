@@ -364,7 +364,7 @@ fn pick_folder(
         Ok(Some(path))
     }
 }
-/// The three sizes of Segoe UI the window uses.
+/// The three text sizes the window uses, in the font of its language.
 #[derive(Clone, Copy)]
 struct Fonts {
     body: HFONT,
@@ -372,7 +372,8 @@ struct Fonts {
     heading: HFONT,
 }
 impl Fonts {
-    fn new(dpi: i32) -> Self {
+    fn new(dpi: i32, language: Language) -> Self {
+        let family = wide(language.font());
         let font = |size: i32, weight: u32| unsafe {
             CreateFontW(
                 -size * dpi / 96,
@@ -388,7 +389,7 @@ impl Fonts {
                 CLIP_DEFAULT_PRECIS as u32,
                 ANTIALIASED_QUALITY as u32,
                 DEFAULT_PITCH as u32,
-                wide("Segoe UI").as_ptr(),
+                family.as_ptr(),
             )
         };
         Self {
@@ -424,13 +425,14 @@ fn d2d_color(color: COLORREF) -> D2D1_COLOR_F {
 
 fn make_text_format(
     dwrite: &IDWriteFactory,
+    family: &HSTRING,
     size: f32,
     weight: windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT,
     wrap: bool,
 ) -> windows::core::Result<IDWriteTextFormat> {
     unsafe {
         let format = dwrite.CreateTextFormat(
-            w!("Segoe UI"),
+            family,
             None,
             weight,
             DWRITE_FONT_STYLE_NORMAL,
@@ -471,9 +473,10 @@ struct D2dUi {
     heading: IDWriteTextFormat,
     icon: IDWriteTextFormat,
     dpi: i32,
+    language: Language,
 }
 impl D2dUi {
-    fn new(dpi: i32) -> windows::core::Result<Self> {
+    fn new(dpi: i32, language: Language) -> windows::core::Result<Self> {
         unsafe {
             let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
@@ -500,13 +503,36 @@ impl D2dUi {
                 ..Default::default()
             };
             let round_stroke = factory.CreateStrokeStyle(&stroke_props, None)?;
-            let scale = dpi.max(96) as f32 / 96.0;
-            let body = make_text_format(&dwrite, 14.0 * scale, DWRITE_FONT_WEIGHT_NORMAL, false)?;
-            let small = make_text_format(&dwrite, 12.0 * scale, DWRITE_FONT_WEIGHT_NORMAL, false)?;
-            let small_wrap =
-                make_text_format(&dwrite, 12.0 * scale, DWRITE_FONT_WEIGHT_NORMAL, true)?;
-            let heading =
-                make_text_format(&dwrite, 18.0 * scale, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)?;
+            let scale = dpi as f32 / 96.0;
+            let family = HSTRING::from(language.font());
+            let body = make_text_format(
+                &dwrite,
+                &family,
+                14.0 * scale,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                false,
+            )?;
+            let small = make_text_format(
+                &dwrite,
+                &family,
+                12.0 * scale,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                false,
+            )?;
+            let small_wrap = make_text_format(
+                &dwrite,
+                &family,
+                12.0 * scale,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                true,
+            )?;
+            let heading = make_text_format(
+                &dwrite,
+                &family,
+                18.0 * scale,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                false,
+            )?;
             let icon = dwrite.CreateTextFormat(
                 w!("Segoe MDL2 Assets"),
                 None,
@@ -528,50 +554,9 @@ impl D2dUi {
                 small_wrap,
                 heading,
                 icon,
-                dpi: dpi.max(96),
+                dpi,
+                language,
             })
-        }
-    }
-    fn set_dpi(&mut self, dpi: i32) {
-        let dpi = dpi.max(96);
-        if self.dpi == dpi {
-            return;
-        }
-        let scale = dpi as f32 / 96.0;
-        let icon = unsafe {
-            let f = self.dwrite.CreateTextFormat(
-                w!("Segoe MDL2 Assets"),
-                None,
-                DWRITE_FONT_WEIGHT_NORMAL,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                15.0 * scale,
-                w!(""),
-            );
-            f.and_then(|fmt| {
-                fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-                fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-                Ok(fmt)
-            })
-        };
-        if let (Ok(body), Ok(small), Ok(small_wrap), Ok(heading), Ok(icon)) = (
-            make_text_format(&self.dwrite, 14.0 * scale, DWRITE_FONT_WEIGHT_NORMAL, false),
-            make_text_format(&self.dwrite, 12.0 * scale, DWRITE_FONT_WEIGHT_NORMAL, false),
-            make_text_format(&self.dwrite, 12.0 * scale, DWRITE_FONT_WEIGHT_NORMAL, true),
-            make_text_format(
-                &self.dwrite,
-                18.0 * scale,
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                false,
-            ),
-            icon,
-        ) {
-            self.body = body;
-            self.small = small;
-            self.small_wrap = small_wrap;
-            self.heading = heading;
-            self.icon = icon;
-            self.dpi = dpi;
         }
     }
     fn bind(&self, dc: HDC, rect: RECT) -> bool {
@@ -841,7 +826,12 @@ impl UiState {
             ]) {
                 SetWindowTextW(GetDlgItem(hwnd, id), wide(text(key, s.language)).as_ptr());
             }
-            let relist = self.list_language.replace(Some(s.language)) != Some(s.language);
+            let listed = self.list_language.replace(Some(s.language));
+            let relist = listed != Some(s.language);
+            if relist && listed.is_some() {
+                // Another language may need another font.
+                self.layout(hwnd);
+            }
             // Lists `names` in a dropdown when the language changed, and picks the one in use.
             let choose = |id: i32, names: &mut dyn Iterator<Item = (TextKey, bool)>| {
                 let list = GetDlgItem(hwnd, id);
@@ -916,12 +906,7 @@ impl UiState {
                 env!("CARGO_PKG_VERSION")
             );
             SetWindowTextW(GetDlgItem(hwnd, VERSION), wide(&version).as_ptr());
-            SendMessageW(
-                GetDlgItem(hwnd, LANG),
-                CB_SETCURSEL,
-                usize::from(s.language == Language::En),
-                0,
-            );
+            SendMessageW(GetDlgItem(hwnd, LANG), CB_SETCURSEL, s.language as usize, 0);
             choose(
                 FIT,
                 &mut PictureFit::ALL
@@ -1124,14 +1109,18 @@ impl UiState {
         unsafe {
             self.dpi.set(GetDpiForWindow(hwnd).max(96) as i32);
             let dpi = self.dpi.get();
+            let language = self.settings.borrow().language;
             {
                 let mut d2d = self.d2d.borrow_mut();
-                match d2d.as_mut() {
-                    Some(ui) => ui.set_dpi(dpi),
-                    None => *d2d = D2dUi::new(dpi).ok(),
+                if d2d
+                    .as_ref()
+                    .is_none_or(|ui| (ui.dpi, ui.language) != (dpi, language))
+                    && let Ok(ui) = D2dUi::new(dpi, language)
+                {
+                    *d2d = Some(ui);
                 }
             }
-            let fonts = Fonts::new(dpi);
+            let fonts = Fonts::new(dpi, language);
             let left = NAV_WIDTH + 20;
             let width = CLIENT.0 - left - 20;
             let tile = |(w, h): (i32, i32)| (w + 2 * TILE_BORDER, h + 2 * TILE_BORDER + CAPTION);
@@ -1813,12 +1802,11 @@ impl UiState {
                     return self.refresh(hwnd);
                 }
                 LANG => {
-                    settings.language =
-                        if SendMessageW(GetDlgItem(hwnd, LANG), CB_GETCURSEL, 0, 0) == 1 {
-                            Language::En
-                        } else {
-                            Language::Vi
-                        }
+                    let index = SendMessageW(GetDlgItem(hwnd, LANG), CB_GETCURSEL, 0, 0);
+                    let Some(language) = Language::ALL.get(index as usize) else {
+                        return;
+                    };
+                    settings.language = *language;
                 }
                 FIT => {
                     let index = SendMessageW(GetDlgItem(hwnd, FIT), CB_GETCURSEL, 0, 0);
@@ -2605,7 +2593,7 @@ impl SettingsWindow {
             for id in [LANG, FIT].into_iter().chain(dropdowns) {
                 SetWindowTheme(GetDlgItem(hwnd, id), wide("DarkMode_CFD").as_ptr(), null());
             }
-            for name in ["Tiếng Việt", "English"] {
+            for name in Language::ALL.map(Language::name) {
                 SendMessageW(languages, CB_ADDSTRING, 0, wide(name).as_ptr() as isize);
             }
             state.data.layout(hwnd);

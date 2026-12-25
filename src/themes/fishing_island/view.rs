@@ -3,7 +3,7 @@
 
 use super::{
     atlas,
-    data::{FISH, GOODS, Name, Rarity, SAILFISH, say},
+    data::{FISH, GOODS, Rarity, SAILFISH},
     frame,
     game::{
         Act, BitKind, Board, FIGHT, FULL_TREE, Game, Hit, Job, LANDED, LEAP, PUFF_LIFE, Phase,
@@ -15,7 +15,7 @@ use super::{
     },
     yard::Bird,
 };
-use crate::{i18n::Language, themes::random_unit};
+use crate::{i18n::Words, themes::random_unit};
 use std::f32::consts::{FRAC_PI_4, PI, TAU};
 
 type Rgb = [f32; 3];
@@ -1377,8 +1377,10 @@ impl Painter<'_> {
         let game = self.game;
         let line = &game.line;
         let fish = &FISH[line.fish];
-        let name = say(fish.name, game.language);
-        let new = say(("Mới", "New"), game.language);
+        let name = game.language.pick(fish.name);
+        let new = game
+            .language
+            .pick(["Mới", "New", "新", "신규", "新", "ใหม่"]);
         let [x, y] = land::lift(game.man.at, 162.);
         let opacity = smooth(0.1, 0.4, line.since);
         let font = Font {
@@ -1409,7 +1411,7 @@ impl Painter<'_> {
             let at = [x + half - 28., y - 11.];
             self.text(new, at, 13., 700, paint(0xffffff, opacity));
         }
-        let rarity = say(fish.rarity.name(), game.language);
+        let rarity = game.language.pick(fish.rarity.name());
         self.text(
             format!("{} cm · {rarity}", line.size),
             [x, y + 14.],
@@ -1421,7 +1423,7 @@ impl Painter<'_> {
     /// Both boards open as the same kind of page.
     fn board(&mut self, board: Board) -> Run {
         let game = self.game;
-        let tell = |name: Name| say(name, game.language);
+        let tell = |words: Words| game.language.pick(words);
         struct Item {
             picture: String,
             met: bool,
@@ -1460,9 +1462,20 @@ impl Painter<'_> {
                     met: *count > 0,
                     name: capital(tell(*name)),
                     note: if *count > 0 {
-                        format!("{} ×{count}", tell(("Đã hái", "Picked")))
+                        format!(
+                            "{} ×{count}",
+                            tell(["Đã hái", "Picked", "已采", "수확", "収穫", "เก็บแล้ว"])
+                        )
                     } else {
-                        tell(("Chưa hái", "None yet")).into()
+                        tell([
+                            "Chưa hái",
+                            "None yet",
+                            "还没采",
+                            "아직 없음",
+                            "まだなし",
+                            "ยังไม่ได้เก็บ",
+                        ])
+                        .into()
                     },
                     color: if *count > 0 { 0x4f8a3c } else { 0x8a7a66 },
                 })
@@ -1480,16 +1493,42 @@ impl Painter<'_> {
         });
         let (title, total) = if fish {
             let (met, all) = game.met();
-            let total = match game.language {
-                Language::Vi => format!("Đã gặp {met}/{all} loài"),
-                Language::En => format!("{met} of {all} kinds met"),
-            };
-            (tell(("Bảng cá", "Fish board")), total)
+            let total = tell([
+                "Đã gặp {met}/{all} loài",
+                "{met} of {all} kinds met",
+                "已遇到 {met}/{all} 种",
+                "{all}종 중 {met}종 발견",
+                "{all}種中{met}種を発見",
+                "พบแล้ว {met}/{all} ชนิด",
+            ])
+            .replace("{met}", &met.to_string())
+            .replace("{all}", &all.to_string());
+            (
+                tell([
+                    "Bảng cá",
+                    "Fish board",
+                    "鱼类图鉴",
+                    "물고기 도감",
+                    "魚の図鑑",
+                    "กระดานปลา",
+                ]),
+                total,
+            )
         } else {
             let sum: u32 = game.progress.goods.iter().sum();
             (
-                tell(("Bảng rau củ quả", "Harvest board")),
-                format!("{} {sum}", tell(("Tổng", "Total"))),
+                tell([
+                    "Bảng rau củ quả",
+                    "Harvest board",
+                    "收成一览",
+                    "수확 기록",
+                    "収穫の記録",
+                    "กระดานผลผลิต",
+                ]),
+                format!(
+                    "{} {sum}",
+                    tell(["Tổng", "Total", "总计", "합계", "合計", "รวม"])
+                ),
             )
         };
         let head = |size, weight| Font { size, weight };

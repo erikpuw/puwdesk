@@ -128,6 +128,9 @@ impl Scene {
             measure,
         )
     }
+    pub fn language(&self) -> Language {
+        self.shared.borrow().game.language
+    }
     /// How the island sounds now, and what happened on it since any screen last asked.
     pub fn take_sounds(&mut self) -> Heard {
         let game = &mut self.shared.borrow_mut().game;
