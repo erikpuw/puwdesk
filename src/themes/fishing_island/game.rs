@@ -52,8 +52,6 @@ const STROLL_SPOTS: [Point; 6] = [
 
 /// Hours at which the animals get their two meals.
 const MEALS: [f32; 2] = [6., 15.];
-/// Seconds after a meal in which they take no more.
-const FULL: f64 = 7200.;
 
 /// The moment on the user's clock.
 #[derive(Clone, Copy, Debug)]
@@ -566,7 +564,7 @@ impl Game {
             jobs.push(Job::Pond);
         }
         for flock in Flock::ALL {
-            if self.is_mealtime(flock) {
+            if !self.is_full(flock) {
                 jobs.push(Job::Animals(flock));
             }
         }
@@ -577,18 +575,12 @@ impl Game {
         let fed = self.progress.fed[flock as usize]? as f64;
         Some(self.grown_at? - fed).filter(|since| *since > -1.)
     }
-    /// They have just eaten and want nothing.
+    /// They have had this morning's or this afternoon's meal and want nothing until the next.
     fn is_full(&self, flock: Flock) -> bool {
-        (self.since_meal(flock)).is_some_and(|since| since < FULL)
-    }
-    /// Whether the old man should feed them now.
-    fn is_mealtime(&self, flock: Flock) -> bool {
-        let Some(since) = self.since_meal(flock) else {
-            return true;
-        };
-        // Fed before the last mealtime began; a minute more, for the meal that starts right on it.
         let past = MEALS.map(|meal| (self.clock - meal).rem_euclid(24.));
-        !self.is_full(flock) && since >= f64::from(past[0].min(past[1])) * 3600. + 60.
+        // A minute more, for the meal that starts right on time.
+        let begun = f64::from(past[0].min(past[1])) * 3600. + 60.;
+        self.since_meal(flock).is_some_and(|since| since < begun)
     }
     fn has_chore(&self) -> bool {
         !self.chores().is_empty()
@@ -2173,7 +2165,7 @@ mod tests {
                 .all(|t| t.plot.stage > 0 && (t.plot.stage >= RIPE || t.plot.care > 0.))
         );
         assert!(game.progress.pond.care > 0.);
-        assert!(!Flock::ALL.iter().any(|flock| game.is_mealtime(*flock)));
+        assert!(Flock::ALL.iter().all(|flock| game.is_full(*flock)));
         // A bed that ripens meanwhile brings him back to tend it.
         game.progress.beds[4].stage = RIPE;
         play(&mut game, 240., DAY);
@@ -2379,24 +2371,24 @@ mod tests {
             let hours = half as f32 / 2.;
             at(&mut game, hours);
             for flock in Flock::ALL {
-                if game.is_mealtime(flock) {
+                if !game.is_full(flock) {
                     game.finish(Act::Serve(flock));
                     meals[flock as usize].push(hours);
                 }
             }
         }
         assert_eq!(meals, [[6., 15., 30., 39.]; 2]);
-        // Fed by the user shortly before a mealtime, they are not hungry again right away.
-        at(&mut game, 62.5);
+        // The afternoon's meal lasts until the next morning.
+        at(&mut game, 53.9);
+        assert!(game.is_full(Flock::Pets));
+        at(&mut game, 54.5);
         game.finish(Act::Serve(Flock::Pets));
-        at(&mut game, 63.5);
-        assert!(!game.is_mealtime(Flock::Pets));
         // A click on them then brings no food, not even after a restart.
         let mut game = Game::new(
             game.progress.clone(),
             Now {
-                unix: 63.5 * 3600.,
-                hour: DAY,
+                unix: 62.5 * 3600.,
+                hour: 14.5,
             },
             7,
         );
@@ -2407,8 +2399,8 @@ mod tests {
             game.press([x, y - 6.]);
             assert!(game.yard.food == [0.; 2] && game.man.task == task && game.goal.is_none());
         }
-        at(&mut game, 64.6);
-        assert!(!game.is_full(Flock::Pets) && game.is_mealtime(Flock::Pets));
+        at(&mut game, 63.1);
+        assert!(!game.is_full(Flock::Pets));
     }
     #[test]
     fn boards_open_immediately_without_calling_the_old_man() {
