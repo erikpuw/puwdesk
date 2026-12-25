@@ -10,7 +10,7 @@ use super::{
         self as land, BED, BEDS, CROP_BOARD, DECK, FISH_BOARD, FRUIT_SPOTS, HOUSE, KY, KZ, PALMS,
         PIER, PLANT_SPOTS, POND, Point, TREES, lerp, smooth,
     },
-    yard::Yard,
+    yard::{Flock, GRAIN, Yard, bowls},
 };
 use crate::{
     audio::Cue,
@@ -81,6 +81,7 @@ pub enum Job {
     House,
     Board(Board),
     Pond,
+    Animals(Flock),
     Walk(Point),
 }
 impl Job {
@@ -96,6 +97,8 @@ impl Job {
                 [x - 12., y + if board == Board::Goods { 40. } else { 30. }]
             }
             Self::Pond => [DECK.x, DECK.y1 - 9.],
+            Self::Animals(Flock::Hens) => [GRAIN[0] + 10., GRAIN[1] - 36.],
+            Self::Animals(Flock::Pets) => land::door(),
             Self::Walk(to) => to,
         }
     }
@@ -129,6 +132,7 @@ pub enum Act {
     Stock,
     Feed,
     Net,
+    Serve(Flock),
     Wave,
     Look,
 }
@@ -142,6 +146,7 @@ impl Act {
             Self::ShakeTree(_) => 1.5,
             Self::ShakePalm(_) => 1.4,
             Self::Stock => 1.8,
+            Self::Serve(_) => 2.4,
             Self::Feed => 3.2,
             Self::Wave => 1.7,
             Self::Look => f32::INFINITY,
@@ -284,6 +289,16 @@ pub struct Ring {
     pub strength: f32,
     pub age: f32,
 }
+/// Shows where he is going after a click.
+pub struct Goal {
+    /// The game point he will stand on.
+    pub at: Point,
+    pub age: f32,
+    /// Fades from 1 to 0 once he is there.
+    pub glow: f32,
+}
+/// Seconds the mark of a click is seen.
+pub const CLICK: f32 = 0.5;
 pub struct Tag {
     pub at: Point,
     pub text: String,
@@ -344,6 +359,9 @@ pub struct Game {
     ordered: bool,
     pub man: Man,
     pub line: Angling,
+    pub goal: Option<Goal>,
+    /// The screen point clicked last, and how long ago.
+    pub click: (Point, f32),
     pub board: Option<Board>,
     pub progress: Progress,
     /// Something worth saving has happened.
@@ -389,6 +407,8 @@ impl Game {
                 float: USUAL_CAST,
                 ..Angling::default()
             },
+            goal: None,
+            click: ([0.; 2], CLICK),
             board: None,
             progress,
             unsaved: false,
@@ -502,13 +522,16 @@ impl Game {
             .position(|t| t.plot.stage == 0 || t.plot.stage == RIPE && t.fruit >= FULL_TREE)
             .map(Job::Tree);
         let hungry = pond.care == 0.;
+        let flock = Flock::ALL.into_iter().find(|f| self.yard.is_hungry(*f));
         bed.or(tree)
             .or((ready(pond) || hungry).then_some(Job::Pond))
+            .or(flock.map(Job::Animals))
     }
 
     /// Sends him to do `job`, dropping what he is doing.
     pub fn order(&mut self, job: Job) {
         self.line.on = false;
+        self.goal = None;
         self.ordered = true;
         self.man.task = Some(job);
         if self.man.in_doorway() {
@@ -537,6 +560,9 @@ impl Game {
     fn begin(&mut self, act: Act) {
         self.man.act = Some(act);
         self.man.since = 0.;
+        self.sound(act);
+    }
+    fn sound(&mut self, act: Act) {
         match act {
             Act::Enter | Act::Leave => self.cues.push(Cue::DoorOpens),
             Act::Pick(_) | Act::ShakeTree(_) | Act::ShakePalm(_) => self.cues.push(Cue::Harvest),
@@ -555,42 +581,119 @@ impl Game {
         let Some(job) = self.man.task.take() else {
             return;
         };
-        let by_stage = |stage: u8, empty: Act, growing: Act, ripe: Act| match stage {
-            0 => empty,
-            RIPE.. => ripe,
-            _ => growing,
-        };
+        if let Some(act) = self.work_of(job) {
+            return self.begin(act);
+        }
         match job {
             Job::Fish => {
                 self.line.on = true;
                 self.cast(self.line.float);
             }
-            Job::Bed(i) => self.begin(by_stage(
-                self.progress.beds[i].stage,
-                Act::Sow(i),
-                Act::Water(i),
-                Act::Pick(i),
-            )),
-            Job::Tree(i) => self.begin(by_stage(
-                self.progress.trees[i].plot.stage,
-                Act::PlantTree(i),
-                Act::WaterTree(i),
-                Act::ShakeTree(i),
-            )),
-            Job::Palm(i) => self.begin(Act::ShakePalm(i)),
-            Job::Pond => self.begin(by_stage(
-                self.progress.pond.stage,
-                Act::Stock,
-                Act::Feed,
-                Act::Net,
-            )),
             Job::House => self.begin(Act::Enter),
             Job::Board(board) => {
                 self.board = Some(board);
                 self.begin(Act::Look);
             }
-            Job::Walk(_) => {}
+            _ => {}
         }
+    }
+    /// What there is to do at a job now, when it is work for the hands.
+    fn work_of(&self, job: Job) -> Option<Act> {
+        let by_stage = |stage: u8, empty: Act, growing: Act, ripe: Act| match stage {
+            0 => empty,
+            RIPE.. => ripe,
+            _ => growing,
+        };
+        let Progress {
+            beds, trees, pond, ..
+        } = &self.progress;
+        Some(match job {
+            Job::Bed(i) => by_stage(beds[i].stage, Act::Sow(i), Act::Water(i), Act::Pick(i)),
+            Job::Tree(i) => by_stage(
+                trees[i].plot.stage,
+                Act::PlantTree(i),
+                Act::WaterTree(i),
+                Act::ShakeTree(i),
+            ),
+            Job::Palm(i) => Act::ShakePalm(i),
+            Job::Pond => by_stage(pond.stage, Act::Stock, Act::Feed, Act::Net),
+            Job::Animals(flock) => Act::Serve(flock),
+            Job::Fish | Job::House | Job::Board(_) | Job::Walk(_) => return None,
+        })
+    }
+    /// While he rests, the user's own click does his work at once. False when there is none.
+    fn by_hand(&mut self, job: Job) -> bool {
+        let Some(act) = self.work_of(job) else {
+            return false;
+        };
+        self.sound(act);
+        match act {
+            Act::Water(i) => self.shower(land::foot(BEDS[i]), [BED[0] - 8., BED[1] - 6.]),
+            Act::WaterTree(i) => self.shower(land::foot(TREES[i]), [30., 9.]),
+            Act::Feed => {
+                self.food = 4.;
+                for _ in 0..16 {
+                    self.toss(raise(land::pool(MEAL), 70.), land::pool(MEAL));
+                }
+            }
+            Act::Serve(flock) => {
+                for _ in 0..22 {
+                    let to = self.dish(flock);
+                    self.toss(raise(to, 70.), to);
+                }
+            }
+            _ => {}
+        }
+        self.finish(act);
+        true
+    }
+    /// Water sprinkled over a place `half` as wide and as deep.
+    fn shower(&mut self, [x, y]: Point, half: Point) {
+        for _ in 0..46 {
+            let (dx, dy) = (self.between(-1., 1.), self.between(-1., 1.));
+            let up = self.between(70., 150.);
+            let bit = Bit {
+                kind: BitKind::Drop,
+                at: [x + dx * half[0], y + dy * half[1] - up],
+                speed: [0., 60.],
+                pull: 300.,
+                life: (up / 190.).max(0.36),
+                turn: 1.,
+                floor: Some(y + dy * half[1]),
+            };
+            self.bits.push(bit);
+        }
+    }
+    /// Where a handful of food for the flock lands, on the screen.
+    fn dish(&mut self, flock: Flock) -> Point {
+        match flock {
+            Flock::Hens => {
+                let (dx, dy) = (self.between(-17., 17.), self.between(-9., 9.));
+                land::foot([GRAIN[0] + dx, GRAIN[1] + dy])
+            }
+            Flock::Pets => {
+                let bowl = bowls()[usize::from(self.chance(0.5))];
+                raise(land::lift(bowl, 0.), 5.)
+            }
+        }
+    }
+    /// A crumb of food thrown from one screen point to another.
+    fn toss(&mut self, from: Point, to: Point) {
+        const PULL: f32 = 300.;
+        let time = self.between(0.45, 0.62);
+        let wide = self.between(-6., 6.);
+        self.bits.push(Bit {
+            kind: BitKind::Pellet,
+            at: from,
+            speed: [
+                (to[0] + wide - from[0]) / time,
+                (to[1] - from[1]) / time - PULL * time / 2.,
+            ],
+            pull: PULL,
+            life: time,
+            turn: 0.,
+            floor: None,
+        });
     }
     /// `act` has taken its time: this is what comes of it.
     fn finish(&mut self, act: Act) {
@@ -727,7 +830,7 @@ impl Game {
                     ],
                     &name,
                 );
-                self.tag(land::lift(self.man.at, 118.), text);
+                self.tag(land::lift(Job::Pond.spot(), 118.), text);
             }
             Act::Feed => {
                 self.progress.pond.care = 1.;
@@ -739,12 +842,41 @@ impl Game {
                     "魚にエサをやった",
                     "ให้อาหารปลาแล้ว",
                 ]);
-                self.tag(land::lift(self.man.at, 118.), text);
+                self.tag(land::lift(Job::Pond.spot(), 118.), text);
             }
             Act::Net => self.empty_pond(),
+            Act::Serve(flock) => {
+                self.yard.feed(flock);
+                let (at, words) = match flock {
+                    Flock::Hens => (
+                        raise(land::foot(GRAIN), 84.),
+                        [
+                            "Đã cho gà ăn",
+                            "Fed the chickens",
+                            "喂过鸡了",
+                            "닭에게 모이를 줬어요",
+                            "ニワトリにエサをやった",
+                            "ให้อาหารไก่แล้ว",
+                        ],
+                    ),
+                    Flock::Pets => (
+                        land::lift(land::door(), 118.),
+                        [
+                            "Đã cho chó mèo ăn",
+                            "Fed the dog and the cat",
+                            "喂过狗和猫了",
+                            "개와 고양이에게 밥을 줬어요",
+                            "犬と猫にごはんをあげた",
+                            "ให้อาหารหมากับแมวแล้ว",
+                        ],
+                    ),
+                };
+                let text = self.say(words);
+                self.tag(at, text);
+            }
             Act::Wave | Act::Look => return,
         }
-        self.unsaved |= !matches!(act, Act::Enter | Act::Leave | Act::Rest);
+        self.unsaved |= !matches!(act, Act::Enter | Act::Leave | Act::Rest | Act::Serve(_));
     }
     fn shake_tree(&mut self, i: usize) {
         let [x, y] = land::foot(TREES[i]);
@@ -817,7 +949,10 @@ impl Game {
         self.splash([x, y], 18, 0.8);
         self.cues.push(Cue::Splash);
         self.progress.pond.stage = 0;
-        self.tag(land::lift(self.man.at, 118.), format!("+{count} {name}"));
+        self.tag(
+            land::lift(Job::Pond.spot(), 118.),
+            format!("+{count} {name}"),
+        );
     }
     fn good(&self, good: usize) -> &'static str {
         self.language.pick(GOODS[good])
@@ -931,7 +1066,7 @@ impl Game {
                 self.tug(dt, false);
                 self.lap(dt, 0.3, 0.5);
                 if since > 2.6 {
-                    if self.chance(0.5) {
+                    if !self.is_alone() && self.chance(0.5) {
                         self.hook(false);
                     } else {
                         let text = self.say([
@@ -945,6 +1080,8 @@ impl Game {
                         self.tag(raise(self.line.float, 40.), text);
                         self.phase(Phase::Wait);
                         self.line.bite = self.between(3.5, 8.);
+                        // Nobody is there to wait for another bite.
+                        self.line.on = !self.is_alone();
                     }
                 }
             }
@@ -962,7 +1099,7 @@ impl Game {
             }
             // Between two fish he looks after the island, or goes home when he was only called out.
             Phase::Show if since > 3.2 => {
-                if self.auto_work && self.chore().is_none() {
+                if !self.is_alone() && self.auto_work && self.chore().is_none() {
                     self.cast(self.line.float);
                 } else {
                     self.line.on = false;
@@ -970,6 +1107,10 @@ impl Game {
             }
             _ => {}
         }
+    }
+    /// The user fishes while he is at home: the rod leans on the pier.
+    pub fn is_alone(&self) -> bool {
+        self.line.on && self.man.inside
     }
     /// Where the line meets the water.
     pub fn hook_at(&self) -> Point {
@@ -1046,6 +1187,9 @@ impl Game {
                 return Hit::Job(Job::Board(board));
             }
         }
+        if let Some(flock) = self.yard.hit(p) {
+            return Hit::Job(Job::Animals(flock));
+        }
         for i in [3, 4, 5, 0, 1, 2] {
             let [x, y] = land::foot(BEDS[i]);
             let leaves = if self.progress.beds[i].stage > 1 {
@@ -1110,6 +1254,9 @@ impl Game {
     pub fn press(&mut self, p: Point) {
         let hit = self.hit(p);
         self.idle = 0.;
+        if !matches!(hit, Hit::OpenBoard | Hit::Calm) {
+            self.click = (p, 0.);
+        }
         match hit {
             Hit::OpenBoard => return self.close_board(),
             Hit::Sea | Hit::Pier | Hit::Man if self.line.on && self.line.phase == Phase::Bite => {
@@ -1122,13 +1269,16 @@ impl Game {
             _ => {}
         }
         if self.stays_home() {
-            // Nobody calls him out at night or in a storm, but the boards can still be read.
-            if let Hit::Job(Job::Board(board)) = hit {
-                self.board = Some(board);
-                return;
-            }
-            if hit == Hit::Sea {
-                self.ring(p, 0.7);
+            // Nobody calls him out at night or in a storm: the user does the work instead.
+            match hit {
+                Hit::Job(Job::Board(board)) => {
+                    self.board = Some(board);
+                    return;
+                }
+                Hit::Job(job) if self.by_hand(job) => return,
+                Hit::Sea | Hit::Pier if self.man.inside => return self.throw(hit, p),
+                Hit::Sea => self.ring(p, 0.7),
+                _ => {}
             }
             let text = if self.is_asleep() {
                 self.say([
@@ -1179,23 +1329,40 @@ impl Game {
                     self.begin(Act::Wave);
                 }
             }
-            Hit::Sea | Hit::Pier => {
-                let float = if hit == Hit::Sea {
-                    Self::reach(p)
-                } else {
-                    USUAL_CAST
-                };
-                self.ring(p, 0.7);
-                if !self.line.on {
-                    self.line.float = float;
-                    self.order(Job::Fish);
-                } else if self.line.phase == Phase::Wait {
-                    self.cast(float);
-                }
-            }
-            Hit::Job(job) => self.order(job),
+            Hit::Sea | Hit::Pier => self.throw(hit, p),
+            Hit::Job(job) => self.send(job),
             Hit::OpenBoard | Hit::Calm => {}
         }
+    }
+    /// The line goes out to where the sea was clicked, or to the usual place.
+    fn throw(&mut self, hit: Hit, p: Point) {
+        let float = if hit == Hit::Sea {
+            Self::reach(p)
+        } else {
+            USUAL_CAST
+        };
+        self.ring(p, 0.7);
+        if self.line.on {
+            if self.line.phase == Phase::Wait {
+                self.cast(float);
+            }
+        } else if self.stays_home() {
+            self.line.on = true;
+            self.cast(float);
+        } else {
+            self.line.float = float;
+            self.send(Job::Fish);
+        }
+    }
+    /// Sends him off because of a click, and marks where he will stand.
+    fn send(&mut self, job: Job) {
+        self.order(job);
+        let at = self.walk.nearest(job.spot(), self.man.at);
+        self.goal = Some(Goal {
+            at,
+            age: 0.,
+            glow: 1.,
+        });
     }
     pub fn close_board(&mut self) {
         self.board = None;
@@ -1227,6 +1394,15 @@ impl Game {
         if self.line.on {
             self.fish(dt);
         }
+        self.click.1 += dt;
+        if let Some(goal) = &mut self.goal {
+            goal.age += dt;
+            if self.man.task.is_none() {
+                goal.glow -= dt * 2.5;
+            }
+        }
+        self.goal.take_if(|goal| goal.glow <= 0.);
+        self.strike_piles(dt);
         for hop in &mut self.hop {
             *hop = (*hop - dt * 2.).max(0.);
         }
@@ -1249,6 +1425,36 @@ impl Game {
         }
         self.keep_day();
         self.face_work();
+    }
+    /// Waves break on the front posts of the pier and throw up spray; the deck hides the others.
+    fn strike_piles(&mut self, dt: f32) {
+        if self.reduced_motion {
+            return;
+        }
+        let [wind, _, storm, _] = self.air();
+        for (i, [x, y]) in land::piles().into_iter().enumerate().skip(1).step_by(2) {
+            let wave = |time| land::swell(time, [x, y]).floor();
+            let force =
+                land::PILE_DEPTHS[i] * self.between(0.7, 1.1) * (1. + wind * 0.3 + storm * 0.4);
+            if wave(self.time) == wave(self.time - dt) || force < 0.3 {
+                continue;
+            }
+            for _ in 0..(force * 11.) as usize {
+                let bit = Bit {
+                    kind: BitKind::Drop,
+                    at: [x - self.between(2., 11.), y + self.between(-3., 5.)],
+                    speed: [
+                        self.between(-46., 22.) * force,
+                        self.between(-128., -50.) * force,
+                    ],
+                    pull: 420.,
+                    life: self.between(0.3, 0.55) * force.max(1.),
+                    turn: self.between(0.45, 1.05),
+                    floor: None,
+                };
+                self.bits.push(bit);
+            }
+        }
     }
     /// Everything grows by the user's clock, also while the wallpaper was hidden or puwdesk closed.
     fn grow(&mut self, now: Now) {
@@ -1317,6 +1523,10 @@ impl Game {
             }
             Act::ShakeTree(i) => self.tree_shake[i] = 0.6,
             Act::ShakePalm(i) => self.palm_shake[i] = 0.6,
+            Act::Serve(flock) if self.man.since > 0.3 && self.chance(dt * 26.) => {
+                let ([x, y], to) = (land::lift(self.man.at, 0.), self.dish(flock));
+                self.toss([x - 17., y - 34.], to);
+            }
             Act::Stock | Act::Feed if self.man.since > 0.3 => {
                 if self.progress.pond.stage > 0 {
                     self.food = 4.;
@@ -1338,7 +1548,7 @@ impl Game {
             _ => {}
         }
         if self.man.since >= act.length()
-            && !(act == Act::Rest && (self.stays_home() || !self.auto_work))
+            && !(act == Act::Rest && (self.stays_home() || !self.auto_work || self.line.on))
         {
             self.man.act = None;
             self.finish(act);
@@ -1570,7 +1780,7 @@ impl Game {
             return;
         }
         self.man.face = match self.man.act {
-            Some(Act::Stock | Act::Feed) => 0.2,
+            Some(Act::Stock | Act::Feed | Act::Serve(_)) => 0.2,
             Some(Act::Net) => 0.42,
             Some(Act::Sow(_) | Act::Pick(_) | Act::PlantTree(_)) => 2.5,
             Some(Act::Water(_) | Act::WaterTree(_)) => 2.35,
@@ -1631,7 +1841,7 @@ mod tests {
         assert!(pond.iter().all(|c| c.count == 0));
     }
     #[test]
-    fn he_goes_home_in_the_evening_and_nobody_calls_him_out() {
+    fn he_goes_home_in_the_evening_and_the_user_does_his_work() {
         let mut game = game(DAY);
         game.order(Job::Fish);
         play(&mut game, 20., DAY);
@@ -1641,8 +1851,81 @@ mod tests {
         assert!(!game.smoke.is_empty());
         game.press(land::foot(BEDS[0]));
         play(&mut game, 5., 23.);
-        assert!(game.is_asleep() && game.man.task.is_none());
-        assert_eq!(game.progress.beds[0].stage, RIPE);
+        assert!(game.is_asleep() && game.man.task.is_none() && game.goal.is_none());
+        assert_eq!(game.progress.beds[0].stage, 0);
+        assert_eq!(game.progress.goods[0], PLANT_SPOTS.len() as u32);
+        // Sown and watered by two more clicks, one after the other.
+        game.press(land::foot(BEDS[0]));
+        game.press(land::foot(BEDS[0]));
+        let bed = game.progress.beds[0];
+        assert!(bed.stage == 1 && bed.care == 1.);
+        for job in [Job::Tree(0), Job::Palm(0), Job::Pond]
+            .into_iter()
+            .chain(Flock::ALL.map(Job::Animals))
+        {
+            assert!(game.by_hand(job), "{job:?}");
+        }
+        assert!(game.yard.grain == 1. && game.yard.food == [1.; 2]);
+        play(&mut game, 5., 23.);
+        assert!(game.is_asleep());
+        // The house itself holds no work, so it only says that he sleeps.
+        assert!(!game.by_hand(Job::House));
+    }
+    #[test]
+    fn at_night_the_user_fishes_alone_and_must_pull_in_time() {
+        let mut game = game(23.);
+        assert!(game.man.inside);
+        for pull in [true, false] {
+            game.press([560., 640.]);
+            assert!(game.is_alone() && game.line.phase == Phase::Cast);
+            while game.line.phase != Phase::Bite {
+                play(&mut game, 0.1, 23.);
+            }
+            if pull {
+                game.press([560., 640.]);
+                assert_eq!(game.line.phase, Phase::Reel);
+            }
+            play(&mut game, 12., 23.);
+            assert!(!game.line.on && game.man.inside);
+            let caught: u32 = game.progress.caught.iter().map(|c| c.count).sum();
+            assert_eq!(caught, 1);
+        }
+        // In the morning he waits until the line is in before he comes out.
+        game.auto_work = true;
+        game.press([560., 640.]);
+        while game.line.on {
+            assert!(game.man.inside);
+            play(&mut game, 0.1, 8.);
+        }
+        play(&mut game, 15., 8.);
+        assert!(!game.man.inside);
+    }
+    #[test]
+    fn a_click_marks_where_he_will_stand_until_he_is_there() {
+        let mut game = game(DAY);
+        for p in [land::foot(BEDS[4]), [560., 640.], land::foot([1330., 700.])] {
+            game.press(p);
+            let goal = game.goal.as_ref().expect("no mark").at;
+            assert!(land::is_free(goal[0], goal[1]));
+            while game.man.task.is_some() {
+                assert!(game.goal.as_ref().is_some_and(|g| g.glow == 1.));
+                play(&mut game, 0.1, DAY);
+            }
+            assert_eq!(game.man.at, goal);
+            play(&mut game, 1., DAY);
+            assert!(game.goal.is_none());
+        }
+    }
+    #[test]
+    fn a_click_on_an_animal_sends_him_with_food() {
+        let mut game = game(DAY);
+        for (i, flock) in [(1, Flock::Hens), (4, Flock::Pets)] {
+            let [x, y] = land::lift(game.yard.herd[i].body.at, 0.);
+            assert_eq!(game.hit([x, y - 6.]), Hit::Job(Job::Animals(flock)));
+            game.press([x, y - 6.]);
+            play(&mut game, 14., DAY);
+            assert!(!game.yard.is_hungry(flock), "{flock:?}");
+        }
     }
     #[test]
     fn a_click_on_a_ripe_bed_brings_the_harvest_in() {
@@ -1733,6 +2016,7 @@ mod tests {
         );
         assert!(game.progress.trees.iter().all(|t| t.plot.stage > 0));
         assert!(game.progress.pond.care > 0.);
+        assert!(!Flock::ALL.iter().any(|flock| game.yard.is_hungry(*flock)));
         assert!(game.line.on, "{:?}", game.man.act);
         // A bed that ripens meanwhile brings him back after the next catch.
         game.progress.beds[4].stage = RIPE;
@@ -1843,6 +2127,7 @@ mod tests {
     #[test]
     fn every_job_can_be_reached_from_the_door() {
         let mut jobs = vec![Job::Fish, Job::Pond];
+        jobs.extend(Flock::ALL.map(Job::Animals));
         jobs.extend((0..BEDS.len()).map(Job::Bed));
         jobs.extend((0..TREES.len()).map(Job::Tree));
         jobs.extend((0..PALMS.len()).map(Job::Palm));

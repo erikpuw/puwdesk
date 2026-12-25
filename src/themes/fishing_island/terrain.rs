@@ -440,6 +440,19 @@ pub fn piles() -> [Point; 12] {
     })
 }
 
+/// The way of the swell that runs through the piles, on the plane, and the length of its waves.
+pub const SWELL: Point = [0.96, 0.28];
+pub const SWELL_LENGTH: f32 = 150.;
+/// Seconds between two waves.
+const SWELL_EVERY: f32 = 3.1;
+/// How many waves have gone past a point at sea level; one arrives at every whole number.
+pub fn swell(time: f32, [x, y]: Point) -> f32 {
+    time / SWELL_EVERY - (x * SWELL[0] + y / KZ * SWELL[1]) / SWELL_LENGTH
+}
+/// How hard the waves strike each pile: 1 in deep water, 0 on the beach.
+pub static PILE_DEPTHS: LazyLock<[f32; 12]> =
+    LazyLock::new(|| piles().map(|[x, y]| smooth(3., 26., -ground(x, y / KZ).height)));
+
 /// Along the front of the house, and out toward the yard, from its middle.
 pub fn house_local(x: f32, y: f32) -> Point {
     let (s, c) = HOUSE.yaw.sin_cos();

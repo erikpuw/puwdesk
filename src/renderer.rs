@@ -1,11 +1,19 @@
-use crate::island_renderer::{IslandGpu, IslandTarget};
+use crate::{
+    island_renderer::{IslandGpu, IslandTarget},
+    loading::Loading,
+};
 use puwdesk::theme_pack::{self, Format, Pack, Texture};
 use puwdesk::themes::{
     Scene, ThemeId,
     floating_garden::{self as garden, scene::SceneUniform},
 };
 use puwdesk::{settings::Wallpaper, video::VideoPlayer};
-use std::{cell::RefCell, mem::size_of, rc::Rc};
+use std::{
+    cell::RefCell,
+    mem::size_of,
+    rc::Rc,
+    sync::mpsc::{Receiver, TryRecvError, channel},
+};
 use windows::{
     Win32::{
         Foundation::{DXGI_STATUS_OCCLUDED, E_FAIL, E_INVALIDARG, HMODULE, HWND},
@@ -107,6 +115,29 @@ This file holds the {} theme",
     }
 }
 
+/// A theme whose pack is read, decrypted and sent to the GPU on a thread of its own.
+struct Opening {
+    theme: ThemeId,
+    art: Receiver<std::result::Result<ThemeArt, String>>,
+    /// Made when a screen first has nothing else to show.
+    loading: Option<Loading>,
+}
+impl Opening {
+    fn start(device: &ID3D11Device, theme: ThemeId) -> Self {
+        let (sender, art) = channel();
+        let device = device.clone();
+        std::thread::spawn(move || {
+            // Nobody listens any more once another wallpaper has been chosen.
+            let _ = sender.send(ThemeArt::load(&device, theme));
+        });
+        Self {
+            theme,
+            art,
+            loading: None,
+        }
+    }
+}
+
 /// Floating Garden's shaders, and its textures in register order.
 struct GardenGpu {
     /// By `scene::Sky`: day, night, and one something rare crosses.
@@ -199,6 +230,7 @@ struct Gpu {
     composition: IDCompositionDevice,
     /// The theme pack is loaded lazily only when Theme wallpaper is active.
     theme: RefCell<Option<ThemeArt>>,
+    opening: RefCell<Option<Opening>>,
     theme_error: RefCell<Option<(ThemeId, String)>>,
     samplers: [Option<ID3D11SamplerState>; 2],
     blend: ID3D11BlendState,
@@ -304,6 +336,7 @@ impl Gpu {
                 context,
                 composition,
                 theme: RefCell::new(None),
+                opening: RefCell::new(None),
                 theme_error: RefCell::new(None),
                 samplers,
                 blend: required(blend, "particle blending")?,
@@ -313,14 +346,26 @@ impl Gpu {
             })
         }
     }
+    /// Starts to open the theme, or takes it over once it is there.
     fn ensure_theme(&self, theme: ThemeId) {
         let loaded = self.theme.borrow().as_ref().map(ThemeArt::theme) == Some(theme);
         let failed = self.theme_error.borrow().as_ref().map(|e| e.0) == Some(theme);
         if loaded || failed {
             return;
         }
-        self.unload_theme();
-        match ThemeArt::load(&self.device, theme) {
+        let mut opening = self.opening.borrow_mut();
+        let Some(current) = opening.as_ref().filter(|o| o.theme == theme) else {
+            *self.theme.borrow_mut() = None;
+            *opening = Some(Opening::start(&self.device, theme));
+            return;
+        };
+        let art = match current.art.try_recv() {
+            Ok(art) => art,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("The theme could not be opened".into()),
+        };
+        *opening = None;
+        match art {
             Ok(art) => {
                 *self.theme.borrow_mut() = Some(art);
                 *self.theme_error.borrow_mut() = None;
@@ -330,6 +375,7 @@ impl Gpu {
     }
     fn unload_theme(&self) {
         *self.theme.borrow_mut() = None;
+        *self.opening.borrow_mut() = None;
     }
 }
 
@@ -464,7 +510,9 @@ impl Renderer {
         }
     }
 
-    pub fn draw(&mut self, scene: &Scene) -> Result<()> {
+    /// Paints the scene. While its theme is still being opened the screen shows that, unless it
+    /// `resumes`: then the picture the theme left behind stays.
+    pub fn draw(&mut self, scene: &Scene, resumes: bool) -> Result<()> {
         unsafe {
             if let Some(video) = self.gpu.video.borrow_mut().as_mut() {
                 let timestamp = video.frame()?;
@@ -484,6 +532,19 @@ impl Renderer {
             }
             let ctx = &self.gpu.context;
             self.gpu.ensure_theme(scene.theme());
+            if let Some(opening) = self.gpu.opening.borrow_mut().as_mut() {
+                if resumes {
+                    return Ok(());
+                }
+                if opening.loading.is_none() {
+                    opening.loading = Some(Loading::new(&self.gpu.device)?);
+                }
+                if let Some(loading) = &opening.loading {
+                    ctx.OMSetRenderTargets(None, None);
+                    loading.draw(&self.swapchain, [self.width, self.height])?;
+                }
+                return self.swapchain.Present(1, DXGI_PRESENT(0)).ok();
+            }
             let theme_guard = self.gpu.theme.borrow();
             let Some(art) = theme_guard.as_ref() else {
                 // Without the theme pack there is nothing to paint; keep the desktop black.
@@ -619,7 +680,7 @@ impl Renderer {
                         return Ok(None);
                     }
                     if self.frames < 2 {
-                        self.draw(scene)?;
+                        self.draw(scene, true)?;
                     }
                 }
                 Wallpaper::Image { .. } => return Ok(None),
@@ -733,9 +794,9 @@ mod tests {
         themes::{
             fishing_island::{
                 data::FISH,
-                game::{Board, Game, Now},
+                game::{Board, Game, Hit, Job, Now, Phase},
                 save::Progress,
-                view,
+                terrain as land, view,
             },
             weather::{Kind, Weather},
         },
@@ -865,6 +926,106 @@ mod tests {
                     std::fs::write(folder.join(format!("{name}-{language:?}.bgra")), pixels)
                         .unwrap();
                 }
+            }
+        }
+        unsafe { DestroyWindow(hwnd) };
+    }
+
+    /// Same variables. Waves at the pier, what clicks do by day, and the user's own work at night.
+    #[test]
+    #[ignore = "needs a GPU and the built theme pack; writes pictures for a person to look at"]
+    fn draw_what_the_user_does_on_the_island() {
+        let pack = Pack::decode(&std::fs::read(std::env::var("PUWDESK_PACK").unwrap()).unwrap());
+        let folder = std::path::PathBuf::from(std::env::var("PUWDESK_SHOTS").unwrap());
+        let hwnd = hidden_window();
+        let size = [1920, 1080];
+        let mut renderer =
+            unsafe { Renderer::new(hwnd as isize, size[0], size[1], None, true) }.unwrap();
+        let gpu = renderer.gpu.clone();
+        let art = IslandGpu::create(&gpu.device, &pack.unwrap()).unwrap();
+        let mut shoot = |game: &Game, name: &str| {
+            art.draw(
+                &gpu.device,
+                &gpu.context,
+                &renderer.swapchain,
+                &gpu.raster,
+                &mut renderer.island,
+                size,
+                game.language,
+                |measure| view::draw(game, size, measure),
+            )
+            .unwrap();
+            let (_, _, pixels) = renderer.read_back().unwrap();
+            std::fs::write(folder.join(format!("own-{name}.bgra")), pixels).unwrap();
+        };
+        // Clicks on the dog's bowl, a bed, the sea and the lawn.
+        let dog_bowl = land::lift(land::house_at(-58., land::HOUSE.d / 2. + 46.), 0.);
+        let clicks = [
+            ("bowls", dog_bowl),
+            ("bed", [1644., 860.]),
+            ("sea", [560., 640.]),
+            ("lawn", [1330., 640.]),
+        ];
+        for (time, hour) in [("day", 10.), ("night", 22.5)] {
+            let now = Now { unix: 0., hour };
+            let start = || {
+                let mut game = Game::new(Progress::default(), now, 5);
+                game.sky = Sky::Clear;
+                for _ in 0..90 {
+                    game.update(1. / 30., now);
+                }
+                game
+            };
+            let mut game = start();
+            for i in 0..8 {
+                shoot(&game, &format!("{time}-waves{i}"));
+                for _ in 0..12 {
+                    game.update(1. / 30., now);
+                }
+            }
+            for (name, at) in clicks {
+                let mut game = start();
+                if name == "bowls" {
+                    assert!(matches!(game.hit(at), Hit::Job(Job::Animals(_))), "{at:?}");
+                }
+                game.press(at);
+                if name == "sea" && time == "night" {
+                    // Advance until the fish bites, pull it in, then capture the pull and catch card.
+                    for _ in 0..30 * 40 {
+                        if game.line.on && game.line.phase == Phase::Bite {
+                            break;
+                        }
+                        game.update(1. / 30., now);
+                    }
+                    assert!(game.line.on && game.line.phase == Phase::Bite);
+                    shoot(&game, &format!("{time}-{name}-bite"));
+                    game.press(at);
+                    for shot in 0..10 {
+                        for _ in 0..10 {
+                            game.update(1. / 30., now);
+                        }
+                        shoot(&game, &format!("{time}-{name}{shot:02}"));
+                    }
+                    continue;
+                }
+                for shot in 0..12 {
+                    for _ in 0..if shot == 0 { 8 } else { 36 } {
+                        game.update(1. / 30., now);
+                    }
+                    if name == "sea" && game.line.on && game.line.phase == Phase::Bite {
+                        game.press(at);
+                    }
+                    shoot(&game, &format!("{time}-{name}{shot:02}"));
+                }
+            }
+            let mut game = start();
+            let hen = game.yard.herd[1].body.at;
+            game.press([hen[0], hen[1] - 50.]);
+            for shot in 0..12 {
+                for _ in 0..30 {
+                    game.update(1. / 30., now);
+                }
+                shoot(&game, &format!("{time}-hens{shot:02}"));
             }
         }
         unsafe { DestroyWindow(hwnd) };

@@ -545,6 +545,12 @@ impl Pen {
                     ctx.FillEllipse(&oval(*middle, *radius), self.paint(color));
                     ctx.SetTransform(&whole);
                 }
+                Ink::Ring {
+                    at: middle,
+                    radius,
+                    width,
+                    color,
+                } => ctx.DrawEllipse(&oval(*middle, *radius), self.paint(color), *width, None),
                 Ink::Ball {
                     at: middle,
                     radius,

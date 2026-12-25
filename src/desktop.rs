@@ -579,6 +579,8 @@ pub fn diagnose() -> Result<(), String> {
 struct Wall {
     renderer: Option<Renderer>,
     still: Option<StillBitmap>,
+    /// The theme `still` was taken from when the wallpaper last paused.
+    still_of: Option<ThemeId>,
     shown_image: Option<(PathBuf, PictureFit, u32, u32)>,
     hwnd: HWND,
     rect: RECT,
@@ -825,6 +827,7 @@ fn create_walls(
             let wall = Wall {
                 renderer: None,
                 still: None,
+                still_of: None,
                 shown_image: None,
                 hwnd,
                 rect: r,
@@ -1189,6 +1192,7 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                                     let bmp = StillBitmap::from_bgra(w, h, &pixels)?;
                                     drop(pixels);
                                     wall.set_still(Some(bmp));
+                                    wall.still_of = None;
                                     wall.shown_image = desired;
                                     cleared = true;
                                 }
@@ -1217,6 +1221,7 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                             && let Ok(bmp) = StillBitmap::from_bgra(w, h, &pixels)
                         {
                             wall.set_still(Some(bmp));
+                            wall.still_of = theme;
                         }
                     }
                     for wall in &mut walls {
@@ -1364,7 +1369,8 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                     }
                     let renderer = wall.renderer.as_mut().unwrap();
                     let before = renderer.frames;
-                    if let Err(error) = renderer.draw(&wall.scene) {
+                    let resumes = wall.still.is_some() && wall.still_of == theme;
+                    if let Err(error) = renderer.draw(&wall.scene, resumes) {
                         if current_settings.wallpaper.file().is_some() {
                             file_error = Some(error.to_string());
                             break;

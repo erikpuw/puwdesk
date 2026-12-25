@@ -6,14 +6,15 @@ use super::{
     data::{FISH, GOODS, Rarity, SAILFISH},
     frame,
     game::{
-        Act, BitKind, Board, FIGHT, FULL_TREE, Game, LANDED, LEAP, PUFF_LIFE, Phase, RINGS,
+        Act, BitKind, Board, CLICK, FIGHT, FULL_TREE, Game, LANDED, LEAP, PUFF_LIFE, Phase, RINGS,
         TAG_LIFE,
     },
     terrain::{
         self as land, BAMBOO, BEDS, BUCKET, FENCE_Y, FRUIT_SPOTS, H, HOUSE, KY, KZ, LAMP_OUT,
-        LAMP_UP, LAND_RECT, PALMS, PIER, POND, Point, SHORE_RECT, TREES, W, lerp, smooth,
+        LAMP_UP, LAND_RECT, PALMS, PIER, POND, Point, SHORE_RECT, SWELL, SWELL_LENGTH, TREES, W,
+        lerp, smooth,
     },
-    yard::Bird,
+    yard::{Bird, GRAIN, bowls},
 };
 use crate::{i18n::Words, themes::random_unit};
 use std::f32::consts::{FRAC_PI_4, PI};
@@ -45,7 +46,10 @@ pub struct Uniform {
     /// How the path behind each duck bends, and how hard it rocks.
     wakes: [[f32; 4]; 3],
     fish_color: [f32; 4],
+    /// Foot of each post, how hard waves strike it, and the part of a wave gone by since the last.
     piles: [[f32; 4]; 12],
+    /// The way of the swell, waves per unit of length, and waves so far.
+    swell: [f32; 4],
     land: [f32; 4],
     shore: [f32; 4],
     lamp_at: [f32; 4],
@@ -100,6 +104,13 @@ pub enum Ink {
         at: Point,
         radius: Point,
         turn: f32,
+        color: Color,
+    },
+    /// The line of an oval.
+    Ring {
+        at: Point,
+        radius: Point,
+        width: f32,
         color: Color,
     },
     /// A ball lit from the left top, of which only the part inside `clip` shows.
@@ -276,6 +287,7 @@ enum Thing {
     Reed(usize),
     Bamboo(usize),
     Animal(usize),
+    Bowl(usize),
     Crab(usize),
     Duck(usize),
     Bucket,
@@ -363,7 +375,13 @@ pub fn draw(game: &Game, size: [u32; 2], measure: &mut dyn FnMut(&str, Font) -> 
             [0.60, 0.30, 0.05, 0.],
             [0.74, 0.20, 0.11, 0.],
         ][game.progress.pond.kind],
-        piles: land::piles().map(|[x, y]| [x, y, 0., 0.]),
+        piles: strikes(game),
+        swell: [
+            SWELL[0],
+            SWELL[1],
+            1. / SWELL_LENGTH,
+            land::swell(game.time, [0.; 2]),
+        ],
         land: LAND_RECT,
         shore: SHORE_RECT,
         lamp_at: [
@@ -423,6 +441,21 @@ pub fn draw(game: &Game, size: [u32; 2], measure: &mut dyn FnMut(&str, Font) -> 
         scale,
         corner,
     }
+}
+
+/// Where a fish hangs that nobody holds: above the bucket on the pier.
+fn over_bucket() -> Point {
+    land::lift(BUCKET, 88.)
+}
+/// The posts of the pier for the shader. No two waves strike with the same force.
+fn strikes(game: &Game) -> [[f32; 4]; 12] {
+    let mut out = [[0.; 4]; 12];
+    for (i, (slot, [x, y])) in out.iter_mut().zip(land::piles()).enumerate() {
+        let waves = land::swell(game.time, [x, y]);
+        let uneven = 0.8 + 0.2 * (waves.floor() * 2.4 + i as f32 * 1.7).sin();
+        *slot = [x, y, land::PILE_DEPTHS[i] * uneven, waves.rem_euclid(1.)];
+    }
+    out
 }
 
 impl Painter<'_> {
@@ -510,6 +543,7 @@ impl Painter<'_> {
         self.lightning();
         self.line(&pose, hand);
         self.drops();
+        self.marks();
         self.words(measure);
         game.board.map(|board| self.board(board))
     }
@@ -570,7 +604,9 @@ impl Painter<'_> {
         let since = man.since;
         still(match man.act {
             Some(Act::Enter | Act::Leave) if (0.5..1.45).contains(&since) => return walk(),
-            Some(Act::Stock | Act::Feed) => format!("feed_{}", cycle(since * 8., 6)),
+            Some(Act::Stock | Act::Feed | Act::Serve(_)) => {
+                format!("feed_{}", cycle(since * 8., 6))
+            }
             Some(Act::Net) => format!("net_{}", ((since / 2.2 * 6.) as usize).min(5)),
             Some(Act::Sow(_) | Act::Pick(_) | Act::PlantTree(_)) => {
                 format!("plant_{}", cycle(since * 6., 4))
@@ -612,6 +648,16 @@ impl Painter<'_> {
             "boardShadow_crop",
         ] {
             self.put(name, FIXED);
+            if name == "pier" {
+                self.spray();
+            }
+        }
+        for part in 0..3 {
+            let alpha = (game.yard.grain * 3. - part as f32).clamp(0., 1.);
+            if alpha > 0. {
+                let name = format!("grain{part}");
+                self.put_with(&name, land::foot(GRAIN), Put { alpha, ..PUT });
+            }
         }
         for (i, tree) in TREES.iter().enumerate() {
             let name = game.tree_picture(i).replace("tree", "treeShadow");
@@ -646,6 +692,23 @@ impl Painter<'_> {
         if !game.man.inside {
             let at = land::lift(game.man.at, 0.);
             self.put(&format!("actShadow_{}", pose.name), at);
+        }
+    }
+
+    /// White water that climbs the front posts of the pier when a wave strikes.
+    fn spray(&mut self) {
+        let calm = self.game.reduced_motion;
+        for [x, y, force, gone] in strikes(self.game).into_iter().skip(1).step_by(2) {
+            let burst = smooth(0., 0.05, gone) * (1. - smooth(0.05, 0.34, gone)) * force;
+            if calm || burst < 0.02 {
+                continue;
+            }
+            let color = self.dim(0xe9fbff, burst * 0.8);
+            for (dx, up, wide, tall) in [(-7., 5., 11., 13.), (-2., 2., 17., 8.), (6., 1., 11., 6.)]
+            {
+                let k = 0.6 + burst * 0.6;
+                self.streak([x + dx, y - up * k], [0., tall * k], [wide * k, 0.], color);
+            }
         }
     }
 
@@ -699,6 +762,10 @@ impl Painter<'_> {
                 row(b)
             };
             (y, Thing::Animal(i))
+        }));
+        things.extend(bowls().into_iter().enumerate().map(|(i, [_, y])| {
+            // On the boards of the porch, in front of the house and of who eats from it.
+            (y.max(house + 2.), Thing::Bowl(i))
         }));
         things.extend(
             (game.crabs.all.iter().enumerate()).map(|(i, c)| (c.body.at[1], Thing::Crab(i))),
@@ -771,6 +838,15 @@ impl Painter<'_> {
                         self.put(&shadow, at); // The boards would hide it below.
                     }
                     self.put(&name, at);
+                }
+                Thing::Bowl(i) => {
+                    let at = land::lift(bowls()[i], 0.);
+                    self.put(&format!("bowlShadow{i}"), at);
+                    self.put(&format!("bowl{i}_0"), at);
+                    let alpha = (yard.food[i] * 4.).min(1.);
+                    if alpha > 0. {
+                        self.put_with(&format!("bowl{i}_1"), at, Put { alpha, ..PUT });
+                    }
                 }
                 Thing::Crab(i) => {
                     let crab = &game.crabs.all[i];
@@ -909,11 +985,23 @@ impl Painter<'_> {
             self.put_with(&name, bit.at, put);
         }
         let line = &game.line;
+        let name = format!("fish{}", line.fish);
+        let grow = fish_length(line.size) / 130.;
+        if game.is_alone() && line.phase == Phase::Show {
+            // With nobody to hold it up, it hangs over the bucket and then drops in.
+            let [x, y] = over_bucket();
+            let put = Put {
+                grow: [grow; 2],
+                turn: -PI / 2. + (game.time * 9.).sin() * 0.12,
+                alpha: 1. - smooth(2.7, 3., line.since),
+                pivot: [59., 0.],
+                ..PUT
+            };
+            return self.put_with(&name, [x, y + smooth(2.3, 3., line.since) * 40.], put);
+        }
         if !line.on || line.phase != Phase::Reel {
             return;
         }
-        let name = format!("fish{}", line.fish);
-        let grow = fish_length(line.size) / 130.;
         let put = if line.since > FIGHT {
             Put {
                 grow: [grow; 2],
@@ -1153,10 +1241,15 @@ impl Painter<'_> {
             Phase::Reel => {
                 let q = smooth(FIGHT, LANDED, line.since);
                 let man = land::lift(game.man.at, 0.);
+                let to = if game.is_alone() {
+                    over_bucket()
+                } else {
+                    [man[0] - 34., man[1] - 62.]
+                };
                 let jump = (line.leap / LEAP).min(1.);
                 [
-                    lerp(x, man[0] - 34., q),
-                    lerp(y, man[1] - 62., q) - (q * PI).sin() * 96. - (jump * PI).sin() * 34.,
+                    lerp(x, to[0], q),
+                    lerp(y, to[1], q) - (q * PI).sin() * 96. - (jump * PI).sin() * 34.,
                 ]
             }
             Phase::Wait | Phase::Show => [x, y + (game.time * 1.8).sin() * 1.6],
@@ -1167,7 +1260,7 @@ impl Painter<'_> {
         let [x, y] = PIER.end;
         let floor = y - PIER.top * KY;
         let Some(rod) = pose.rod else {
-            if line.on && line.phase == Phase::Show {
+            if line.on && line.phase == Phase::Show && !self.game.is_alone() {
                 // Laid on the pier while he holds up the fish.
                 self.rod([x + 192., floor - 8.], [-0.14, 0.], 112.);
             } else {
@@ -1176,7 +1269,17 @@ impl Painter<'_> {
             }
             return;
         };
-        let tip = self.rod(hand, rod, 118.);
+        let tip = if self.game.is_alone() {
+            // Leaning there it still nods with every pull.
+            let [angle, bend] = rod;
+            self.rod(
+                [x - 7., floor + 3.],
+                [0.62 + (angle - 0.5) * 0.4, bend],
+                108.,
+            )
+        } else {
+            self.rod(hand, rod, 118.)
+        };
         let [bx, by] = self.line_end(tip);
         let sag = match line.phase {
             Phase::Wait => 34.,
@@ -1250,6 +1353,51 @@ impl Painter<'_> {
         }
     }
 
+    /// Where the user clicked, and where the old man is going because of it.
+    fn marks(&mut self) {
+        let game = self.game;
+        let (gold, dark) = (0xffd84f, 0x3a2716);
+        let (at, age) = game.click;
+        if age < CLICK {
+            let q = age / CLICK;
+            for (width, color) in [(4.2, dark), (2.2, gold)] {
+                let strength = if color == dark { 0.35 } else { 1. };
+                self.ink.push(Ink::Ring {
+                    at,
+                    radius: [4. + q * 15.; 2],
+                    width,
+                    color: paint(color, (1. - q) * strength),
+                });
+            }
+        }
+        let Some(goal) = &game.goal else { return };
+        let [x, y] = land::lift(goal.at, 0.);
+        let glow = goal.glow.clamp(0., 1.) * smooth(0., 0.15, goal.age);
+        let beat = if game.reduced_motion {
+            0.5
+        } else {
+            (goal.age * 0.9).fract()
+        };
+        for (r, alpha) in [(13., 1.), (13. + beat * 17., 1. - beat)] {
+            for (width, color, strength) in [(5., dark, 0.35), (2.6, gold, 1.)] {
+                self.ink.push(Ink::Ring {
+                    at: [x, y],
+                    radius: [r, r * KZ],
+                    width,
+                    color: paint(color, glow * alpha * strength),
+                });
+            }
+        }
+        // An arrow that hops above the spot.
+        let tip = y - 16. - (beat * PI).sin() * 9.;
+        for (width, color, strength) in [(9., dark, 0.45), (5., gold, 1.)] {
+            let color = paint(color, glow * strength);
+            self.straight([x, tip - 26.], [x, tip], width, color);
+            self.straight([x - 10., tip - 11.], [x, tip], width, color);
+            self.straight([x + 10., tip - 11.], [x, tip], width, color);
+        }
+    }
+
     // ---------- Words ----------
 
     fn text(&mut self, text: impl Into<String>, at: Point, size: f32, weight: i32, color: Color) {
@@ -1284,7 +1432,12 @@ impl Painter<'_> {
             }
         }
         if game.line.on && game.line.phase == Phase::Bite {
-            let [x, y] = land::lift(game.man.at, 104.);
+            let [x, y] = if game.is_alone() {
+                let [x, y] = game.hook_at();
+                [x, y - 62.]
+            } else {
+                land::lift(game.man.at, 104.)
+            };
             let y = y + 24. + (game.time * 12.).sin() * 3.;
             self.ink.push(Ink::Paper {
                 rect: [x - 14., y - 19., x + 14., y + 17.],
@@ -1330,7 +1483,12 @@ impl Painter<'_> {
         let new = game
             .language
             .pick(["Mới", "New", "新", "신규", "新", "ใหม่"]);
-        let [x, y] = land::lift(game.man.at, 162.);
+        let [x, y] = if game.is_alone() {
+            let [x, y] = over_bucket();
+            [x, y - 48.]
+        } else {
+            land::lift(game.man.at, 162.)
+        };
         let opacity = smooth(0.1, 0.4, line.since);
         let font = Font {
             size: 21.,
