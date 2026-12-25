@@ -42,6 +42,8 @@ pub struct Progress {
     pub pond: Plot,
     /// Seconds since 1970 when the chickens, and the dog and the cat, were last fed.
     pub fed: [Option<u64>; 2],
+    /// Seconds since 1970 when the eggs of the chickens, and of the ducks, were last gathered.
+    pub gathered: [Option<u64>; 2],
     /// Seconds since 1970 when all of this was true.
     pub saved_at: Option<u64>,
 }
@@ -70,6 +72,7 @@ impl Default for Progress {
             ],
             pond: Plot::new(0, 2),
             fed: [None; 2],
+            gathered: [None; 2],
             saved_at: None,
         }
     }
@@ -139,7 +142,7 @@ mod tests {
         old.goods.truncate(8);
         old.goods[7] = 4;
         let new = old.checked().unwrap();
-        assert_eq!(new.goods[7..], [4, 0, 0, 0]);
+        assert_eq!(new.goods[7..], [4, 0, 0, 0, 0, 0]);
         let kinds: Vec<_> = new.trees.iter().map(|t| t.plot.kind).collect();
         assert_eq!(kinds, [0, 1, 2, 3, 4]);
         assert_eq!(
@@ -157,6 +160,7 @@ mod tests {
         progress.caught[3].add(17);
         progress.saved_at = Some(1);
         progress.fed = [None, Some(1)];
+        progress.gathered = [Some(2), None];
         progress.save(&file).unwrap();
         assert_eq!(Progress::load(&file), progress);
         fs::write(&file, b"{\"beds\":[]}").unwrap();

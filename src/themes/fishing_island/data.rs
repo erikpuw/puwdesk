@@ -274,7 +274,9 @@ pub const CROPS: usize = 5;
 pub const TREE_GOODS: [usize; 5] = [5, 6, 8, 9, 10];
 pub const TREE_KINDS: usize = TREE_GOODS.len();
 pub const COCONUT: usize = 7;
-pub const GOODS: [Words; 11] = [
+/// The eggs of the chickens and of the ducks.
+pub const EGGS: [usize; 2] = [11, 12];
+pub const GOODS: [Words; 13] = [
     ["cà rốt", "carrot", "胡萝卜", "당근", "にんじん", "แครอท"],
     ["cà chua", "tomato", "番茄", "토마토", "トマト", "มะเขือเทศ"],
     [
@@ -299,5 +301,14 @@ pub const GOODS: [Words; 11] = [
         "스타애플",
         "スターアップル",
         "สตาร์แอปเปิล",
+    ],
+    ["trứng gà", "chicken eggs", "鸡蛋", "달걀", "鶏の卵", "ไข่ไก่"],
+    [
+        "trứng vịt",
+        "duck eggs",
+        "鸭蛋",
+        "오리알",
+        "アヒルの卵",
+        "ไข่เป็ด",
     ],
 ];

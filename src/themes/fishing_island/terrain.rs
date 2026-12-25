@@ -103,6 +103,35 @@ pub const POND: Pond = Pond {
     water: 50.,
     deep: 34.,
 };
+/// A small house for birds; its door is in the middle of the front.
+pub struct Shed {
+    pub at: Point,
+    pub yaw: f32,
+    pub w: f32,
+    pub d: f32,
+}
+/// The chickens' house beside his own.
+pub const COOP: Shed = Shed {
+    at: [1856., 384.],
+    yaw: 0.5,
+    w: 76.,
+    d: 54.,
+};
+/// The ducks' house beside the pond.
+pub const DUCK_HOUSE: Shed = Shed {
+    at: [1750., 1000.],
+    yaw: 0.8,
+    w: 78.,
+    d: 54.,
+};
+/// Both of them, in the order of their eggs.
+pub const SHEDS: [&Shed; 2] = [&COOP, &DUCK_HOUSE];
+/// The plank the ducks walk on over the pond's stones: x, y and height, from the water to the grass.
+pub const PLANK: [[f32; 3]; 3] = [
+    [1618., 1010., 46.],
+    [1644., 1011., 66.],
+    [1676., 1013., 58.],
+];
 /// The small deck he stands on to feed the pond.
 pub struct Deck {
     pub x: f32,
@@ -354,7 +383,7 @@ pub fn pond_distance(x: f32, z: f32) -> f32 {
 }
 /// Game points of the reeds on the pond's rim.
 pub fn reeds() -> [Point; 3] {
-    [[-0.42, 0.98], [0.16, 0.97], [2.72, 0.98]].map(|[a, k]| {
+    [[-0.42, 0.98], [0.5, 0.97], [2.72, 0.98]].map(|[a, k]| {
         let [x, z] = pond_edge(a, k);
         [x, z * KZ]
     })
@@ -453,18 +482,53 @@ pub fn swell(time: f32, [x, y]: Point) -> f32 {
 pub static PILE_DEPTHS: LazyLock<[f32; 12]> =
     LazyLock::new(|| piles().map(|[x, y]| smooth(3., 26., -ground(x, y / KZ).height)));
 
-/// Along the front of the house, and out toward the yard, from its middle.
-pub fn house_local(x: f32, y: f32) -> Point {
-    let (s, c) = HOUSE.yaw.sin_cos();
-    let (dx, dz) = (x - HOUSE.at[0], (y - HOUSE.at[1]) / KZ);
+/// Along the front of a building, and out from it, from its middle.
+fn local(at: Point, yaw: f32, [x, y]: Point) -> Point {
+    let (s, c) = yaw.sin_cos();
+    let (dx, dz) = (x - at[0], (y - at[1]) / KZ);
     [dx * c + dz * s, -dx * s + dz * c]
 }
+fn placed(at: Point, yaw: f32, [u, v]: Point) -> Point {
+    let (s, c) = yaw.sin_cos();
+    [at[0] + u * c - v * s, at[1] + (u * s + v * c) * KZ]
+}
+pub fn house_local(x: f32, y: f32) -> Point {
+    local(HOUSE.at, HOUSE.yaw, [x, y])
+}
 pub fn house_at(u: f32, v: f32) -> Point {
-    let (s, c) = HOUSE.yaw.sin_cos();
-    [
-        HOUSE.at[0] + u * c - v * s,
-        HOUSE.at[1] + (u * s + v * c) * KZ,
-    ]
+    placed(HOUSE.at, HOUSE.yaw, [u, v])
+}
+impl Shed {
+    /// The point `out` in front of its door, or behind it when negative.
+    pub fn door(&self, out: f32) -> Point {
+        placed(self.at, self.yaw, [0., self.d / 2. + out])
+    }
+    /// Where he stands to gather the eggs, out of the birds' way.
+    pub fn beside_door(&self, side: f32) -> Point {
+        placed(self.at, self.yaw, [side, self.d / 2. + 26.])
+    }
+    /// How much is still to be seen of somebody at the point who goes in: 1 outside, 0 inside.
+    pub fn shows(&self, p: Point) -> f32 {
+        let [u, v] = local(self.at, self.yaw, p);
+        if u.abs() < self.w / 2. && v.abs() < self.d / 2. {
+            smooth(-14., -1., v - self.d / 2.)
+        } else {
+            1.
+        }
+    }
+    fn is_near(&self, p: Point) -> bool {
+        let [u, v] = local(self.at, self.yaw, p);
+        u.abs() < self.w / 2. + 14. && v.abs() < self.d / 2. + 14.
+    }
+}
+/// How high the plank is at the point, if it is on it.
+fn plank([x, y]: Point) -> Option<f32> {
+    PLANK.windows(2).find_map(|ends| {
+        let ([ax, ay, from], [bx, by, to]) = (ends[0], ends[1]);
+        let t = (x - ax) / (bx - ax);
+        let on = (0. ..=1.).contains(&t) && (y - lerp(ay, by, t)).abs() < 8.;
+        on.then(|| lerp(from, to, t))
+    })
 }
 /// Where he stands in front of his door.
 pub fn door() -> Point {
@@ -480,6 +544,9 @@ pub fn house_top(u: f32, v: f32, up: f32) -> Point {
 pub fn stand(x: f32, y: f32) -> f32 {
     if on_deck(x, y, 0.) {
         return DECK.top;
+    }
+    if let Some(height) = plank([x, y]) {
+        return height;
     }
     let [u, v, length] = pier_local(x, y);
     let height = ground(x, y / KZ).height;
@@ -549,7 +616,7 @@ pub fn is_free(x: f32, y: f32) -> bool {
     }
     !is_blocked(x, y)
 }
-/// Something stands on this ground point: a bed, a trunk, a rock, a board or the fence.
+/// Something stands on this ground point: a bed, a trunk, a rock, a board, a shed or the fence.
 pub fn is_blocked(x: f32, y: f32) -> bool {
     BEDS.iter()
         .any(|b| (x - b[0]).abs() < BED[0] + 13. && (y - b[1]).abs() < BED[1] + 12.)
@@ -560,6 +627,7 @@ pub fn is_blocked(x: f32, y: f32) -> bool {
             .iter()
             .any(|[rx, ry, r]| near(x, y, [*rx, *ry], r + 11., (r + 11.) * KZ))
         || near(x, y, FISH_BOARD, 50., 15.)
+        || [COOP, DUCK_HOUSE].iter().any(|shed| shed.is_near([x, y]))
         || near(x, y, [CROP_BOARD[0], CROP_BOARD[1] + 8.], 50., 24.)
         || (x > FENCE_X - 12. && (y - FENCE_Y).abs() < 11.)
 }

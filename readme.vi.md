@@ -73,7 +73,7 @@ Nhạc nền và Âm thanh cũng nằm ở đó, mặc định tắt. Âm thanh 
 
 Ban ngày khi bật "Ông lão tự làm việc" ở mục Theme, ông tự lo việc trên đảo: hái rồi gieo lại luống rau, rung cây lấy quả chín, tưới nước cho luống rau và cây đang lớn khi trời không mưa, cho gà chó mèo ăn và chăm ao cá. Xong việc ông ra cầu câu từng đợt rồi biết nghỉ, đi dạo quanh sân hay về nhà uống trà chứ không ngồi câu mãi. Bấm vào cầu câu, luống rau, cây ăn quả hay ao cá thì ông làm việc đó trước. Khi tắt "Ông lão tự làm việc", ông về nhà nghỉ hẳn; bạn tự bấm vào các chỗ trên đảo để chăm cây, hái trái, cho thú ăn hoặc câu cá ngay mà không cần ông ra ngoài. Hai sạp nhỏ gần bãi cát mở bảng cá và bảng rau củ quả, puwdesk nhớ những gì ông đã câu và hái được.
 
-Trên đảo có năm loại cây ăn quả: xoài, cam, mận, bưởi và vú sữa. Sau nhà có mấy bụi tre, gà kiếm ăn trên bãi cỏ, vịt bơi trong ao. Đêm xuống hay lúc có bão thì gà vịt nằm nghỉ.
+Trên đảo có năm loại cây ăn quả: xoài, cam, mận, bưởi và vú sữa. Sau nhà có mấy bụi tre, gà kiếm ăn trên bãi cỏ, vịt bơi trong ao. Chuồng gà nằm cạnh nhà, chuồng vịt nằm cạnh ao. Trời tối hay đổ mưa thì gà vịt vào chuồng, sáng ra hoặc tạnh mưa mới ra lại. Sáng nào hai chuồng cũng có trứng, bạn bấm vào chuồng để thu hoặc để ông lão đi thu.
 
 Quanh sân có một con chó và một con mèo đi dạo. Bấm vào gà, chó, mèo hay chén ăn là bạn cho chúng ăn được. Chúng ăn ngày hai bữa, sáng và chiều. Vừa ăn no mà bấm nữa chúng cũng không ăn thêm. Trời tối hay đổ mưa thì chúng chạy về hiên nhà núp, sáng và tạnh mới ra. Cua từ biển bò lên bãi cát một lúc rồi lại xuống nước. Ông lão đi ngang thì gà, chó, mèo tự né sang bên.
 

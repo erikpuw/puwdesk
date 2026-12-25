@@ -3,7 +3,7 @@
 
 use super::{
     atlas,
-    data::{FISH, GOODS, Rarity, SAILFISH},
+    data::{EGGS, FISH, GOODS, Rarity, SAILFISH},
     frame,
     game::{
         Act, BitKind, Board, CLICK, FIGHT, FULL_TREE, Game, LANDED, LEAP, PUFF_LIFE, Phase, RINGS,
@@ -11,8 +11,8 @@ use super::{
     },
     terrain::{
         self as land, BAMBOO, BEDS, BUCKET, FENCE_Y, FRUIT_SPOTS, H, HOUSE, KY, KZ, LAMP_OUT,
-        LAMP_UP, LAND_RECT, PALMS, PIER, POND, Point, SHORE_RECT, SWELL, SWELL_LENGTH, TREES, W,
-        lerp, smooth,
+        LAMP_UP, LAND_RECT, PALMS, PIER, POND, Point, SHEDS, SHORE_RECT, SWELL, SWELL_LENGTH,
+        TREES, W, lerp, smooth,
     },
     yard::{Bird, GRAIN, bowls},
 };
@@ -283,6 +283,8 @@ enum Thing {
     Palm(usize),
     Crop(usize),
     Fence,
+    /// The house of the chickens or of the ducks.
+    Shed(usize),
     Board(Board),
     Reed(usize),
     Bamboo(usize),
@@ -402,6 +404,8 @@ pub fn draw(game: &Game, size: [u32; 2], measure: &mut dyn FnMut(&str, Font) -> 
     }
     for (i, duck) in game.yard.ducks.iter().enumerate() {
         let ([x, y], speed) = (land::pool(duck.body.at), duck.body.speed);
+        // On land it leaves the water alone.
+        let x = if duck.is_afloat() { x } else { -9999. };
         uniform.ducks[i] = [x, y, duck.body.heading, speed];
         let bend = (duck.turning / speed.max(4.)).clamp(-0.03, 0.03);
         uniform.wakes[i] = [bend, duck.heave.abs().min(1.5), 0., 0.];
@@ -608,7 +612,7 @@ impl Painter<'_> {
                 format!("feed_{}", cycle(since * 8., 6))
             }
             Some(Act::Net) => format!("net_{}", ((since / 2.2 * 6.) as usize).min(5)),
-            Some(Act::Sow(_) | Act::Pick(_) | Act::PlantTree(_)) => {
+            Some(Act::Sow(_) | Act::Pick(_) | Act::PlantTree(_) | Act::Gather(_)) => {
                 format!("plant_{}", cycle(since * 6., 4))
             }
             Some(Act::Water(_) | Act::WaterTree(_)) => format!("water_{}", cycle(since * 4., 4)),
@@ -644,6 +648,10 @@ impl Painter<'_> {
             "palmShadow0",
             "palmShadow1",
             "fenceShadow",
+            "coopShadow",
+            "duckHouseShadow",
+            "plankShadow",
+            "plank",
             "boardShadow_fish",
             "boardShadow_crop",
         ] {
@@ -667,7 +675,14 @@ impl Painter<'_> {
             self.put(&format!("bambooShadow{i}"), land::foot(*at));
         }
         for animal in game.yard.herd.iter().filter(|a| !a.on_porch()) {
-            self.put(&animal.names()[1], land::foot(animal.body.at));
+            let alpha = animal.shows();
+            let at = land::foot(animal.body.at);
+            self.put_with(&animal.names()[1], at, Put { alpha, ..PUT });
+        }
+        for duck in game.yard.ducks.iter().filter(|duck| !duck.is_afloat()) {
+            let alpha = duck.shows();
+            let at = land::lift(duck.body.at, 0.);
+            self.put_with("duckShadow", at, Put { alpha, ..PUT });
         }
         for crab in &game.crabs.all {
             let alpha = crab.visible();
@@ -718,6 +733,8 @@ impl Painter<'_> {
         let mut things = vec![
             (house, Thing::House),
             (FENCE_Y, Thing::Fence),
+            (SHEDS[0].at[1], Thing::Shed(0)),
+            (SHEDS[1].at[1], Thing::Shed(1)),
             (BUCKET[1], Thing::Bucket),
             (PIER.lantern[1], Thing::Lantern),
         ];
@@ -756,7 +773,9 @@ impl Painter<'_> {
         let row = |bird: &Bird| bird.body.at[1];
         let yard = &game.yard;
         things.extend((yard.herd.iter().enumerate()).map(|(i, b)| {
-            let y = if b.on_porch() {
+            let y = if b.is_eating() {
+                bowls()[b.kind - 2][1].max(house + 2.) + 0.5 // Its head hangs over the bowl.
+            } else if b.on_porch() {
                 row(b).max(house + 1.)
             } else {
                 row(b)
@@ -820,6 +839,13 @@ impl Painter<'_> {
                     self.put_with(&name, land::foot(BEDS[i]), put);
                 }
                 Thing::Fence => self.put("fence", [0.; 2]),
+                Thing::Shed(i) => {
+                    let [name, eggs] = [["coop", "coopEggs"], ["duckHouse", "duckHouseEggs"]][i];
+                    self.put(name, [0.; 2]);
+                    if game.has_eggs(i) {
+                        self.put(eggs, [0.; 2]);
+                    }
+                }
                 Thing::Board(board) => self.put(board.picture(), land::foot(board.at())),
                 Thing::Reed(i) => {
                     let lean = self.wind(i + 9) * 2.4;
@@ -837,7 +863,8 @@ impl Painter<'_> {
                     if animal.on_porch() {
                         self.put(&shadow, at); // The boards would hide it below.
                     }
-                    self.put(&name, at);
+                    let alpha = animal.shows();
+                    self.put_with(&name, at, Put { alpha, ..PUT });
                 }
                 Thing::Bowl(i) => {
                     let at = land::lift(bowls()[i], 0.);
@@ -857,12 +884,17 @@ impl Painter<'_> {
                 Thing::Duck(i) => {
                     let duck = &yard.ducks[i];
                     let [side, pose] = duck.picture();
+                    let name = format!("duck{}{side}_{pose}", duck.kind);
+                    if !duck.is_afloat() {
+                        let (at, alpha) = (land::lift(duck.body.at, 0.), duck.shows());
+                        self.put_with(&name, at, Put { alpha, ..PUT });
+                        continue;
+                    }
                     let [x, y] = land::pool(duck.body.at);
                     // It rides the pond's small waves and rocks with its strokes.
                     let clock = self.sway * 1.9 + i as f32 * 2.;
                     let bob = (clock + x * 0.05).sin() * 0.8 - duck.heave;
                     let turn = (clock * 0.8 + 1.).sin() * 0.035 + duck.turning * 0.05;
-                    let name = format!("duck{}{side}_{pose}", duck.kind);
                     let mirrored = Put {
                         grow: [1., -0.55],
                         lean: (self.sway * 2.6 + i as f32).sin() * 0.10,
@@ -974,6 +1006,7 @@ impl Painter<'_> {
             let name = match bit.kind {
                 BitKind::Fruit(kind) => format!("fruit{kind}"),
                 BitKind::Coconut => "nut".into(),
+                BitKind::Egg(i) => format!("good{}", EGGS[i]),
                 BitKind::Crop(kind) => format!("item{kind}"),
                 BitKind::Catch(fish) => format!("fish{fish}"),
                 BitKind::Drop | BitKind::Pellet | BitKind::Leaf => continue,
@@ -1575,16 +1608,16 @@ impl Painter<'_> {
                     note: if *count > 0 {
                         format!(
                             "{} ×{count}",
-                            tell(["Đã hái", "Picked", "已采", "수확", "収穫", "เก็บแล้ว"])
+                            tell(["Đã thu", "Gathered", "已收", "수확", "収穫", "เก็บแล้ว"])
                         )
                     } else {
                         tell([
-                            "Chưa hái",
+                            "Chưa có",
                             "None yet",
-                            "还没采",
+                            "还没有",
                             "아직 없음",
                             "まだなし",
-                            "ยังไม่ได้เก็บ",
+                            "ยังไม่มี",
                         ])
                         .into()
                     },
@@ -1592,7 +1625,7 @@ impl Painter<'_> {
                 })
                 .collect()
         };
-        let columns = if fish { 6 } else { 4 };
+        let columns = if fish { 6 } else { 5 };
         let (cell, row) = (112., 132.);
         let width = columns as f32 * cell + 28.;
         let height = 68. + row * items.len().div_ceil(columns) as f32;
@@ -1760,8 +1793,8 @@ mod tests {
                 add(&format!("{pet}{side}_"), 7);
             }
             for kind in 0..2 {
-                add(&format!("hen{kind}{side}_"), 5);
-                add(&format!("duck{kind}{side}_"), 4);
+                add(&format!("hen{kind}{side}_"), 4);
+                add(&format!("duck{kind}{side}_"), 5);
             }
         }
         for (stem, count) in [
@@ -1802,6 +1835,10 @@ mod tests {
             }
         }
         names.extend((1..=4).map(|i| format!("door{i}")));
+        for name in ["coop", "duckHouse"] {
+            names.extend(["", "Shadow", "Eggs"].map(|part| format!("{name}{part}")));
+        }
+        names.extend(["plank", "plankShadow", "duckShadow"].map(String::from));
         let missing: Vec<_> = names
             .iter()
             .filter(|n| atlas::sprite(n).is_none())

@@ -959,7 +959,7 @@ mod tests {
             std::fs::write(folder.join(format!("own-{name}.bgra")), pixels).unwrap();
         };
         // Clicks on the dog's bowl, a bed, the sea and the lawn.
-        let dog_bowl = land::lift(land::house_at(-58., land::HOUSE.d / 2. + 46.), 0.);
+        let dog_bowl = land::lift(land::house_at(-60., land::HOUSE.d / 2. + 45.), 0.);
         let clicks = [
             ("bowls", dog_bowl),
             ("bed", [1644., 860.]),

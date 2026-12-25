@@ -1,10 +1,11 @@
 //! The chickens, the dog and the cat on the lawn and the ducks on the pond. They live their own
-//! life: they only come when food is put out, and nothing about them is saved.
+//! life: they only come when food is put out, and nothing about them is saved. In the dark and in
+//! the rain all of them go home.
 
 use super::{
     game::{Swimmer, angle},
     route::Walk,
-    terrain::{self as land, DECK, HOUSE, KZ, POND, Point},
+    terrain::{self as land, COOP, DECK, DUCK_HOUSE, HOUSE, KZ, PLANK, POND, Point},
 };
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 
@@ -16,7 +17,12 @@ const STAND: usize = 0;
 const SWIM: usize = 0;
 const BOW: usize = 1;
 const DABBLE: usize = 2;
-const SLEEP: usize = 3;
+/// The first of the two pictures of a duck that walks.
+const WADDLE: usize = 3;
+
+/// Poses of the dog and the cat; after them come two of eating.
+const SIT: usize = 5;
+const ASLEEP: usize = 6;
 
 /// Seconds of one dip of the bill: down, under water, up again, and a look around.
 const DIP: [f32; 4] = [0.16, 0.8, 0.16, 0.38];
@@ -51,13 +57,12 @@ struct Habit {
     stride: f32,
     /// What it does when it stops: the chickens peck, the others sit down.
     busy: usize,
-    asleep: usize,
     /// Seconds it stays in one place.
     stay: [f32; 2],
     /// How much room it takes.
     size: f32,
     /// The way from the door step to its place under the eaves, along the front of the house and
-    /// out from the wall.
+    /// out from the wall. The chickens have a house of their own.
     nook: &'static [Point],
     /// How far in front of that place its bowl stands.
     bowl: f32,
@@ -69,7 +74,6 @@ const HEN: Habit = Habit {
     steps: 2,
     stride: 7.,
     busy: 3,
-    asleep: 4,
     stay: [1.2, 3.8],
     size: 15.,
     nook: &[],
@@ -88,11 +92,10 @@ const HABITS: [Habit; 4] = [
         pace: 46.,
         steps: 4,
         stride: 6.5,
-        busy: 5,
-        asleep: 6,
+        busy: SIT,
         stay: [3., 9.],
         size: 24.,
-        nook: &[[-30., 44.], [-58., 17.]],
+        nook: &[[-30., 44.], [-52., 17.]],
         bowl: 29.,
     },
     Habit {
@@ -101,12 +104,11 @@ const HABITS: [Habit; 4] = [
         pace: 34.,
         steps: 4,
         stride: 4.6,
-        busy: 5,
-        asleep: 6,
+        busy: SIT,
         stay: [4., 12.],
         size: 17.,
         nook: &[[8., 38.], [24., 18.]],
-        bowl: 26.,
+        bowl: 21.,
     },
 ];
 /// The foot of the door steps, along the house and out from its front wall.
@@ -115,17 +117,49 @@ const STEPS: Point = [-10., 84.];
 fn by_house([u, v]: Point) -> Point {
     land::house_at(u, HOUSE.d / 2. + v)
 }
+/// Out of the ducks' way to their house: where they leave the water.
+const LANDING: Point = [1596., 1011.];
+/// The way home of an animal, from the first place anybody can walk or swim to.
+fn way_home(kind: usize) -> Vec<Point> {
+    let nook = HABITS[kind].nook;
+    if nook.is_empty() {
+        vec![COOP.door(24.), COOP.door(-16.)]
+    } else {
+        [STEPS].iter().chain(nook).map(|p| by_house(*p)).collect()
+    }
+}
+fn ducks_way_home() -> Vec<Point> {
+    let plank = PLANK.map(|[x, y, _]| [x, y]);
+    let house = [DUCK_HOUSE.door(20.), DUCK_HOUSE.door(-16.)];
+    [LANDING].into_iter().chain(plank).chain(house).collect()
+}
+/// Round the little deck to where the ducks leave the water.
+fn to_landing([x, y]: Point) -> Vec<Point> {
+    let mut path = Vec::new();
+    if x < DECK.x + 40. && y < DECK.y1 + 30. {
+        if x < DECK.x {
+            path.push([DECK.x - 62., DECK.y1 + 30.]);
+        }
+        path.push([DECK.x + 10., DECK.y1 + 34.]);
+    }
+    path.push(LANDING);
+    path
+}
 
+/// How the dog and the cat look out from under the eaves: one of the eight directions they are
+/// drawn in, so that their heads end up right over their bowls.
+const LOOKOUT: f32 = FRAC_PI_2 + FRAC_PI_4;
 /// Where the bowls of the dog and of the cat stand, under the eaves.
 pub fn bowls() -> [Point; 2] {
     [2, 3].map(|kind: usize| {
         let habit: &Habit = &HABITS[kind];
-        let [u, v] = habit.nook[habit.nook.len() - 1];
-        by_house([u, v + habit.bowl])
+        let [x, y] = by_house(habit.nook[habit.nook.len() - 1]);
+        let (sin, cos) = LOOKOUT.sin_cos();
+        [x + cos * habit.bowl, y + sin * habit.bowl * KZ]
     })
 }
 
-/// On its way to its place under the eaves, there, or on the way back to the lawn.
+/// On its way to its place under the eaves or to its house, there, or on the way back.
 #[derive(Clone, Copy, PartialEq)]
 enum Shelter {
     Out,
@@ -143,6 +177,8 @@ pub struct Bird {
     shelter: Shelter,
     /// The corners left on the way to its food, or to or from its shelter.
     path: Vec<Point>,
+    /// Seconds it lets the others go first when they leave their house.
+    turn: f32,
     pose: usize,
     /// Length of its way so far.
     way: f32,
@@ -167,6 +203,7 @@ impl Bird {
             busy: false,
             shelter: Shelter::Out,
             path: Vec::new(),
+            turn: 0.,
             pose: STAND,
             way: 0.,
             turning: 0.,
@@ -189,11 +226,14 @@ impl Bird {
         let shadow = if habit.nook.is_empty() {
             format!("henShadow{}", self.kind)
         } else {
-            let low = pose == habit.busy || pose == habit.asleep;
+            let low = pose == SIT || pose == ASLEEP;
             let pose = if low { pose } else { STAND };
             format!("{}Shadow{side}_{pose}", habit.name)
         };
         [format!("{}{side}_{pose}", habit.name), shadow]
+    }
+    pub fn is_eating(&self) -> bool {
+        self.pose > ASLEEP
     }
     pub fn on_porch(&self) -> bool {
         let [x, y] = self.body.at;
@@ -206,6 +246,14 @@ impl Bird {
         self.body.swim(dt, eager, pace, KZ);
         self.way += pace * dt;
         self.pose = 1 + (self.way / habit.stride) as usize % habit.steps;
+    }
+    /// How much of it is to be seen: a chicken or a duck in its house is not.
+    pub fn shows(&self) -> f32 {
+        COOP.shows(self.body.at).min(DUCK_HOUSE.shows(self.body.at))
+    }
+    /// Whether a duck swims, and does not walk.
+    pub fn is_afloat(&self) -> bool {
+        self.pose < WADDLE
     }
     /// Goes on towards the next corner of its path.
     fn follow(&mut self, dt: f32, pace: f32) {
@@ -220,7 +268,6 @@ impl Bird {
             let step = pace * dt / left;
             self.body.at[0] += dx * step;
             self.body.at[1] += dy * step * KZ;
-            self.stroll(dt, 0., 0.);
             self.way += pace * dt;
         } else {
             self.body.at = [x, y];
@@ -235,8 +282,7 @@ impl Bird {
                 self.path = walk.route(self.body.at, seat);
                 self.body.next = 0.5;
             }
-            self.pose = STAND;
-            self.follow(dt, HABITS[self.kind].pace * 3.);
+            self.run(dt, 3.);
             return false;
         }
         self.path.clear();
@@ -250,57 +296,107 @@ impl Bird {
         };
         true
     }
-    /// The dog and the cat know where it is dry, and that is where their bowls are. True while
-    /// that keeps this one busy.
-    fn hide(&mut self, dt: f32, hiding: bool, night: bool, walk: &mut Walk) -> bool {
+    /// Goes on along its path, `hurry` times as fast as it strolls.
+    fn run(&mut self, dt: f32, hurry: f32) {
         let habit = &HABITS[self.kind];
-        let Some(&nook) = habit.nook.last() else {
-            return false;
-        };
-        if hiding && matches!(self.shelter, Shelter::Out | Shelter::Leaving) {
-            self.path = if self.on_porch() {
-                Vec::new()
-            } else {
-                walk.route(self.body.at, by_house(STEPS))
-            };
-            // Without a way it tries again from wherever it strolls to.
-            if !self.path.is_empty() || self.on_porch() {
-                self.path.extend(habit.nook.iter().map(|p| by_house(*p)));
+        self.pose = STAND;
+        if !self.path.is_empty() {
+            self.follow(dt, habit.pace * hurry);
+            self.pose = 1 + (self.way / habit.stride) as usize % habit.steps;
+        }
+    }
+    /// Turns home along `way` when it has to hide, and out again afterwards. `reach` finds the
+    /// path to the first point of that way.
+    fn seek(&mut self, hiding: bool, way: &[Point], reach: impl FnOnce(Point) -> Vec<Point>) {
+        let left = self.path.len();
+        match self.shelter {
+            Shelter::Out if hiding => {
+                // Without a path it tries again from wherever it strolls to.
+                let path = reach(self.body.at);
+                if !path.is_empty() {
+                    self.path = path;
+                    self.path.extend(&way[1..]);
+                    self.shelter = Shelter::Seeking;
+                }
+            }
+            Shelter::Leaving if hiding => {
+                self.path = way[left..].to_vec();
                 self.shelter = Shelter::Seeking;
             }
-        } else if !hiding && matches!(self.shelter, Shelter::Seeking | Shelter::Under) {
-            self.path.clear();
-            self.shelter = Shelter::Out;
-            if self.on_porch() {
-                let back = habit.nook.iter().rev().skip(1).chain([&STEPS]);
-                self.path.extend(back.map(|p| by_house(*p)));
+            Shelter::Seeking if !hiding && left >= way.len() => {
+                self.path.clear();
+                self.shelter = Shelter::Out;
+            }
+            Shelter::Seeking if !hiding => {
+                self.path = way[..way.len() - left].iter().rev().copied().collect();
                 self.shelter = Shelter::Leaving;
             }
+            Shelter::Under if !hiding && self.body.next <= 0. => {
+                self.path = way[..way.len() - 1].iter().rev().copied().collect();
+                self.shelter = Shelter::Leaving;
+            }
+            Shelter::Seeking if left == 0 => {
+                self.shelter = Shelter::Under;
+                self.body.next = 0.;
+            }
+            Shelter::Leaving if left == 0 => {
+                self.shelter = Shelter::Out;
+                self.plan(0., false, STAND);
+            }
+            _ => {}
         }
-        if self.shelter == Shelter::Out {
-            return false;
-        }
-        if !self.path.is_empty() {
+    }
+    /// All of them know where it is dry: the chickens in their house, the dog and the cat under
+    /// the eaves, where their bowls are. True while that keeps this one busy.
+    fn hide(&mut self, dt: f32, hiding: bool, night: bool, walk: &mut Walk) -> bool {
+        let way = way_home(self.kind);
+        self.seek(hiding, &way, |at| walk.route(at, way[0]));
+        match self.shelter {
+            Shelter::Out => return false,
             // It runs home and strolls out again.
-            let hurry = if self.shelter == Shelter::Seeking {
-                2.2
-            } else {
-                1.
-            };
-            self.follow(dt, habit.pace * hurry);
-            return true;
+            Shelter::Seeking => self.run(dt, 2.2),
+            Shelter::Leaving => self.run(dt, 1.),
+            Shelter::Under if HABITS[self.kind].nook.is_empty() => self.wait(dt, hiding),
+            Shelter::Under => {
+                // Under the eaves it looks out over the yard.
+                self.body.want = LOOKOUT;
+                self.body.swim(dt, 5., 0., KZ);
+                self.pose = if night { ASLEEP } else { SIT };
+            }
         }
-        if self.shelter == Shelter::Leaving {
-            self.shelter = Shelter::Out;
-            self.plan(0., false, STAND);
-            return false;
+        true
+    }
+    /// In the house. They come out one after the other: `next` is what is left of its turn.
+    fn wait(&mut self, dt: f32, hiding: bool) {
+        if hiding {
+            self.body.next = self.turn;
+        } else {
+            self.body.next -= dt;
         }
-        // Under the eaves it looks out over the yard.
-        self.shelter = Shelter::Under;
-        debug_assert_eq!(self.body.at, by_house(nook));
-        self.body.want = FRAC_PI_2 + HOUSE.yaw;
-        self.body.swim(dt, 5., 0., KZ);
-        self.pose = if night { habit.asleep } else { habit.busy };
+    }
+    /// A duck swims to the plank and waddles over it into its house. True while that keeps it
+    /// busy.
+    fn go_home(&mut self, dt: f32, hiding: bool, way: &[Point]) -> bool {
+        self.seek(hiding, way, to_landing);
+        match self.shelter {
+            Shelter::Out => return false,
+            Shelter::Under => self.wait(dt, hiding),
+            _ => {
+                let before = self.body.heading;
+                let hurry = if hiding { 34. } else { 20. };
+                self.body.speed += (hurry - self.body.speed) * (dt * 1.6).min(1.);
+                self.follow(dt, self.body.speed);
+                let [x, y] = self.body.at;
+                let afloat = land::pond_distance(x, y / KZ) > 0. && x < PLANK[0][0];
+                let turning = angle(self.body.heading - before) / dt.max(1e-3);
+                self.turning = if afloat { turning.clamp(-1., 1.) } else { 0. };
+                self.pose = if afloat {
+                    SWIM
+                } else {
+                    WADDLE + (self.way / 6.5) as usize % 2
+                };
+            }
+        }
         true
     }
     /// Where a duck's bill touches the water.
@@ -314,7 +410,7 @@ impl Bird {
             && angle(self.body.want - self.body.heading).abs() < 0.3
             && left > 0.;
         if there {
-            self.pose = HABITS[self.kind].asleep + 1 + (left * EATEN * 3.) as usize % 2;
+            self.pose = ASLEEP + 1 + (left * EATEN * 3.) as usize % 2;
         }
         there
     }
@@ -348,7 +444,7 @@ pub struct Yard {
 }
 impl Yard {
     pub fn new(seed: u32) -> Self {
-        Self {
+        let mut yard = Self {
             herd: [
                 Bird::new(1, [1500., 470.], 2.6),
                 Bird::new(0, [1460., 500.], 0.4),
@@ -368,7 +464,13 @@ impl Yard {
             man: None,
             settled: false,
             seed: seed.max(1),
+        };
+        for flock in [&mut yard.herd[..4], &mut yard.ducks] {
+            for (i, bird) in flock.iter_mut().enumerate() {
+                bird.turn = i as f32 * 1.6;
+            }
         }
+        yard
     }
     fn between(&mut self, a: f32, b: f32) -> f32 {
         land::lerp(a, b, crate::themes::random_unit(&mut self.seed))
@@ -388,7 +490,7 @@ impl Yard {
         };
         let animal = self.herd.iter().find(|animal| {
             let size = HABITS[animal.kind].size;
-            covers(animal.body.at, size, size * 1.9)
+            animal.shows() > 0. && covers(animal.body.at, size, size * 1.9)
         });
         match animal {
             Some(animal) if HABITS[animal.kind].nook.is_empty() => Some(Flock::Hens),
@@ -398,9 +500,9 @@ impl Yard {
                 .then_some(Flock::Pets),
         }
     }
-    /// `resting` at night and in a storm: the chickens sit down and the ducks sleep afloat.
-    /// `hiding` from the dark and the rain, the dog and the cat go under the eaves. All of them
-    /// step out of the way of `man`.
+    /// `hiding` from the dark and the rain, the chickens and the ducks go into their houses and the
+    /// dog and the cat under the eaves, where these two sleep while `resting`. All of them step out
+    /// of the way of `man`.
     pub fn update(
         &mut self,
         dt: f32,
@@ -415,11 +517,15 @@ impl Yard {
         };
         self.man = man;
         if !std::mem::replace(&mut self.settled, true) && hiding {
-            for pet in &mut self.herd {
-                if let Some(nook) = HABITS[pet.kind].nook.last() {
-                    pet.body.at = by_house(*nook);
-                    pet.shelter = Shelter::Under;
-                }
+            let homes = (self.herd.iter_mut())
+                .map(|animal| (way_home(animal.kind), animal))
+                .chain(self.ducks.iter_mut().map(|duck| {
+                    duck.pose = WADDLE;
+                    (ducks_way_home(), duck)
+                }));
+            for (way, animal) in homes {
+                animal.body.at = way[way.len() - 1];
+                animal.shelter = Shelter::Under;
             }
         }
         for i in 0..self.herd.len() {
@@ -431,14 +537,19 @@ impl Yard {
             );
             let hungry = self.between(0., 1.) < 0.7;
             let animal = &mut self.herd[i];
-            if let Some(food) = animal.kind.checked_sub(2).map(|pet| &mut self.food[pet]) {
-                let busy = animal.hide(dt, hiding || *food > 0., resting, walk);
-                if animal.eat(*food) {
-                    *food = (*food - dt / EATEN).max(0.);
-                }
-                if busy {
-                    continue;
-                }
+            // The bowls stand at home, the grain does not.
+            let away = match animal.kind.checked_sub(2) {
+                Some(pet) => hiding || self.food[pet] > 0.,
+                None => hiding && self.grain <= 0.,
+            };
+            let busy = animal.hide(dt, away, resting, walk);
+            if let Some(food) = animal.kind.checked_sub(2).map(|pet| &mut self.food[pet])
+                && animal.eat(*food)
+            {
+                *food = (*food - dt / EATEN).max(0.);
+            }
+            if busy {
+                continue;
             }
             animal.body.next -= dt;
             let [x, y] = animal.body.at;
@@ -462,10 +573,6 @@ impl Yard {
                 continue;
             }
             animal.path.clear();
-            if resting {
-                animal.plan(turn.abs(), false, habit.asleep);
-                continue;
-            }
             if animal.body.next < 0. {
                 if animal.moving {
                     animal.plan(wait, false, STAND);
@@ -505,18 +612,19 @@ impl Yard {
                 animal.pose = STAND;
             }
         }
+        let way = ducks_way_home();
         for i in 0..self.ducks.len() {
             let turn = self.between(-1.4, 1.4);
             let (dips, swim) = (self.between(1., 4.).floor(), self.between(4., 9.));
             let stroke = (self.ducks[i].way * 0.42).sin();
             let others = self.ducks.each_ref().map(|d| d.body.at);
             let duck = &mut self.ducks[i];
-            duck.body.next -= dt;
             duck.float(dt);
-            if resting {
-                duck.plan(turn.abs(), false, SLEEP);
+            if duck.go_home(dt, hiding, &way) {
+                continue;
             }
-            if !resting && duck.body.next < 0. {
+            duck.body.next -= dt;
+            if duck.body.next < 0. {
                 let bill = duck.bill();
                 if duck.moving && !open_water(bill) {
                     duck.plan(0.5, true, SWIM); // Not on the stones or the deck.
@@ -527,7 +635,7 @@ impl Yard {
                     duck.plan(swim, true, SWIM);
                 }
             }
-            if !duck.moving && !resting && duck.body.speed < 6. {
+            if !duck.moving && duck.body.speed < 6. {
                 let bill = duck.bill();
                 let wet = land::pond_distance(bill[0], bill[1] / KZ) > 8.;
                 let pose = if wet { dip(duck.body.next) } else { SWIM };
@@ -660,7 +768,7 @@ fn spread(birds: &mut [Bird], size: fn(&Bird) -> f32, allowed: fn(Point) -> bool
 mod tests {
     use super::*;
     #[test]
-    fn birds_keep_to_their_places_and_rest_when_told() {
+    fn birds_keep_to_their_places() {
         for seed in [1, 7, 99] {
             let (mut yard, mut walk) = (Yard::new(seed), Walk::default());
             let starts: Vec<_> = yard.herd.iter().map(|h| h.body.at).collect();
@@ -704,11 +812,6 @@ mod tests {
             assert!(swum.iter().all(|far| *far > 60.), "{swum:?}");
             assert!((0.3..3.).contains(&rocked), "{rocked}");
             assert!(splashes > 100 && (12. ..30.).contains(&fastest));
-            yard.update(1. / 30., true, false, None, &mut walk);
-            assert!(yard.herd.iter().all(|a| a.pose == HABITS[a.kind].asleep));
-            assert!(yard.ducks.iter().all(|d| d.pose == SLEEP));
-            yard.update(4., false, false, None, &mut walk);
-            assert!(yard.herd[..4].iter().all(|h| h.pose != HEN.asleep));
         }
     }
     #[test]
@@ -733,7 +836,7 @@ mod tests {
                 assert_eq!(yard.herd[i].pose, HABITS[yard.herd[i].kind].busy);
             }
             run(&mut yard, 1, true, true);
-            assert!(yard.herd.iter().all(|a| a.pose == HABITS[a.kind].asleep));
+            assert!(yard.herd[4..].iter().all(|a| a.pose == ASLEEP));
             // Called back into the rain on the way out.
             run(&mut yard, 1, false, false);
             run(&mut yard, 5, false, true);
@@ -749,6 +852,65 @@ mod tests {
         assert!(yard.herd[4..].iter().all(|a| a.shelter == Shelter::Under));
     }
     #[test]
+    fn chickens_and_ducks_sleep_in_their_houses_and_come_out_in_the_morning() {
+        for seed in [1, 7, 23, 99] {
+            let (mut yard, mut walk) = (Yard::new(seed), Walk::default());
+            let mut run = |yard: &mut Yard, seconds: i32, hiding| {
+                for _ in 0..30 * seconds {
+                    let birds = |yard: &Yard| -> Vec<Point> {
+                        let all = yard.herd[..4].iter().chain(&yard.ducks);
+                        all.map(|b| b.body.at).collect()
+                    };
+                    let before = birds(yard);
+                    yard.update(1. / 30., hiding, hiding, None, &mut walk);
+                    for ([x, y], [ax, ay]) in before.into_iter().zip(birds(yard)) {
+                        assert!((ax - x).hypot(ay - y) < 6., "jumped at {x} {y}");
+                    }
+                    for duck in &yard.ducks {
+                        let [x, y] = duck.body.at;
+                        assert!(!land::on_deck(x, y, 0.), "seed {seed}: {x} {y}");
+                        assert!(
+                            !duck.is_afloat() || land::pond_distance(x, y / KZ) > 8.,
+                            "seed {seed} swims on land at {x} {y}"
+                        );
+                    }
+                }
+            };
+            let hidden = |yard: &Yard| {
+                let mut all = yard.herd[..4].iter().chain(&yard.ducks);
+                all.all(|b| b.shelter == Shelter::Under && b.shows() == 0.)
+            };
+            run(&mut yard, 20 + seed as i32, false);
+            run(&mut yard, 30, true);
+            assert!(hidden(&yard), "seed {seed}");
+            assert_eq!(yard.hit(land::lift(yard.herd[0].body.at, 5.)), None);
+            // The rain comes back while they are on their way out.
+            for seconds in 1..14 {
+                run(&mut yard, seconds, false);
+                run(&mut yard, 30, true);
+                assert!(hidden(&yard), "seed {seed}, {seconds} s");
+            }
+            // And stops while they are still on their way in.
+            run(&mut yard, 40, false);
+            run(&mut yard, 4, true);
+            run(&mut yard, 40, false);
+            for hen in &yard.herd[..4] {
+                let [x, y] = hen.body.at;
+                assert!(hen.shelter == Shelter::Out && land::is_free(x, y));
+            }
+            for duck in &yard.ducks {
+                let at = duck.body.at;
+                assert!(duck.shelter == Shelter::Out, "seed {seed}: {at:?}");
+                assert!(open_water(at), "seed {seed}: {at:?}");
+            }
+        }
+        let mut yard = Yard::new(5);
+        yard.update(1. / 30., true, true, None, &mut Walk::default());
+        let mut birds = yard.herd[..4].iter().chain(&yard.ducks);
+        assert!(birds.all(|b| b.shows() == 0.));
+        assert!(yard.ducks.iter().all(|duck| !duck.is_afloat()));
+    }
+    #[test]
     fn they_come_for_their_food_by_day_and_at_night_and_eat_it_up() {
         for (seed, night) in [(1, false), (7, true), (99, false), (5, true)] {
             let (mut yard, mut walk) = (Yard::new(seed), Walk::default());
@@ -760,7 +922,7 @@ mod tests {
                     for (i, animal) in yard.herd.iter().enumerate() {
                         let ([x, y], [ax, ay]) = (before[i], animal.body.at);
                         assert!((ax - x).hypot(ay - y) < 6., "{i} jumped");
-                        let pet = animal.pose > HABITS[animal.kind].asleep;
+                        let pet = animal.pose > ASLEEP;
                         ate[i] |= if i < 4 { animal.pose == HEN.busy } else { pet };
                     }
                 }
@@ -769,12 +931,12 @@ mod tests {
             run(&mut yard, 20, &mut [false; 6]);
             yard.feed(Flock::Hens);
             yard.feed(Flock::Pets);
-            run(&mut yard, 40, &mut ate);
+            run(&mut yard, 60, &mut ate);
             assert_eq!(ate, [true; 6], "seed {seed}");
             assert_eq!((yard.grain, yard.food), (0., [0.; 2]), "seed {seed}");
             run(&mut yard, 20, &mut ate);
-            let asleep = yard.herd.iter().all(|a| a.pose == HABITS[a.kind].asleep);
-            assert_eq!(asleep, night, "seed {seed}");
+            let at_home = yard.herd.iter().all(|a| a.shelter == Shelter::Under);
+            assert_eq!(at_home, night, "seed {seed}");
         }
         for seat in SEATS {
             assert!(land::is_free(GRAIN[0] + seat[0], GRAIN[1] + seat[1]));

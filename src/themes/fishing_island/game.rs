@@ -3,12 +3,12 @@
 use super::{
     atlas,
     crabs::Crabs,
-    data::{COCONUT, CROPS, FISH, GOODS, POND_FISH, POND_KINDS, Rarity, TREE_GOODS},
+    data::{COCONUT, CROPS, EGGS, FISH, GOODS, POND_FISH, POND_KINDS, Rarity, TREE_GOODS},
     route::Walk,
     save::{Catch, Progress},
     terrain::{
         self as land, BED, BEDS, CROP_BOARD, DECK, FISH_BOARD, FRUIT_SPOTS, HOUSE, KY, KZ, PALMS,
-        PIER, PLANT_SPOTS, POND, Point, TREES, lerp, smooth,
+        PIER, PLANT_SPOTS, POND, Point, SHEDS, TREES, lerp, smooth,
     },
     yard::{Flock, GRAIN, Yard, bowls},
 };
@@ -52,6 +52,9 @@ const STROLL_SPOTS: [Point; 6] = [
 
 /// Hours at which the animals get their two meals.
 const MEALS: [f32; 2] = [6., 15.];
+/// The hour at which the birds have laid, and how many eggs chickens and ducks lay a day.
+const LAID: f32 = 6.;
+const LAYERS: [u32; 2] = [3, 2];
 
 /// The moment on the user's clock.
 #[derive(Clone, Copy, Debug)]
@@ -93,6 +96,8 @@ pub enum Job {
     House,
     Pond,
     Animals(Flock),
+    /// The eggs of the chickens or of the ducks, by place in `SHEDS`.
+    Eggs(usize),
     Walk(Point),
 }
 impl Job {
@@ -106,6 +111,7 @@ impl Job {
             Self::Pond => [DECK.x, DECK.y1 - 9.],
             Self::Animals(Flock::Hens) => [GRAIN[0] + 10., GRAIN[1] - 36.],
             Self::Animals(Flock::Pets) => land::door(),
+            Self::Eggs(i) => SHEDS[i].beside_door([-32., 32.][i]),
             Self::Walk(to) => to,
         }
     }
@@ -141,6 +147,7 @@ pub enum Act {
     Feed,
     Net,
     Serve(Flock),
+    Gather(usize),
     Wave,
     Pause,
 }
@@ -149,7 +156,7 @@ impl Act {
         match self {
             Self::Enter | Self::Leave => DOOR_TIME,
             Self::Rest => 9.,
-            Self::Sow(_) | Self::Pick(_) | Self::PlantTree(_) => 1.6,
+            Self::Sow(_) | Self::Pick(_) | Self::PlantTree(_) | Self::Gather(_) => 1.6,
             Self::Water(_) | Self::WaterTree(_) | Self::Net => 2.2,
             Self::ShakeTree(_) => 1.5,
             Self::ShakePalm(_) => 1.4,
@@ -277,6 +284,7 @@ pub enum BitKind {
     Crop(usize),
     Fruit(usize),
     Coconut,
+    Egg(usize),
     Catch(usize),
     Drop,
     Pellet,
@@ -568,19 +576,31 @@ impl Game {
                 jobs.push(Job::Animals(flock));
             }
         }
+        for i in 0..SHEDS.len() {
+            if self.has_eggs(i) {
+                jobs.push(Job::Eggs(i));
+            }
+        }
         jobs
     }
-    /// Seconds since they were fed; none when they never were, or when the clock was set back.
-    fn since_meal(&self, flock: Flock) -> Option<f64> {
-        let fed = self.progress.fed[flock as usize]? as f64;
-        Some(self.grown_at? - fed).filter(|since| *since > -1.)
+    /// Whether something was done `at` that time, since the last of these hours of the day. Never
+    /// when the clock was set back.
+    fn is_done(&self, at: Option<u64>, hours: &[f32]) -> bool {
+        let past = hours.iter().map(|hour| (self.clock - hour).rem_euclid(24.));
+        // A minute more, for the one that is done right on time.
+        let begun = f64::from(past.fold(24., f32::min)) * 3600. + 60.;
+        let (Some(now), Some(at)) = (self.grown_at, at) else {
+            return false;
+        };
+        (-1. ..begun).contains(&(now - at as f64))
+    }
+    /// The birds have laid this morning and nobody has gathered it yet.
+    pub fn has_eggs(&self, shed: usize) -> bool {
+        !self.is_done(self.progress.gathered[shed], &[LAID])
     }
     /// They have had this morning's or this afternoon's meal and want nothing until the next.
     fn is_full(&self, flock: Flock) -> bool {
-        let past = MEALS.map(|meal| (self.clock - meal).rem_euclid(24.));
-        // A minute more, for the meal that starts right on time.
-        let begun = f64::from(past[0].min(past[1])) * 3600. + 60.;
-        self.since_meal(flock).is_some_and(|since| since < begun)
+        self.is_done(self.progress.fed[flock as usize], &MEALS)
     }
     fn has_chore(&self) -> bool {
         !self.chores().is_empty()
@@ -661,7 +681,9 @@ impl Game {
     fn sound(&mut self, act: Act) {
         match act {
             Act::Enter | Act::Leave => self.cues.push(Cue::DoorOpens),
-            Act::Pick(_) | Act::ShakeTree(_) | Act::ShakePalm(_) => self.cues.push(Cue::Harvest),
+            Act::Pick(_) | Act::ShakeTree(_) | Act::ShakePalm(_) | Act::Gather(_) => {
+                self.cues.push(Cue::Harvest);
+            }
             _ => {}
         }
     }
@@ -711,7 +733,8 @@ impl Game {
             Job::Palm(i) => Act::ShakePalm(i),
             Job::Pond => by_stage(pond.stage, Act::Stock, Act::Feed, Act::Net),
             Job::Animals(flock) => Act::Serve(flock),
-            Job::Fish | Job::House | Job::Walk(_) => return None,
+            Job::Eggs(i) if self.has_eggs(i) => Act::Gather(i),
+            Job::Eggs(_) | Job::Fish | Job::House | Job::Walk(_) => return None,
         })
     }
     /// While he rests, the user's own click does his work at once. False when there is none.
@@ -941,9 +964,29 @@ impl Game {
                 self.tag(land::lift(Job::Pond.spot(), 118.), text);
             }
             Act::Net => self.empty_pond(),
+            Act::Gather(i) => {
+                self.progress.gathered[i] = self.stamp();
+                let [x, y] = land::foot(SHEDS[i].door(0.));
+                let count = LAYERS[i];
+                for n in 0..count {
+                    self.bits.push(Bit {
+                        kind: BitKind::Egg(i),
+                        at: [x + (n as f32 - (count - 1) as f32 / 2.) * 9., y - 6.],
+                        speed: [
+                            (self.man.at[0] - x).clamp(-40., 40.),
+                            -150. - n as f32 * 14.,
+                        ],
+                        pull: 330.,
+                        life: 0.95,
+                        turn: 0.,
+                        floor: None,
+                    });
+                }
+                self.earn(EGGS[i], count, [x, y - 84.]);
+            }
             Act::Serve(flock) => {
                 self.yard.feed(flock);
-                self.progress.fed[flock as usize] = self.grown_at.map(|at| at.max(0.) as u64);
+                self.progress.fed[flock as usize] = self.stamp();
                 self.tag_flock(
                     flock,
                     match flock {
@@ -969,6 +1012,10 @@ impl Game {
             Act::Wave | Act::Pause => return,
         }
         self.unsaved |= !matches!(act, Act::Enter | Act::Leave | Act::Rest);
+    }
+    /// This moment, as it is saved.
+    fn stamp(&self) -> Option<u64> {
+        self.grown_at.map(|at| at.max(0.) as u64)
     }
     /// Writes above the place where they eat.
     fn tag_flock(&mut self, flock: Flock, words: Words) {
@@ -1331,6 +1378,11 @@ impl Game {
                 return Hit::Job(Job::Tree(i));
             }
         }
+        for (i, name) in ["coop", "duckHouse"].into_iter().enumerate() {
+            if atlas::covers(name, [0.; 2], p) {
+                return Hit::Job(Job::Eggs(i));
+            }
+        }
         if atlas::covers("house", [0.; 2], p) {
             return Hit::Job(Job::House);
         }
@@ -1400,6 +1452,18 @@ impl Game {
                         ],
                     },
                 );
+            }
+            Hit::Job(Job::Eggs(i)) if !self.has_eggs(i) => {
+                let text = self.say([
+                    "Sáng mai mới có trứng",
+                    "No eggs until tomorrow morning",
+                    "明天早上才有蛋",
+                    "알은 내일 아침에 나와요",
+                    "卵は明日の朝までありません",
+                    "พรุ่งนี้เช้าถึงจะมีไข่",
+                ]);
+                let [x, y] = land::foot(SHEDS[i].door(0.));
+                return self.tag([x, y - 84.], text);
             }
             Hit::Sea | Hit::Pier | Hit::Man if self.line.on && self.line.phase == Phase::Bite => {
                 return self.hook(self.line.since < 1.2);
@@ -1922,6 +1986,7 @@ impl Game {
         self.man.face = match self.man.act {
             Some(Act::Stock | Act::Feed | Act::Serve(_)) => 0.2,
             Some(Act::Net) => 0.42,
+            Some(Act::Gather(i)) => [2.2, -2.4][i],
             Some(Act::Sow(_) | Act::Pick(_) | Act::PlantTree(_)) => 2.5,
             Some(Act::Water(_) | Act::WaterTree(_)) => 2.35,
             Some(Act::ShakeTree(_)) => 1.9,
@@ -1946,7 +2011,7 @@ fn raise([x, y]: Point, by: f32) -> Point {
     [x, y - by]
 }
 
-const _: () = assert!(CROPS + TREE_GOODS.len() + 1 == GOODS.len());
+const _: () = assert!(CROPS + TREE_GOODS.len() + 1 + EGGS.len() == GOODS.len());
 const _: () = assert!(TREES.len() == TREE_GOODS.len());
 const _: () = assert!(POND_FISH + POND_KINDS == FISH.len());
 
@@ -2166,6 +2231,7 @@ mod tests {
         );
         assert!(game.progress.pond.care > 0.);
         assert!(Flock::ALL.iter().all(|flock| game.is_full(*flock)));
+        assert_eq!(EGGS.map(|good| game.progress.goods[good]), LAYERS);
         // A bed that ripens meanwhile brings him back to tend it.
         game.progress.beds[4].stage = RIPE;
         play(&mut game, 240., DAY);
@@ -2403,6 +2469,43 @@ mod tests {
         assert!(!game.is_full(Flock::Pets));
     }
     #[test]
+    fn eggs_are_laid_every_morning_and_gathered_once() {
+        let mut game = game(DAY);
+        let at = |game: &mut Game, hours: f32| {
+            game.clock = hours % 24.;
+            game.grown_at = Some(f64::from(hours) * 3600.);
+        };
+        let mut gathered = [Vec::new(), Vec::new()];
+        for half in 12..96 {
+            let hours = half as f32 / 2.;
+            at(&mut game, hours);
+            for (i, found) in gathered.iter_mut().enumerate() {
+                if game.has_eggs(i) {
+                    assert!(game.by_hand(Job::Eggs(i)));
+                    found.push(hours);
+                }
+                assert!(!game.has_eggs(i) && !game.by_hand(Job::Eggs(i)));
+            }
+        }
+        assert_eq!(gathered, [[6., 30.]; 2]);
+        assert_eq!(
+            EGGS.map(|good| game.progress.goods[good]),
+            LAYERS.map(|n| n * 2)
+        );
+        // A click on the house of the birds gathers them; a second one only says that it is empty.
+        at(&mut game, 55.);
+        for auto_work in [false, true] {
+            game.set_auto_work(auto_work);
+            for (i, shed) in SHEDS.iter().enumerate() {
+                let [x, y] = land::foot(shed.at);
+                assert_eq!(game.hit([x, y - 50.]), Hit::Job(Job::Eggs(i)));
+                game.press([x, y - 50.]);
+                assert!(!game.has_eggs(i) && game.man.task != Some(Job::Eggs(i)));
+            }
+            assert_eq!(game.progress.goods[EGGS[1]], LAYERS[1] * 3);
+        }
+    }
+    #[test]
     fn boards_open_immediately_without_calling_the_old_man() {
         let mut game = game(DAY);
         game.set_auto_work(true);
@@ -2425,6 +2528,7 @@ mod tests {
     fn every_job_can_be_reached_from_the_door() {
         let mut jobs = vec![Job::Fish, Job::Pond];
         jobs.extend(Flock::ALL.map(Job::Animals));
+        jobs.extend((0..SHEDS.len()).map(Job::Eggs));
         jobs.extend((0..BEDS.len()).map(Job::Bed));
         jobs.extend((0..TREES.len()).map(Job::Tree));
         jobs.extend((0..PALMS.len()).map(Job::Palm));

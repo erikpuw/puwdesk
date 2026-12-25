@@ -9,7 +9,7 @@ const TABLE: &str = include_str!("sprites.txt");
 const MASKS: &[u8] = include_bytes!("hit-masks.bin");
 pub const MASK_STEP: usize = 4;
 /// The pictures that can be clicked on their painted parts.
-pub const SOLID: [&str; 24] = [
+pub const SOLID: [&str; 26] = [
     "board_fish",
     "board_crop",
     "crown0",
@@ -34,6 +34,8 @@ pub const SOLID: [&str; 24] = [
     "tree43",
     "house",
     "deck",
+    "coop",
+    "duckHouse",
 ];
 
 #[derive(Clone, Copy, Debug)]
