@@ -701,6 +701,9 @@ impl Game {
         let Some(act) = self.work_of(job) else {
             return false;
         };
+        if self.man.act == Some(act) {
+            self.man.act = None; // He was at it himself, and now it is done.
+        }
         self.sound(act);
         match act {
             Act::Water(i) => self.shower(land::foot(BEDS[i]), [BED[0] - 8., BED[1] - 6.]),
@@ -2291,6 +2294,25 @@ mod tests {
         assert_eq!(count(&cues, Cue::Thunder), 0);
         game.sky = Sky::Storm;
         assert!(count(&heard(&mut game, 60.), Cue::Thunder) > 0);
+    }
+    #[test]
+    fn work_the_user_finishes_for_him_is_done_only_once() {
+        // Told to stop, or the evening comes, while he is in the middle of picking.
+        for (auto_work, hour) in [(false, DAY), (true, 23.)] {
+            let mut game = game(DAY);
+            game.set_auto_work(true);
+            game.press(land::foot(BEDS[0]));
+            while game.man.act != Some(Act::Pick(0)) {
+                play(&mut game, 0.1, DAY);
+            }
+            game.set_auto_work(auto_work);
+            play(&mut game, 0.1, hour);
+            game.press(land::foot(BEDS[0]));
+            play(&mut game, 60., hour);
+            assert_eq!(game.progress.goods[0], PLANT_SPOTS.len() as u32);
+            assert_eq!(game.progress.beds[0].stage, 0);
+            assert!(game.man.inside);
+        }
     }
     #[test]
     fn boards_open_immediately_without_calling_the_old_man() {
