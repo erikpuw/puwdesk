@@ -11,7 +11,7 @@
   Written in Rust. It pauses by itself while you play a game or use a fullscreen window.
 </p>
 
-<p align="center"><a href="readme.vi.md">Tiếng Việt</a> · <b>English</b> · <a href="readme.zh.md">简体中文</a> · <a href="readme.ko.md">한국어</a> · <a href="readme.ja.md">日本語</a> · <a href="readme.th.md">ไทย</a> · <a href="https://github.com/erikpuw/puwdesk/releases/latest"><img src="https://img.shields.io/github/v/release/erikpuw/puwdesk?label=latest" alt="Latest release" valign="middle"></a></p>
+<p align="center"><a href="readme.vi.md">Tiếng Việt</a> · <b>English</b> · <a href="readme.ch.md">简体中文</a> · <a href="readme.kr.md">한국어</a> · <a href="readme.jp.md">日本語</a> · <a href="readme.th.md">ไทย</a> · <a href="https://github.com/erikpuw/puwdesk/releases/latest"><img src="https://img.shields.io/github/v/release/erikpuw/puwdesk?label=latest" alt="Latest release" valign="middle"></a></p>
 
 > **Only download from the author.** puwdesk is released only at [github.com/erikpuw/puwdesk](https://github.com/erikpuw/puwdesk). Copies from other places may have been modified.
 

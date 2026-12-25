@@ -11,7 +11,7 @@
   เขียนด้วย Rust และหยุดชั่วคราวเองเมื่อคุณเล่นเกมหรือใช้หน้าต่างเต็มหน้าจอ
 </p>
 
-<p align="center"><a href="readme.vi.md">Tiếng Việt</a> · <a href="README.md">English</a> · <a href="readme.zh.md">简体中文</a> · <a href="readme.ko.md">한국어</a> · <a href="readme.ja.md">日本語</a> · <b>ไทย</b> · <a href="https://github.com/erikpuw/puwdesk/releases/latest"><img src="https://img.shields.io/github/v/release/erikpuw/puwdesk?label=%E0%B9%80%E0%B8%A7%E0%B8%AD%E0%B8%A3%E0%B9%8C%E0%B8%8A%E0%B8%B1%E0%B8%99%E0%B8%A5%E0%B9%88%E0%B8%B2%E0%B8%AA%E0%B8%B8%E0%B8%94" alt="เวอร์ชันล่าสุด" valign="middle"></a></p>
+<p align="center"><a href="readme.vi.md">Tiếng Việt</a> · <a href="README.md">English</a> · <a href="readme.ch.md">简体中文</a> · <a href="readme.kr.md">한국어</a> · <a href="readme.jp.md">日本語</a> · <b>ไทย</b> · <a href="https://github.com/erikpuw/puwdesk/releases/latest"><img src="https://img.shields.io/github/v/release/erikpuw/puwdesk?label=%E0%B9%80%E0%B8%A7%E0%B8%AD%E0%B8%A3%E0%B9%8C%E0%B8%8A%E0%B8%B1%E0%B8%99%E0%B8%A5%E0%B9%88%E0%B8%B2%E0%B8%AA%E0%B8%B8%E0%B8%94" alt="เวอร์ชันล่าสุด" valign="middle"></a></p>
 
 > **ดาวน์โหลดจากผู้พัฒนาเท่านั้น** puwdesk เผยแพร่ที่ [github.com/erikpuw/puwdesk](https://github.com/erikpuw/puwdesk) เพียงแห่งเดียว ไฟล์จากที่อื่นอาจถูกดัดแปลง
 

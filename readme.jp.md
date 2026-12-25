@@ -11,7 +11,7 @@
   Rust 製です。ゲーム中や全画面ウィンドウの使用中は自動で一時停止します。
 </p>
 
-<p align="center"><a href="readme.vi.md">Tiếng Việt</a> · <a href="README.md">English</a> · <a href="readme.zh.md">简体中文</a> · <a href="readme.ko.md">한국어</a> · <b>日本語</b> · <a href="readme.th.md">ไทย</a> · <a href="https://github.com/erikpuw/puwdesk/releases/latest"><img src="https://img.shields.io/github/v/release/erikpuw/puwdesk?label=%E6%9C%80%E6%96%B0%E7%89%88" alt="最新版" valign="middle"></a></p>
+<p align="center"><a href="readme.vi.md">Tiếng Việt</a> · <a href="README.md">English</a> · <a href="readme.ch.md">简体中文</a> · <a href="readme.kr.md">한국어</a> · <b>日本語</b> · <a href="readme.th.md">ไทย</a> · <a href="https://github.com/erikpuw/puwdesk/releases/latest"><img src="https://img.shields.io/github/v/release/erikpuw/puwdesk?label=%E6%9C%80%E6%96%B0%E7%89%88" alt="最新版" valign="middle"></a></p>
 
 > **必ず作者の配布元からダウンロードしてください。** puwdesk を公開しているのは [github.com/erikpuw/puwdesk](https://github.com/erikpuw/puwdesk) だけです。ほかの場所にあるものは改変されている可能性があります。
 

@@ -11,7 +11,7 @@
   Rust로 만들었습니다. 게임을 하거나 전체 화면 창을 쓰는 동안에는 알아서 일시 중지됩니다.
 </p>
 
-<p align="center"><a href="readme.vi.md">Tiếng Việt</a> · <a href="README.md">English</a> · <a href="readme.zh.md">简体中文</a> · <b>한국어</b> · <a href="readme.ja.md">日本語</a> · <a href="readme.th.md">ไทย</a> · <a href="https://github.com/erikpuw/puwdesk/releases/latest"><img src="https://img.shields.io/github/v/release/erikpuw/puwdesk?label=%EC%B5%9C%EC%8B%A0%20%EB%B2%84%EC%A0%84" alt="최신 버전" valign="middle"></a></p>
+<p align="center"><a href="readme.vi.md">Tiếng Việt</a> · <a href="README.md">English</a> · <a href="readme.ch.md">简体中文</a> · <b>한국어</b> · <a href="readme.jp.md">日本語</a> · <a href="readme.th.md">ไทย</a> · <a href="https://github.com/erikpuw/puwdesk/releases/latest"><img src="https://img.shields.io/github/v/release/erikpuw/puwdesk?label=%EC%B5%9C%EC%8B%A0%20%EB%B2%84%EC%A0%84" alt="최신 버전" valign="middle"></a></p>
 
 > **제작자가 올린 파일만 받으세요.** puwdesk는 [github.com/erikpuw/puwdesk](https://github.com/erikpuw/puwdesk)에서만 배포합니다. 다른 곳에서 받은 파일은 변조되었을 수 있습니다.
 
