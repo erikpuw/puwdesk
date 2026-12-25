@@ -39,8 +39,6 @@ pub const GRAIN: Point = [1545., 614.];
 const SEATS: [Point; 4] = [[-29., -4.], [-15., 26.], [18., 26.], [30., -4.]];
 /// Seconds until the grain or a bowl is eaten up.
 const EATEN: f32 = 12.;
-/// Seconds after a meal before they are hungry again.
-const FULL: f32 = 360.;
 
 /// How one kind of animal lives on the lawn.
 struct Habit {
@@ -343,8 +341,6 @@ pub struct Yard {
     /// How much of the last grain, and of what was in each bowl, is left: 1 to 0.
     pub grain: f32,
     pub food: [f32; 2],
-    /// Seconds before each flock is hungry again.
-    full: [f32; 2],
     /// Where the old man was a moment ago.
     man: Option<Point>,
     settled: bool,
@@ -369,7 +365,6 @@ impl Yard {
             splashes: Vec::new(),
             grain: 0.,
             food: [0.; 2],
-            full: [0.; 2],
             man: None,
             settled: false,
             seed: seed.max(1),
@@ -384,10 +379,6 @@ impl Yard {
             Flock::Hens => self.grain = 1.,
             Flock::Pets => self.food = [1.; 2],
         }
-        self.full[flock as usize] = FULL;
-    }
-    pub fn is_hungry(&self, flock: Flock) -> bool {
-        self.full[flock as usize] <= 0.
     }
     /// Whose animal or bowl is at the screen point.
     pub fn hit(&self, p: Point) -> Option<Flock> {
@@ -423,7 +414,6 @@ impl Yard {
             _ => [0.; 2],
         };
         self.man = man;
-        self.full = self.full.map(|left| (left - dt).max(0.));
         if !std::mem::replace(&mut self.settled, true) && hiding {
             for pet in &mut self.herd {
                 if let Some(nook) = HABITS[pet.kind].nook.last() {
@@ -777,10 +767,8 @@ mod tests {
             };
             yard.update(1. / 30., night, night, None, &mut Walk::default());
             run(&mut yard, 20, &mut [false; 6]);
-            assert!(Flock::ALL.iter().all(|flock| yard.is_hungry(*flock)));
             yard.feed(Flock::Hens);
             yard.feed(Flock::Pets);
-            assert!(!Flock::ALL.iter().any(|flock| yard.is_hungry(*flock)));
             run(&mut yard, 40, &mut ate);
             assert_eq!(ate, [true; 6], "seed {seed}");
             assert_eq!((yard.grain, yard.food), (0., [0.; 2]), "seed {seed}");

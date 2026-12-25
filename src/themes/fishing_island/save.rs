@@ -40,6 +40,8 @@ pub struct Progress {
     pub beds: Vec<Plot>,
     pub trees: Vec<Tree>,
     pub pond: Plot,
+    /// Seconds since 1970 when the chickens, and the dog and the cat, were last fed.
+    pub fed: [Option<u64>; 2],
     /// Seconds since 1970 when all of this was true.
     pub saved_at: Option<u64>,
 }
@@ -67,6 +69,7 @@ impl Default for Progress {
                 ripe(4),
             ],
             pond: Plot::new(0, 2),
+            fed: [None; 2],
             saved_at: None,
         }
     }
@@ -153,6 +156,7 @@ mod tests {
         assert_eq!(progress, Progress::default());
         progress.caught[3].add(17);
         progress.saved_at = Some(1);
+        progress.fed = [None, Some(1)];
         progress.save(&file).unwrap();
         assert_eq!(Progress::load(&file), progress);
         fs::write(&file, b"{\"beds\":[]}").unwrap();

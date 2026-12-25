@@ -97,7 +97,8 @@ impl Scene {
         shared.game.set_auto_work(options.auto_work);
         shared.game.sky = options.mood.sky;
         let mut now = now();
-        // Only the light and his day follow the choice; plants keep to the real clock.
+        shared.game.clock = now.hour;
+        // Only the light and his day follow the choice; plants and meals keep to the real clock.
         now.hour = hour(options.mood.time).unwrap_or(now.hour);
         shared.game.update(ahead as f32, now);
         if shared.game.unsaved {

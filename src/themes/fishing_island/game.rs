@@ -50,6 +50,13 @@ const STROLL_SPOTS: [Point; 6] = [
     [1240., 580.],
 ];
 
+/// Hours at which the dog and the cat get their two meals.
+const MEALS: [f32; 2] = [6., 15.];
+/// Seconds between two feedings of the chickens.
+const HENS_EVERY: f64 = 3600.;
+/// Seconds after a meal in which the chickens, and the dog and the cat, take no more.
+const FULL: [f64; 2] = [1800., 7200.];
+
 /// The moment on the user's clock.
 #[derive(Clone, Copy, Debug)]
 pub struct Now {
@@ -357,6 +364,8 @@ pub struct Game {
     /// Seconds the scene has been moving, up to `TIME_LOOP`.
     pub time: f32,
     pub hour: f32,
+    /// The real local time of day, whatever time was chosen for the island.
+    pub clock: f32,
     /// When the garden last grew.
     grown_at: Option<f64>,
     idle: f32,
@@ -405,6 +414,7 @@ impl Game {
             weather: Weather::new(seed.rotate_left(21)),
             time: 0.,
             hour: now.hour,
+            clock: now.hour,
             grown_at: progress.saved_at.map(|at| at as f64),
             idle: 0.,
             ordered: false,
@@ -558,11 +568,35 @@ impl Game {
             jobs.push(Job::Pond);
         }
         for flock in Flock::ALL {
-            if self.yard.is_hungry(flock) {
+            if self.is_mealtime(flock) {
                 jobs.push(Job::Animals(flock));
             }
         }
         jobs
+    }
+    /// Seconds since they were fed; none when they never were, or when the clock was set back.
+    fn since_meal(&self, flock: Flock) -> Option<f64> {
+        let fed = self.progress.fed[flock as usize]? as f64;
+        Some(self.grown_at? - fed).filter(|since| *since > -1.)
+    }
+    /// They have just eaten and want nothing.
+    fn is_full(&self, flock: Flock) -> bool {
+        (self.since_meal(flock)).is_some_and(|since| since < FULL[flock as usize])
+    }
+    /// Whether the old man should feed them now.
+    fn is_mealtime(&self, flock: Flock) -> bool {
+        let Some(since) = self.since_meal(flock) else {
+            return true;
+        };
+        let every = match flock {
+            Flock::Hens => HENS_EVERY,
+            // Fed before the last mealtime began; a minute more, for the meal that starts right on it.
+            Flock::Pets => {
+                let past = MEALS.map(|meal| (self.clock - meal).rem_euclid(24.));
+                f64::from(past[0].min(past[1])) * 3600. + 60.
+            }
+        };
+        !self.is_full(flock) && since >= every
     }
     fn has_chore(&self) -> bool {
         !self.chores().is_empty()
@@ -925,10 +959,11 @@ impl Game {
             Act::Net => self.empty_pond(),
             Act::Serve(flock) => {
                 self.yard.feed(flock);
-                let (at, words) = match flock {
-                    Flock::Hens => (
-                        raise(land::foot(GRAIN), 84.),
-                        [
+                self.progress.fed[flock as usize] = self.grown_at.map(|at| at.max(0.) as u64);
+                self.tag_flock(
+                    flock,
+                    match flock {
+                        Flock::Hens => [
                             "Đã cho gà ăn",
                             "Fed the chickens",
                             "喂过鸡了",
@@ -936,10 +971,7 @@ impl Game {
                             "ニワトリにエサをやった",
                             "ให้อาหารไก่แล้ว",
                         ],
-                    ),
-                    Flock::Pets => (
-                        land::lift(land::door(), 118.),
-                        [
+                        Flock::Pets => [
                             "Đã cho chó mèo ăn",
                             "Fed the dog and the cat",
                             "喂过狗和猫了",
@@ -947,14 +979,21 @@ impl Game {
                             "犬と猫にごはんをあげた",
                             "ให้อาหารหมากับแมวแล้ว",
                         ],
-                    ),
-                };
-                let text = self.say(words);
-                self.tag(at, text);
+                    },
+                );
             }
             Act::Wave | Act::Pause => return,
         }
-        self.unsaved |= !matches!(act, Act::Enter | Act::Leave | Act::Rest | Act::Serve(_));
+        self.unsaved |= !matches!(act, Act::Enter | Act::Leave | Act::Rest);
+    }
+    /// Writes above the place where they eat.
+    fn tag_flock(&mut self, flock: Flock, words: Words) {
+        let at = match flock {
+            Flock::Hens => raise(land::foot(GRAIN), 84.),
+            Flock::Pets => land::lift(land::door(), 118.),
+        };
+        let text = self.say(words);
+        self.tag(at, text);
     }
     fn shake_tree(&mut self, i: usize) {
         let [x, y] = land::foot(TREES[i]);
@@ -1354,6 +1393,29 @@ impl Game {
             Hit::Board(board) => {
                 self.board = Some(board);
                 return;
+            }
+            Hit::Job(Job::Animals(flock)) if self.is_full(flock) => {
+                return self.tag_flock(
+                    flock,
+                    match flock {
+                        Flock::Hens => [
+                            "Gà no rồi",
+                            "The chickens are full",
+                            "鸡已经吃饱了",
+                            "닭이 배불러요",
+                            "ニワトリはおなかいっぱい",
+                            "ไก่อิ่มแล้ว",
+                        ],
+                        Flock::Pets => [
+                            "Chó mèo no rồi",
+                            "The dog and the cat are full",
+                            "狗和猫已经吃饱了",
+                            "개와 고양이가 배불러요",
+                            "犬と猫はおなかいっぱい",
+                            "หมากับแมวอิ่มแล้ว",
+                        ],
+                    },
+                );
             }
             Hit::Sea | Hit::Pier | Hit::Man if self.line.on && self.line.phase == Phase::Bite => {
                 return self.hook(self.line.since < 1.2);
@@ -2021,7 +2083,7 @@ mod tests {
             assert_eq!(game.hit([x, y - 6.]), Hit::Job(Job::Animals(flock)));
             game.press([x, y - 6.]);
             play(&mut game, 14., DAY);
-            assert!(!game.yard.is_hungry(flock), "{flock:?}");
+            assert!(game.is_full(flock), "{flock:?}");
         }
     }
     #[test]
@@ -2119,7 +2181,7 @@ mod tests {
                 .all(|t| t.plot.stage > 0 && (t.plot.stage >= RIPE || t.plot.care > 0.))
         );
         assert!(game.progress.pond.care > 0.);
-        assert!(!Flock::ALL.iter().any(|flock| game.yard.is_hungry(*flock)));
+        assert!(!Flock::ALL.iter().any(|flock| game.is_mealtime(*flock)));
         // A bed that ripens meanwhile brings him back to tend it.
         game.progress.beds[4].stage = RIPE;
         play(&mut game, 240., DAY);
@@ -2136,8 +2198,7 @@ mod tests {
             tree.plot = Plot::new(tree.plot.kind, 1);
         }
         game.progress.pond.care = 1.;
-        game.yard.feed(Flock::Hens);
-        game.yard.feed(Flock::Pets);
+        game.progress.fed = [Some(0); 2];
         // In the rain he skips watering.
         game.sky = Sky::Rain;
         game.weather = Weather::starting(7, Kind::Rain);
@@ -2165,8 +2226,7 @@ mod tests {
             tree.plot.care = 1.;
         }
         game.progress.pond.care = 1.;
-        game.yard.feed(Flock::Hens);
-        game.yard.feed(Flock::Pets);
+        game.progress.fed = [Some(0); 2];
         game.order(Job::Fish);
         let mut fished = false;
         let mut stopped = false;
@@ -2231,7 +2291,7 @@ mod tests {
 
             let [x, y] = land::lift(game.yard.herd[1].body.at, 0.);
             game.press([x, y - 6.]);
-            assert!(!game.yard.is_hungry(Flock::Hens));
+            assert!(game.is_full(Flock::Hens));
             assert!(game.man.inside);
 
             game.press([560., 640.]);
@@ -2313,6 +2373,54 @@ mod tests {
             assert_eq!(game.progress.beds[0].stage, 0);
             assert!(game.man.inside);
         }
+    }
+    #[test]
+    fn animals_are_fed_at_their_mealtimes_and_refuse_food_when_full() {
+        let mut game = game(DAY);
+        let at = |game: &mut Game, hours: f32| {
+            game.clock = hours % 24.;
+            game.grown_at = Some(f64::from(hours) * 3600.);
+        };
+        // The dog and the cat: on the first and the second day, half an hour apart.
+        let mut meals = Vec::new();
+        let mut grain = 0;
+        for half in 12..96 {
+            let hours = half as f32 / 2.;
+            at(&mut game, hours);
+            if game.is_mealtime(Flock::Pets) {
+                game.finish(Act::Serve(Flock::Pets));
+                meals.push(hours);
+            }
+            if game.is_mealtime(Flock::Hens) {
+                game.finish(Act::Serve(Flock::Hens));
+                grain += 1;
+            }
+        }
+        assert_eq!(meals, [6., 15., 30., 39.]);
+        assert_eq!(grain, 42);
+        // Fed by the user shortly before a mealtime, they are not hungry again right away.
+        at(&mut game, 62.5);
+        game.finish(Act::Serve(Flock::Pets));
+        at(&mut game, 63.5);
+        assert!(!game.is_mealtime(Flock::Pets));
+        // A click on them then brings no food, not even after a restart.
+        let mut game = Game::new(
+            game.progress.clone(),
+            Now {
+                unix: 63.5 * 3600.,
+                hour: DAY,
+            },
+            7,
+        );
+        for auto_work in [true, false] {
+            game.set_auto_work(auto_work);
+            let task = game.man.task;
+            let [x, y] = land::lift(game.yard.herd[4].body.at, 0.);
+            game.press([x, y - 6.]);
+            assert!(game.yard.food == [0.; 2] && game.man.task == task && game.goal.is_none());
+        }
+        at(&mut game, 64.6);
+        assert!(!game.is_full(Flock::Pets) && game.is_mealtime(Flock::Pets));
     }
     #[test]
     fn boards_open_immediately_without_calling_the_old_man() {
