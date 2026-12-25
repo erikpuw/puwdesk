@@ -88,7 +88,6 @@ pub enum Job {
     Tree(usize),
     Palm(usize),
     House,
-    Board(Board),
     Pond,
     Animals(Flock),
     Walk(Point),
@@ -101,10 +100,6 @@ impl Job {
             Self::Tree(i) => [TREES[i][0] - 37., TREES[i][1] + 5.],
             Self::Palm(i) => [PALMS[i].at[0] + 37., PALMS[i].at[1] + 4.],
             Self::House => land::door(),
-            Self::Board(board) => {
-                let [x, y] = board.at();
-                [x - 12., y + if board == Board::Goods { 40. } else { 30. }]
-            }
             Self::Pond => [DECK.x, DECK.y1 - 9.],
             Self::Animals(Flock::Hens) => [GRAIN[0] + 10., GRAIN[1] - 36.],
             Self::Animals(Flock::Pets) => land::door(),
@@ -117,6 +112,7 @@ impl Job {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Hit {
     OpenBoard,
+    Board(Board),
     Man,
     Pier,
     Sea,
@@ -143,7 +139,6 @@ pub enum Act {
     Net,
     Serve(Flock),
     Wave,
-    Look,
     Pause,
 }
 impl Act {
@@ -159,7 +154,6 @@ impl Act {
             Self::Serve(_) => 2.4,
             Self::Feed => 3.2,
             Self::Wave => 1.7,
-            Self::Look => f32::INFINITY,
             Self::Pause => 4.5,
         }
     }
@@ -674,10 +668,6 @@ impl Game {
                 self.cast(self.line.float);
             }
             Job::House => self.begin(Act::Enter),
-            Job::Board(board) => {
-                self.board = Some(board);
-                self.begin(Act::Look);
-            }
             Job::Walk(_) if !self.ordered => self.begin(Act::Pause),
             _ => {}
         }
@@ -703,7 +693,7 @@ impl Game {
             Job::Palm(i) => Act::ShakePalm(i),
             Job::Pond => by_stage(pond.stage, Act::Stock, Act::Feed, Act::Net),
             Job::Animals(flock) => Act::Serve(flock),
-            Job::Fish | Job::House | Job::Board(_) | Job::Walk(_) => return None,
+            Job::Fish | Job::House | Job::Walk(_) => return None,
         })
     }
     /// While he rests, the user's own click does his work at once. False when there is none.
@@ -959,7 +949,7 @@ impl Game {
                 let text = self.say(words);
                 self.tag(at, text);
             }
-            Act::Wave | Act::Look | Act::Pause => return,
+            Act::Wave | Act::Pause => return,
         }
         self.unsaved |= !matches!(act, Act::Enter | Act::Leave | Act::Rest | Act::Serve(_));
     }
@@ -1283,7 +1273,7 @@ impl Game {
         }
         for board in Board::ALL {
             if atlas::covers(board.picture(), land::foot(board.at()), p) {
-                return Hit::Job(Job::Board(board));
+                return Hit::Board(board);
             }
         }
         if let Some(flock) = self.yard.hit(p) {
@@ -1358,6 +1348,10 @@ impl Game {
         }
         match hit {
             Hit::OpenBoard => return self.close_board(),
+            Hit::Board(board) => {
+                self.board = Some(board);
+                return;
+            }
             Hit::Sea | Hit::Pier | Hit::Man if self.line.on && self.line.phase == Phase::Bite => {
                 return self.hook(self.line.since < 1.2);
             }
@@ -1370,10 +1364,6 @@ impl Game {
         if self.hands_on() {
             // Nobody comes out when he is resting or auto work is off: the user does it directly.
             match hit {
-                Hit::Job(Job::Board(board)) => {
-                    self.board = Some(board);
-                    return;
-                }
                 Hit::Job(job) if self.by_hand(job) => return,
                 Hit::Sea | Hit::Pier if self.man.inside => return self.throw(hit, p),
                 Hit::Sea => self.ring(p, 0.7),
@@ -1433,7 +1423,7 @@ impl Game {
             }
             Hit::Sea | Hit::Pier => self.throw(hit, p),
             Hit::Job(job) => self.send(job),
-            Hit::OpenBoard | Hit::Calm => {}
+            Hit::OpenBoard | Hit::Board(_) | Hit::Calm => {}
         }
     }
     /// The line goes out to where the sea was clicked, or to the usual place.
@@ -1468,9 +1458,6 @@ impl Game {
     }
     pub fn close_board(&mut self) {
         self.board = None;
-        if self.man.act == Some(Act::Look) {
-            self.man.act = None;
-        }
     }
 
     // ---------- Time ----------
@@ -1854,7 +1841,7 @@ impl Game {
     fn keep_day(&mut self) {
         let landing =
             self.line.on && matches!(self.line.phase, Phase::Bite | Phase::Reel | Phase::Show);
-        if self.man.act.is_some() || self.board.is_some() || landing {
+        if self.man.act.is_some() || landing {
             return;
         }
         let busy = !self.man.path.is_empty() || self.line.on;
@@ -1891,7 +1878,6 @@ impl Game {
             Some(Act::ShakeTree(_)) => 1.9,
             Some(Act::ShakePalm(_)) => -1.9,
             Some(Act::Wave) => 0.,
-            Some(Act::Look) => PI * 0.85,
             _ => return,
         };
     }
@@ -2307,13 +2293,31 @@ mod tests {
         assert!(count(&heard(&mut game, 60.), Cue::Thunder) > 0);
     }
     #[test]
+    fn boards_open_immediately_without_calling_the_old_man() {
+        let mut game = game(DAY);
+        game.set_auto_work(true);
+        game.order(Job::Fish);
+        play(&mut game, 5., DAY);
+        for (board, at) in [
+            (Board::Fish, raise(land::foot(FISH_BOARD), 40.)),
+            (Board::Goods, raise(land::foot(CROP_BOARD), 40.)),
+        ] {
+            assert_eq!(game.hit(at), Hit::Board(board));
+            game.press(at);
+            assert_eq!(game.board, Some(board));
+            assert!(game.goal.is_none());
+            assert_eq!(game.man.task, Some(Job::Fish));
+            game.close_board();
+            assert!(game.board.is_none());
+        }
+    }
+    #[test]
     fn every_job_can_be_reached_from_the_door() {
         let mut jobs = vec![Job::Fish, Job::Pond];
         jobs.extend(Flock::ALL.map(Job::Animals));
         jobs.extend((0..BEDS.len()).map(Job::Bed));
         jobs.extend((0..TREES.len()).map(Job::Tree));
         jobs.extend((0..PALMS.len()).map(Job::Palm));
-        jobs.extend(Board::ALL.map(Job::Board));
         let mut walk = Walk::default();
         for job in jobs {
             let spot = job.spot();
