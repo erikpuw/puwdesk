@@ -360,14 +360,3 @@ fn every_language_is_listed_in_order_and_survives_a_restart() {
         assert_eq!(load_settings(&f.file()).unwrap(), settings);
     }
 }
-
-#[test]
-fn the_theme_asks_for_the_fast_gpu_and_a_video_for_the_power_saving_one() {
-    assert!(Wallpaper::default().wants_fast_gpu());
-    assert!(
-        !Wallpaper::Video {
-            path: "clip.mp4".into()
-        }
-        .wants_fast_gpu()
-    );
-}

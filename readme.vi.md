@@ -35,7 +35,7 @@
 | **Video** | Phát lặp file MP4 hoặc MKV, không tiếng. |
 | **Hình nền** | Dùng file JPG hoặc PNG. Có bốn kiểu hiển thị: Fill, Fit, Stretch và Center. Lần đầu mở puwdesk đã có sẵn một bức tranh Sài Gòn trong danh sách. |
 | **Danh sách** | Thêm từng file hoặc cả thư mục, có ảnh xem trước. File trùng nội dung tự được bỏ qua. |
-| **Tự tạm dừng** | Hình nền động dừng khi có cửa sổ phóng to, toàn màn hình hay game, và chạy tiếp ngay khi bạn quay lại. Khi dùng pin, khóa máy hay tắt màn hình thì hình nền giải phóng luôn bộ nhớ, nên lúc quay lại mất một hai giây. |
+| **Tự tạm dừng** | Hình nền động dừng khi có cửa sổ phóng to, toàn màn hình hay game, và chạy tiếp ngay khi bạn quay lại. Khi khóa máy hay tắt màn hình thì hình nền giải phóng luôn bộ nhớ. |
 | **Sáu ngôn ngữ** | Tiếng Việt, Anh, Trung giản thể, Hàn, Nhật và Thái, đổi ngay trong cài đặt. |
 
 ## Cài đặt

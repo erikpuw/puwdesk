@@ -551,11 +551,6 @@ unsafe extern "system" fn scan_window(hwnd: HWND, data: LPARAM) -> BOOL {
     }
     if blocked { 0 } else { 1 }
 }
-/// False only while the computer runs on its battery.
-fn plugged_in() -> bool {
-    let mut power: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
-    unsafe { GetSystemPowerStatus(&mut power) == 0 || power.ACLineStatus != 0 }
-}
 fn visible_app(screens: &[Screen]) -> Option<String> {
     let mut state = 0i32;
     if unsafe { windows_sys::Win32::UI::Shell::SHQueryUserNotificationState(&mut state) } >= 0
@@ -1142,7 +1137,7 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                     display_active: DISPLAY_ACTIVE.load(Ordering::Relaxed),
                 };
                 running = !walls.is_empty() && should_animate(inputs);
-                ready = stays_ready(inputs, plugged_in());
+                ready = stays_ready(inputs);
             }
             if previous_running != Some(running) {
                 eprintln!(
@@ -1248,21 +1243,17 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                     clear_ram();
                 }
             } else {
-                // A switch between the theme and a video moves the wallpaper to the GPU that suits it.
-                // A GPU that was reset while the wallpaper was paused is opened anew too.
-                let wrong_gpu = walls.iter().any(|w| {
-                    w.renderer
-                        .as_ref()
-                        .is_some_and(|r| !r.suits(&current_settings.wallpaper))
-                });
-                if wrong_gpu {
+                // A GPU that was reset while the wallpaper was paused is opened anew.
+                if walls
+                    .iter()
+                    .any(|w| w.renderer.as_ref().is_some_and(Renderer::gpu_lost))
+                {
                     for wall in &mut walls {
                         wall.renderer = None;
                     }
                     clear_ram();
                 }
                 if walls.iter().any(|w| w.renderer.is_none()) {
-                    let fast_gpu = current_settings.wallpaper.wants_fast_gpu();
                     for i in 0..walls.len() {
                         if walls[i].renderer.is_some() {
                             continue;
@@ -1279,7 +1270,6 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                             client.right as u32,
                             client.bottom as u32,
                             shared,
-                            fast_gpu,
                         )
                         .map_err(|e| e.to_string())?;
                         eprintln!(

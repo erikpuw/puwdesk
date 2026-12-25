@@ -24,15 +24,14 @@ fn full_screen_and_lifecycle_gate_animation() {
 }
 
 #[test]
-fn a_covered_wallpaper_stays_ready_only_on_mains_power_with_somebody_there() {
+fn a_covered_wallpaper_stays_ready_only_while_somebody_is_there() {
     use puwdesk::run_state::stays_ready;
     let covered = RunInputs {
         visible_app: true,
         session_locked: false,
         display_active: true,
     };
-    assert!(stays_ready(covered, true));
-    assert!(!stays_ready(covered, false));
+    assert!(stays_ready(covered));
     for away in [
         RunInputs {
             session_locked: true,
@@ -47,7 +46,7 @@ fn a_covered_wallpaper_stays_ready_only_on_mains_power_with_somebody_there() {
             ..covered
         },
     ] {
-        assert!(!stays_ready(away, true));
+        assert!(!stays_ready(away));
     }
 }
 

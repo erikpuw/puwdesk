@@ -35,7 +35,7 @@
 | **Video** | Loops MP4 or MKV files without sound. |
 | **Pictures** | Uses JPG or PNG files, with four display modes: Fill, Fit, Stretch and Center. A painting of Saigon is in the list the first time you open puwdesk. |
 | **Lists** | Add single files or a whole folder, with previews. Files with the same content are skipped. |
-| **Auto pause** | Live wallpapers pause for maximized or fullscreen windows and games, then carry on the moment you are back. On battery, on the lock screen or with the display off they also free up memory, so coming back takes a second or two. |
+| **Auto pause** | Live wallpapers pause for maximized or fullscreen windows and games, then carry on the moment you are back. On the lock screen or with the display off they also free up memory. |
 | **Six languages** | Vietnamese, English, Simplified Chinese, Korean, Japanese and Thai, switched in settings. |
 
 ## Install

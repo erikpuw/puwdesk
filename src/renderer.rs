@@ -236,19 +236,15 @@ struct Gpu {
     blend: ID3D11BlendState,
     raster: ID3D11RasterizerState,
     name: String,
-    fast: bool,
 }
 impl Gpu {
-    fn new(fast: bool) -> Result<Self> {
+    fn new() -> Result<Self> {
         unsafe {
             let factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
-            let preference = if fast {
-                DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE
-            } else {
-                DXGI_GPU_PREFERENCE_MINIMUM_POWER
-            };
+            // On a laptop this chip drives the screen too. The other card would have to be woken, which
+            // takes over a second, and every frame copied back.
             let adapter: IDXGIAdapter1 = if let Ok(modern) = factory.cast::<IDXGIFactory6>() {
-                modern.EnumAdapterByGpuPreference(0, preference)?
+                modern.EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_MINIMUM_POWER)?
             } else {
                 factory.EnumAdapters1(0)?
             };
@@ -342,7 +338,6 @@ impl Gpu {
                 blend: required(blend, "particle blending")?,
                 raster: required(raster, "rasterizer")?,
                 name,
-                fast,
             })
         }
     }
@@ -416,20 +411,14 @@ pub struct Renderer {
 impl Renderer {
     /// # Safety
     /// HWND must stay valid on this event-loop thread until the renderer is dropped.
-    pub unsafe fn new(
-        hwnd: isize,
-        width: u32,
-        height: u32,
-        shared: Option<&Self>,
-        fast: bool,
-    ) -> Result<Self> {
+    pub unsafe fn new(hwnd: isize, width: u32, height: u32, shared: Option<&Self>) -> Result<Self> {
         unsafe {
             if hwnd == 0 {
                 return Err(Error::new(E_INVALIDARG, "Null wallpaper window"));
             }
             let gpu = match shared {
-                Some(r) if r.gpu.fast == fast => r.gpu.clone(),
-                _ => Rc::new(Gpu::new(fast)?),
+                Some(r) => r.gpu.clone(),
+                None => Rc::new(Gpu::new()?),
             };
             let (width, height) = (width.max(1), height.max(1));
             let desc = DXGI_SWAP_CHAIN_DESC1 {
@@ -651,10 +640,9 @@ impl Renderer {
     pub fn theme_error(&self) -> Option<(ThemeId, String)> {
         self.gpu.theme_error.borrow().clone()
     }
-    /// True when this renderer sits on the GPU that `source` asks for, and that GPU still answers.
-    pub fn suits(&self, source: &Wallpaper) -> bool {
-        self.gpu.fast == source.wants_fast_gpu()
-            && unsafe { self.gpu.device.GetDeviceRemovedReason() }.is_ok()
+    /// True once the GPU was reset or removed, which leaves this renderer useless.
+    pub fn gpu_lost(&self) -> bool {
+        unsafe { self.gpu.device.GetDeviceRemovedReason() }.is_err()
     }
     /// Halts the video; a theme stands still as long as nobody draws it.
     pub fn pause(&self) -> Result<()> {
@@ -776,6 +764,7 @@ impl Renderer {
         if &self.source != source {
             self.source = source.clone();
             self.video_timestamp = None;
+            self.island = None;
         }
         if let Some(video) = self.gpu.video.borrow_mut().as_mut() {
             video.set_running(running)?;
@@ -844,12 +833,9 @@ mod tests {
         let folder = std::path::PathBuf::from(std::env::var("PUWDESK_SHOTS").unwrap());
         let hwnd = hidden_window();
         let pack = pack.unwrap();
-        for (size, fast) in [[1920, 1080], [3440, 1440], [1080, 1920]]
-            .into_iter()
-            .flat_map(|size| [(size, true), (size, false)])
-        {
+        for size in [[1920, 1080], [3440, 1440], [1080, 1920]] {
             let mut renderer =
-                unsafe { Renderer::new(hwnd as isize, size[0], size[1], None, fast) }.unwrap();
+                unsafe { Renderer::new(hwnd as isize, size[0], size[1], None) }.unwrap();
             let gpu = renderer.gpu.clone();
             let art = IslandGpu::create(&gpu.device, &pack).unwrap();
             let paint = |renderer: &mut Renderer, game: &Game| {
@@ -890,14 +876,12 @@ mod tests {
                 }
                 game.board = board;
                 paint(&mut renderer, &game);
-                if fast {
-                    let (_, _, pixels) = renderer.read_back().unwrap();
-                    std::fs::write(
-                        folder.join(format!("{name}-{}x{}.bgra", size[0], size[1])),
-                        pixels,
-                    )
-                    .unwrap();
-                }
+                let (_, _, pixels) = renderer.read_back().unwrap();
+                std::fs::write(
+                    folder.join(format!("{name}-{}x{}.bgra", size[0], size[1])),
+                    pixels,
+                )
+                .unwrap();
                 if matches!(name, "morning" | "storm") {
                     let start = std::time::Instant::now();
                     for _ in 0..60 {
@@ -911,7 +895,7 @@ mod tests {
                     );
                 }
             }
-            if !fast || size != [1920, 1080] {
+            if size != [1920, 1080] {
                 continue;
             }
             // Both boards full, in every language.
@@ -947,8 +931,7 @@ mod tests {
         let folder = std::path::PathBuf::from(std::env::var("PUWDESK_SHOTS").unwrap());
         let hwnd = hidden_window();
         let size = [1920, 1080];
-        let mut renderer =
-            unsafe { Renderer::new(hwnd as isize, size[0], size[1], None, true) }.unwrap();
+        let mut renderer = unsafe { Renderer::new(hwnd as isize, size[0], size[1], None) }.unwrap();
         let gpu = renderer.gpu.clone();
         let art = IslandGpu::create(&gpu.device, &pack.unwrap()).unwrap();
         let mut shoot = |game: &Game, name: &str| {
@@ -1048,36 +1031,33 @@ mod tests {
         let folder = std::path::PathBuf::from(std::env::var("PUWDESK_SHOTS").unwrap());
         let pack = pack.unwrap();
         let hwnd = hidden_window();
-        for fast in [true, false] {
-            let size = [1920, 1080];
-            let renderer =
-                unsafe { Renderer::new(hwnd as isize, size[0], size[1], None, fast) }.unwrap();
-            let art = GardenGpu::create(&renderer.gpu.device, &pack).unwrap();
-            for (name, time, sky) in [
-                ("noon", TimeOfDay::Noon, Sky::Clear),
-                ("evening", TimeOfDay::Evening, Sky::Clear),
-                ("night", TimeOfDay::Night, Sky::Clear),
-                ("rain", TimeOfDay::Noon, Sky::Rain),
-                ("storm-night", TimeOfDay::Night, Sky::Storm),
-            ] {
-                let mut scene = garden::scene::Scene::new();
-                scene.set_weather(Weather::starting(1, Kind::Clear));
-                scene.mood.time = time;
-                scene.mood.sky = sky;
-                for _ in 0..200 {
-                    scene.update(std::time::Duration::from_millis(33), None);
-                }
-                unsafe { renderer.draw_garden(&art, &scene) }.unwrap();
-                let (_, _, pixels) = renderer.read_back().unwrap();
-                std::fs::write(folder.join(format!("garden-{name}-{fast}.bgra")), pixels).unwrap();
-                let start = std::time::Instant::now();
-                for _ in 0..120 {
-                    unsafe { renderer.draw_garden(&art, &scene) }.unwrap();
-                }
-                renderer.read_back().unwrap();
-                let each = start.elapsed().as_secs_f32() * 1000. / 120.;
-                eprintln!("{}, {name}: {each:.2} ms per frame", renderer.adapter_name);
+        let size = [1920, 1080];
+        let renderer = unsafe { Renderer::new(hwnd as isize, size[0], size[1], None) }.unwrap();
+        let art = GardenGpu::create(&renderer.gpu.device, &pack).unwrap();
+        for (name, time, sky) in [
+            ("noon", TimeOfDay::Noon, Sky::Clear),
+            ("evening", TimeOfDay::Evening, Sky::Clear),
+            ("night", TimeOfDay::Night, Sky::Clear),
+            ("rain", TimeOfDay::Noon, Sky::Rain),
+            ("storm-night", TimeOfDay::Night, Sky::Storm),
+        ] {
+            let mut scene = garden::scene::Scene::new();
+            scene.set_weather(Weather::starting(1, Kind::Clear));
+            scene.mood.time = time;
+            scene.mood.sky = sky;
+            for _ in 0..200 {
+                scene.update(std::time::Duration::from_millis(33), None);
             }
+            unsafe { renderer.draw_garden(&art, &scene) }.unwrap();
+            let (_, _, pixels) = renderer.read_back().unwrap();
+            std::fs::write(folder.join(format!("garden-{name}.bgra")), pixels).unwrap();
+            let start = std::time::Instant::now();
+            for _ in 0..120 {
+                unsafe { renderer.draw_garden(&art, &scene) }.unwrap();
+            }
+            renderer.read_back().unwrap();
+            let each = start.elapsed().as_secs_f32() * 1000. / 120.;
+            eprintln!("{}, {name}: {each:.2} ms per frame", renderer.adapter_name);
         }
         unsafe { DestroyWindow(hwnd) };
     }
