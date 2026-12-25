@@ -329,8 +329,8 @@ impl Swimmer {
 pub struct Game {
     pub language: Language,
     pub reduced_motion: bool,
-    /// He looks for work by himself instead of only fishing.
-    pub auto_work: bool,
+    /// He looks for work by himself; otherwise he stays in the house until he is called.
+    auto_work: bool,
     /// The weather the user asked for.
     pub sky: Sky,
     pub weather: Weather,
@@ -340,7 +340,7 @@ pub struct Game {
     /// When the garden last grew.
     grown_at: Option<f64>,
     idle: f32,
-    /// He has been sent somewhere, so he waits longer before he goes fishing by himself.
+    /// He has been sent somewhere, so he waits longer before he does something by himself.
     ordered: bool,
     pub man: Man,
     pub line: Angling,
@@ -482,11 +482,16 @@ impl Game {
 
     // ---------- What he does ----------
 
+    /// Whether he works on his own. Switched off, he drops what he is about and goes home.
+    pub fn set_auto_work(&mut self, on: bool) {
+        if self.auto_work && !on {
+            self.ordered = false;
+        }
+        self.auto_work = on;
+    }
+
     /// The next thing on the island that waits for a hand.
     fn chore(&self) -> Option<Job> {
-        if !self.auto_work {
-            return None;
-        }
         let Progress {
             beds, trees, pond, ..
         } = &self.progress;
@@ -955,11 +960,14 @@ impl Game {
                 self.splash(self.hook_at(), 30, 1.8);
                 self.cues.push(Cue::Splash);
             }
-            // Between two fish he looks after the island.
-            Phase::Show if since > 3.2 => match self.chore() {
-                Some(_) => self.line.on = false,
-                None => self.cast(self.line.float),
-            },
+            // Between two fish he looks after the island, or goes home when he was only called out.
+            Phase::Show if since > 3.2 => {
+                if self.auto_work && self.chore().is_none() {
+                    self.cast(self.line.float);
+                } else {
+                    self.line.on = false;
+                }
+            }
             _ => {}
         }
     }
@@ -1019,10 +1027,6 @@ impl Game {
 
     // ---------- The mouse ----------
 
-    /// Where he would walk to when sent to the game point.
-    pub fn nearest(&mut self, to: Point) -> Point {
-        self.walk.nearest(to, self.man.at)
-    }
     /// What the screen point belongs to.
     pub fn hit(&self, p: Point) -> Hit {
         if self.board.is_some() {
@@ -1094,7 +1098,7 @@ impl Game {
         format!("tree{kind}{}", plot.stage)
     }
     /// Where the float lands when the screen point is clicked: within reach, clear of pier and shore.
-    pub fn reach([x, y]: Point) -> Point {
+    fn reach([x, y]: Point) -> Point {
         let (dx, dy) = (x.min(690.) - 748., y - 640.);
         let distance = dx.hypot(dy).max(1.);
         let far = distance.clamp(90., 285.);
@@ -1333,7 +1337,9 @@ impl Game {
             }
             _ => {}
         }
-        if self.man.since >= act.length() && !(act == Act::Rest && self.stays_home()) {
+        if self.man.since >= act.length()
+            && !(act == Act::Rest && (self.stays_home() || !self.auto_work))
+        {
             self.man.act = None;
             self.finish(act);
         }
@@ -1531,22 +1537,21 @@ impl Game {
             self.smoke.push(puff);
         }
     }
-    /// After dark or in a storm he finishes what he is doing and goes home; otherwise idle hands
-    /// find work or go fishing.
+    /// After dark, in a storm or when he is not to work on his own he finishes what he is doing and
+    /// goes home; otherwise idle hands find work or go fishing.
     fn keep_day(&mut self) {
         let landing =
             self.line.on && matches!(self.line.phase, Phase::Bite | Phase::Reel | Phase::Show);
         if self.man.act.is_some() || self.board.is_some() || landing {
             return;
         }
-        if self.stays_home() {
+        let busy = !self.man.path.is_empty() || self.line.on;
+        let called = self.ordered && (busy || self.idle <= 12.);
+        if self.stays_home() || !self.auto_work && !called {
             if !self.man.inside && self.man.task != Some(Job::House) {
                 self.order(Job::House);
             }
-        } else if self.man.path.is_empty()
-            && !self.line.on
-            && self.idle > if self.ordered { 12. } else { 0.6 }
-        {
+        } else if self.auto_work && !busy && !called && self.idle > 0.6 {
             self.order(self.chore().unwrap_or(Job::Fish));
             self.ordered = false;
         }
@@ -1617,8 +1622,10 @@ mod tests {
     #[test]
     fn he_walks_to_the_pier_and_catches_fish_by_day() {
         let mut game = game(DAY);
-        play(&mut game, 240., DAY);
+        game.order(Job::Fish);
+        play(&mut game, 20., DAY);
         assert!(game.line.on, "{:?} {:?}", game.man.at, game.man.act);
+        play(&mut game, 220., DAY);
         assert!(game.progress.caught.iter().any(|c| c.count > 0));
         let pond = &game.progress.caught[POND_FISH..];
         assert!(pond.iter().all(|c| c.count == 0));
@@ -1626,7 +1633,9 @@ mod tests {
     #[test]
     fn he_goes_home_in_the_evening_and_nobody_calls_him_out() {
         let mut game = game(DAY);
-        play(&mut game, 60., DAY);
+        game.order(Job::Fish);
+        play(&mut game, 20., DAY);
+        assert!(!game.man.inside);
         play(&mut game, 90., 20.);
         assert!(game.man.inside && !game.is_asleep());
         assert!(!game.smoke.is_empty());
@@ -1743,9 +1752,10 @@ mod tests {
     #[test]
     fn rain_does_not_stop_him_but_a_storm_sends_him_home() {
         let mut game = game(DAY);
+        game.auto_work = true;
         game.sky = Sky::Rain;
         play(&mut game, 60., DAY);
-        assert!(game.line.on);
+        assert!(!game.man.inside);
         game.sky = Sky::Storm;
         play(&mut game, 60., DAY);
         assert!(game.man.inside && !game.is_asleep());
@@ -1754,7 +1764,35 @@ mod tests {
         assert!(game.man.inside && !game.smoke.is_empty());
         game.sky = Sky::Clear;
         play(&mut game, 60., DAY);
-        assert!(game.line.on);
+        assert!(!game.man.inside);
+    }
+    #[test]
+    fn told_not_to_work_he_goes_home_and_comes_out_only_when_called() {
+        // Whatever he is at: on his way, at work, or fishing, by himself or because of a click.
+        for (seconds, fishing) in [(1., false), (12., false), (20., true)] {
+            let mut game = game(DAY);
+            game.set_auto_work(true);
+            if fishing {
+                game.order(Job::Fish);
+            }
+            play(&mut game, seconds, DAY);
+            assert!(!game.man.inside && game.line.on == fishing);
+            game.set_auto_work(false);
+            play(&mut game, 60., DAY);
+            assert!(game.man.inside, "after {seconds} s: {:?}", game.man.task);
+            play(&mut game, 120., DAY);
+            assert!(game.man.inside);
+
+            game.progress.beds[5].stage = RIPE;
+            game.press(land::foot(BEDS[5]));
+            play(&mut game, 60., DAY);
+            assert_eq!(game.progress.beds[5].stage, 0);
+            assert!(game.man.inside);
+
+            game.set_auto_work(true);
+            play(&mut game, 20., DAY);
+            assert!(!game.man.inside);
+        }
     }
     #[test]
     fn the_weather_goes_on_when_the_clock_starts_over() {

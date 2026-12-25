@@ -783,7 +783,7 @@ mod tests {
                 unsafe { Renderer::new(hwnd as isize, size[0], size[1], None, fast) }.unwrap();
             let gpu = renderer.gpu.clone();
             let art = IslandGpu::create(&gpu.device, &pack).unwrap();
-            let paint = |renderer: &mut Renderer, game: &mut Game, at| {
+            let paint = |renderer: &mut Renderer, game: &Game| {
                 art.draw(
                     &gpu.device,
                     &gpu.context,
@@ -792,30 +792,23 @@ mod tests {
                     &mut renderer.island,
                     size,
                     game.language,
-                    |measure| view::draw(game, size, at, measure),
+                    |measure| view::draw(game, size, measure),
                 )
                 .unwrap();
             };
-            for (name, hour, seconds, sky, board, pointer) in [
-                ("morning", 9.5, 24., Sky::Clear, None, None),
-                (
-                    "noon-hover",
-                    12.,
-                    40.,
-                    Sky::Clear,
-                    None,
-                    Some([1484., 740.]),
-                ),
-                ("sunset", 17.8, 50., Sky::Clear, None, None),
-                ("evening", 20., 30., Sky::Clear, None, None),
-                ("night", 23., 30., Sky::Clear, None, None),
-                ("wind", 10., 30., Sky::Windy, None, None),
-                ("rain", 12., 30., Sky::Rain, None, None),
+            for (name, hour, seconds, sky, board) in [
+                ("morning", 9.5, 24., Sky::Clear, None),
+                ("noon", 12., 40., Sky::Clear, None),
+                ("sunset", 17.8, 50., Sky::Clear, None),
+                ("evening", 20., 30., Sky::Clear, None),
+                ("night", 23., 30., Sky::Clear, None),
+                ("wind", 10., 30., Sky::Windy, None),
+                ("rain", 12., 30., Sky::Rain, None),
                 // In the light of its first lightning.
-                ("storm", 14., 10., Sky::Storm, None, None),
-                ("storm-night", 23., 40., Sky::Storm, None, None),
-                ("fish-board", 10., 200., Sky::Clear, Some(Board::Fish), None),
-                ("crop-board", 10., 20., Sky::Clear, Some(Board::Goods), None),
+                ("storm", 14., 10., Sky::Storm, None),
+                ("storm-night", 23., 40., Sky::Storm, None),
+                ("fish-board", 10., 200., Sky::Clear, Some(Board::Fish)),
+                ("crop-board", 10., 20., Sky::Clear, Some(Board::Goods)),
             ] {
                 let now = Now { unix: 0., hour };
                 let mut game = Game::new(Progress::default(), now, 5);
@@ -827,7 +820,7 @@ mod tests {
                     game.update(1. / 30., now);
                 }
                 game.board = board;
-                paint(&mut renderer, &mut game, pointer);
+                paint(&mut renderer, &game);
                 if fast {
                     let (_, _, pixels) = renderer.read_back().unwrap();
                     std::fs::write(
@@ -839,7 +832,7 @@ mod tests {
                 if matches!(name, "morning" | "storm") {
                     let start = std::time::Instant::now();
                     for _ in 0..60 {
-                        paint(&mut renderer, &mut game, pointer);
+                        paint(&mut renderer, &game);
                     }
                     renderer.read_back().unwrap();
                     let each = start.elapsed().as_secs_f32() * 1000. / 60.;
@@ -867,7 +860,7 @@ mod tests {
                     let mut game = Game::new(progress, now, 5);
                     game.language = language;
                     game.board = Some(board);
-                    paint(&mut renderer, &mut game, None);
+                    paint(&mut renderer, &game);
                     let (_, _, pixels) = renderer.read_back().unwrap();
                     std::fs::write(folder.join(format!("{name}-{language:?}.bgra")), pixels)
                         .unwrap();

@@ -428,7 +428,7 @@ impl Pen {
             // The wallpaper is a layer of its own, where coloured text edges would show.
             context.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let brush = context.CreateSolidColorBrush(&D2D1_COLOR_F::default(), None)?;
-            let round = stroke(&factory, None)?;
+            let round = round_ends(&factory)?;
             Ok(Self {
                 factory,
                 context,
@@ -520,14 +520,6 @@ impl Pen {
                         });
                     })?;
                     ctx.DrawGeometry(&path, self.paint(color), *width, &self.round);
-                }
-                Ink::Dashes { points, offset } => {
-                    const WIDTH: f32 = 2.2;
-                    let line: Vec<_> = points[1..].iter().map(|p| at(*p)).collect();
-                    let path = self.path(points[0], |sink| sink.AddLines(&line))?;
-                    let dashes = stroke(&self.factory, Some(offset / WIDTH))?;
-                    let color = [1., 0.98, 0.86, 0.85];
-                    ctx.DrawGeometry(&path, self.paint(&color), WIDTH, &dashes);
                 }
                 Ink::Oval {
                     at: middle,
@@ -634,24 +626,17 @@ impl Pen {
         Ok(())
     }
 }
-/// Round line ends; with `dashes`, a dashed line that starts so many widths along.
-fn stroke(factory: &ID2D1Factory1, dashes: Option<f32>) -> Result<ID2D1StrokeStyle> {
-    let round = D2D1_CAP_STYLE_ROUND;
-    let (ends, style) = match dashes {
-        None => (round, D2D1_DASH_STYLE_SOLID),
-        Some(_) => (D2D1_CAP_STYLE_FLAT, D2D1_DASH_STYLE_CUSTOM),
-    };
+fn round_ends(factory: &ID2D1Factory1) -> Result<ID2D1StrokeStyle> {
     let desc = D2D1_STROKE_STYLE_PROPERTIES {
-        startCap: ends,
-        endCap: ends,
+        startCap: D2D1_CAP_STYLE_ROUND,
+        endCap: D2D1_CAP_STYLE_ROUND,
         dashCap: D2D1_CAP_STYLE_FLAT,
         lineJoin: D2D1_LINE_JOIN_ROUND,
         miterLimit: 1.,
-        dashStyle: style,
-        dashOffset: dashes.unwrap_or(0.),
+        dashStyle: D2D1_DASH_STYLE_SOLID,
+        dashOffset: 0.,
     };
-    let pattern = [4.1, 3.2];
-    unsafe { ID2D1Factory::CreateStrokeStyle(factory, &desc, dashes.map(|_| &pattern[..])) }
+    unsafe { ID2D1Factory::CreateStrokeStyle(factory, &desc, None) }
 }
 fn at([x, y]: [f32; 2]) -> Vector2 {
     Vector2 { X: x, Y: y }

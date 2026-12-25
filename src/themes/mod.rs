@@ -125,9 +125,7 @@ impl Scene {
                     }),
                 );
             }
-            Self::Island(island) => {
-                island.update(dt, pointer.filter(Touch::inside), options, language)
-            }
+            Self::Island(island) => island.update(dt, options, language),
         }
     }
     /// How this screen sounds now, and what happened on it since the last call.

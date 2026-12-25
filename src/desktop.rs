@@ -1348,12 +1348,7 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                 }
             }
             if let Some(dt) = clock.tick(Instant::now(), animated) {
-                let pointer = match theme {
-                    _ if !interaction => None,
-                    // The island outlines what is under the pointer, so it must really be there.
-                    Some(ThemeId::FishingIsland) => input.desktop_position(preview_window),
-                    _ => input.position(),
-                };
+                let pointer = input.position().filter(|_| interaction);
                 for wall in &mut walls {
                     if wall.scene.dragging() && GetCapture() != wall.hwnd {
                         wall.scene.cancel_drag();

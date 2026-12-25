@@ -71,7 +71,7 @@ Nhạc nền và Âm thanh cũng nằm ở đó, mặc định tắt. Âm thanh 
 
 ## Câu cá
 
-Ban ngày ông lão tự lo việc trên đảo: hái rồi gieo lại luống rau, rung cây lấy quả chín, chăm ao cá, xong lại ra cầu ngồi câu. Bấm vào cầu câu, luống rau, cây ăn quả hay ao cá thì ông làm việc đó trước. Nếu chỉ muốn ông ngồi câu, tắt "Ông lão tự làm việc" ở mục Theme. Hai sạp nhỏ gần bãi cát mở bảng cá và bảng rau củ quả, puwdesk nhớ những gì ông đã câu và hái được.
+Ban ngày ông lão tự lo việc trên đảo: hái rồi gieo lại luống rau, rung cây lấy quả chín, chăm ao cá, xong lại ra cầu ngồi câu. Bấm vào cầu câu, luống rau, cây ăn quả hay ao cá thì ông làm việc đó trước. Tắt "Ông lão tự làm việc" ở mục Theme thì ông về nhà, chỉ ra ngoài khi bạn bấm vào việc cần làm. Hai sạp nhỏ gần bãi cát mở bảng cá và bảng rau củ quả, puwdesk nhớ những gì ông đã câu và hái được.
 
 Trên đảo có năm loại cây ăn quả: xoài, cam, mận, bưởi và vú sữa. Sau nhà có mấy bụi tre, gà kiếm ăn trên bãi cỏ, vịt bơi trong ao. Đêm xuống hay lúc có bão thì gà vịt nằm nghỉ.
 

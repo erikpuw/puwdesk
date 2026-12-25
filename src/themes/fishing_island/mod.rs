@@ -64,8 +64,6 @@ pub struct Scene {
     shared: Rc<RefCell<Shared>>,
     /// This view's own clock: whichever is ahead moves the island, so it never runs twice as fast.
     clock: f64,
-    /// Where the pointer is, in scene points.
-    pointer: Option<Point>,
 }
 impl Scene {
     pub fn open(data: &Path) -> Self {
@@ -78,24 +76,15 @@ impl Scene {
                 file,
             })),
             clock: 0.,
-            pointer: None,
         }
     }
     pub fn beside(&self) -> Self {
         Self {
             shared: self.shared.clone(),
             clock: self.shared.borrow().clock,
-            pointer: None,
         }
     }
-    pub fn update(
-        &mut self,
-        dt: Duration,
-        pointer: Option<Touch>,
-        options: ThemeOptions,
-        language: Language,
-    ) {
-        self.pointer = pointer.map(scene_point);
+    pub fn update(&mut self, dt: Duration, options: ThemeOptions, language: Language) {
         self.clock += dt.as_secs_f64();
         let mut shared = self.shared.borrow_mut();
         let ahead = self.clock - shared.clock;
@@ -105,7 +94,7 @@ impl Scene {
         shared.clock = self.clock;
         shared.game.language = language;
         shared.game.reduced_motion = options.reduced_motion;
-        shared.game.auto_work = options.auto_work;
+        shared.game.set_auto_work(options.auto_work);
         shared.game.sky = options.mood.sky;
         let mut now = now();
         // Only the light and his day follow the choice; plants keep to the real clock.
@@ -121,12 +110,7 @@ impl Scene {
         size: [u32; 2],
         measure: &mut dyn FnMut(&str, view::Font) -> f32,
     ) -> view::Frame {
-        view::draw(
-            &mut self.shared.borrow_mut().game,
-            size,
-            self.pointer,
-            measure,
-        )
+        view::draw(&self.shared.borrow().game, size, measure)
     }
     pub fn language(&self) -> Language {
         self.shared.borrow().game.language
@@ -148,7 +132,6 @@ impl Scene {
         self.shared.borrow_mut().game.press(scene_point(touch));
     }
     pub fn pause(&mut self) {
-        self.pointer = None;
         let mut shared = self.shared.borrow_mut();
         if shared.game.unsaved {
             shared.save();

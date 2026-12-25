@@ -149,19 +149,6 @@ impl Input {
         let mut p = POINT { x: 0, y: 0 };
         (unsafe { GetCursorPos(&mut p) } != 0).then_some(p)
     }
-    /// The pointer while nothing but the desktop, icons included, is under it.
-    pub fn desktop_position(&self, preview: Option<HWND>) -> Option<POINT> {
-        self.position().filter(|p| {
-            let hwnd = unsafe { WindowFromPoint(*p) };
-            preview.map_or_else(
-                || {
-                    let class = class_name(hwnd);
-                    class == "SysListView32" || particle_target(&class, None)
-                },
-                |preview| hwnd == preview,
-            )
-        })
-    }
     pub fn release_uia(&self) {
         self.uia.borrow_mut().take();
     }

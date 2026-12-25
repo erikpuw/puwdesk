@@ -6,17 +6,17 @@ use super::{
     data::{FISH, GOODS, Rarity, SAILFISH},
     frame,
     game::{
-        Act, BitKind, Board, FIGHT, FULL_TREE, Game, Hit, Job, LANDED, LEAP, PUFF_LIFE, Phase,
-        RINGS, TAG_LIFE,
+        Act, BitKind, Board, FIGHT, FULL_TREE, Game, LANDED, LEAP, PUFF_LIFE, Phase, RINGS,
+        TAG_LIFE,
     },
     terrain::{
-        self as land, BAMBOO, BED, BEDS, BUCKET, FENCE_Y, FRUIT_SPOTS, H, HOUSE, KY, KZ, LAMP_OUT,
+        self as land, BAMBOO, BEDS, BUCKET, FENCE_Y, FRUIT_SPOTS, H, HOUSE, KY, KZ, LAMP_OUT,
         LAMP_UP, LAND_RECT, PALMS, PIER, POND, Point, SHORE_RECT, TREES, W, lerp, smooth,
     },
     yard::Bird,
 };
 use crate::{i18n::Words, themes::random_unit};
-use std::f32::consts::{FRAC_PI_4, PI, TAU};
+use std::f32::consts::{FRAC_PI_4, PI};
 
 type Rgb = [f32; 3];
 pub type Color = [f32; 4];
@@ -109,8 +109,6 @@ pub enum Ink {
         colors: [Color; 2],
         clip: [f32; 4],
     },
-    /// A dashed outline through the points, which runs along as `offset` changes.
-    Dashes { points: Vec<Point>, offset: f32 },
     /// Left, top, right, bottom.
     Box {
         rect: [f32; 4],
@@ -300,14 +298,8 @@ struct Painter<'a> {
 }
 
 /// `measure` tells how wide a text will be.
-pub fn draw(
-    game: &mut Game,
-    size: [u32; 2],
-    pointer: Option<Point>,
-    measure: &mut dyn FnMut(&str, Font) -> f32,
-) -> Frame {
+pub fn draw(game: &Game, size: [u32; 2], measure: &mut dyn FnMut(&str, Font) -> f32) -> Frame {
     let (scale, corner) = frame(size);
-    let hover = pointer.and_then(|p| outline(game, p));
     let calm = game.reduced_motion;
     let sway = if calm { 0. } else { game.time };
     let air = game.air();
@@ -416,7 +408,7 @@ pub fn draw(
         air,
         view,
     };
-    let pictures = painter.scene(hover, measure);
+    let pictures = painter.scene(measure);
     let Painter {
         quads, runs, ink, ..
     } = painter;
@@ -431,39 +423,6 @@ pub fn draw(
         scale,
         corner,
     }
-}
-
-/// The dashed outline of what the pointer is on.
-fn outline(game: &mut Game, p: Point) -> Option<Vec<Point>> {
-    let oval = |[x, y]: Point, [rx, ry]: Point| -> Vec<Point> {
-        (0..=40)
-            .map(|i| i as f32 / 40. * TAU)
-            .map(|a| [x + a.cos() * rx, y + a.sin() * ry])
-            .collect()
-    };
-    let round = |r: f32| [r, r * KZ];
-    Some(match game.hit(p) {
-        Hit::OpenBoard | Hit::Man | Hit::Pier | Hit::Calm => return None,
-        Hit::Sea => oval(Game::reach(p), round(16.)),
-        Hit::Job(job) => match job {
-            Job::Fish => return None,
-            Job::Bed(i) => {
-                let [x, y] = land::foot(BEDS[i]);
-                let (l, r) = (x - BED[0] - 8., x + BED[0] + 8.);
-                let (t, b) = (y - BED[1] - 16., y + BED[1] + 8.);
-                vec![[l, t], [r, t], [r, b], [l, b], [l, t]]
-            }
-            Job::Tree(i) => oval(land::foot(TREES[i]), round(34.)),
-            Job::Palm(i) => oval(land::foot(PALMS[i].at), round(27.)),
-            Job::House => oval(land::lift(land::door(), 0.), round(24.)),
-            Job::Board(board) => oval(land::foot(board.at()), [52., 18.]),
-            Job::Pond => (0..=60)
-                .map(|i| land::pond_edge(i as f32 / 60. * TAU, 0.93))
-                .map(|[x, z]| land::pool([x, z * KZ]))
-                .collect(),
-            Job::Walk(to) => oval(land::lift(game.nearest(to), 0.), round(15.)),
-        },
-    })
 }
 
 impl Painter<'_> {
@@ -535,11 +494,7 @@ impl Painter<'_> {
         );
     }
 
-    fn scene(
-        &mut self,
-        hover: Option<Vec<Point>>,
-        measure: &mut dyn FnMut(&str, Font) -> f32,
-    ) -> Option<Run> {
+    fn scene(&mut self, measure: &mut dyn FnMut(&str, Font) -> f32) -> Option<Run> {
         let game = self.game;
         let pose = self.pose();
         self.ground(&pose);
@@ -555,12 +510,6 @@ impl Painter<'_> {
         self.lightning();
         self.line(&pose, hand);
         self.drops();
-        if let Some(points) = hover {
-            self.ink.push(Ink::Dashes {
-                points,
-                offset: -game.time * 18.,
-            });
-        }
         self.words(measure);
         game.board.map(|board| self.board(board))
     }
@@ -1705,12 +1654,12 @@ mod tests {
             hour: 10.,
         };
         let mut game = Game::new(Progress::default(), now, 3);
-        let plain = draw(&mut game, [1920, 1080], None, &mut |_, _| 50.);
+        let plain = draw(&game, [1920, 1080], &mut |_, _| 50.);
         assert!(plain.pictures.is_none());
         let covered: u32 = plain.runs.iter().map(|r| r.count).sum();
         assert_eq!(covered as usize, plain.quads.len());
         game.board = Some(Board::Fish);
-        let open = draw(&mut game, [3440, 1440], None, &mut |_, _| 50.);
+        let open = draw(&game, [3440, 1440], &mut |_, _| 50.);
         assert_eq!(open.pictures.unwrap().count as usize, FISH.len());
         let below: u32 = open.runs.iter().map(|r| r.count).sum();
         assert_eq!(below, open.pictures.unwrap().first);
