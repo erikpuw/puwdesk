@@ -1,16 +1,20 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod install;
+#[path = "../../src/language.rs"]
+mod language;
 mod shortcut;
+mod words;
 
 use install::{
     default_install_dir, is_elevated, launch_installed_app, needs_elevation, perform_install,
     perform_uninstall, relaunch_elevated, remove_uninstaller, InstallOptions, APP_NAME, APP_VERSION,
 };
+use language::Language;
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use windows::core::{w, PCWSTR};
+use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_IGNORE, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN,
@@ -19,7 +23,7 @@ use windows::Win32::Graphics::Direct2D::Common::{
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1SolidColorBrush,
     ID2D1StrokeStyle, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_CAP_STYLE_ROUND,
-    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+    D2D1_ELLIPSE, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
     D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_LINE_JOIN_ROUND, D2D1_PRESENT_OPTIONS_NONE,
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT,
     D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE,
@@ -91,6 +95,7 @@ enum PrimaryAction {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Hit {
     Lang,
+    LangItem(Language),
     PathInput,
     Browse,
     ChkStartup,
@@ -104,7 +109,7 @@ enum Hit {
 struct CliArgs {
     mode: Mode,
     auto_run: bool,
-    is_vi: bool,
+    language: Language,
     dir: Option<PathBuf>,
     startup: bool,
     start_menu: bool,
@@ -127,7 +132,7 @@ impl CliArgs {
         let mut out = CliArgs {
             mode: if self_is_uninstaller { Mode::Uninstall } else { Mode::Install },
             auto_run: false,
-            is_vi: true,
+            language: Language::default(),
             dir: None,
             startup: false,
             start_menu: true,
@@ -146,8 +151,6 @@ impl CliArgs {
                     out.mode = Mode::Uninstall;
                     out.auto_run = true;
                 }
-                "--en" => out.is_vi = false,
-                "--vi" => out.is_vi = true,
                 "--dir" if i + 1 < args.len() => {
                     i += 1;
                     out.dir = Some(PathBuf::from(&args[i]));
@@ -160,7 +163,11 @@ impl CliArgs {
                 "--desktop=1" => out.desktop = true,
                 "--launch=0" => out.launch = false,
                 "--launch=1" => out.launch = true,
-                _ => {}
+                arg => {
+                    if let Some(language) = Language::ALL.into_iter().find(|l| l.pick(words::FLAG) == arg) {
+                        out.language = language;
+                    }
+                }
             }
             i += 1;
         }
@@ -168,8 +175,8 @@ impl CliArgs {
     }
 }
 
-fn build_elevate_args(mode: Mode, is_vi: bool, opts: &InstallOptions) -> String {
-    let lang = if is_vi { "--vi" } else { "--en" };
+fn build_elevate_args(mode: Mode, language: Language, opts: &InstallOptions) -> String {
+    let lang = language.pick(words::FLAG);
     let raw_dir = opts.install_dir.display().to_string().replace('"', "");
     let trimmed = raw_dir.trim_end_matches('\\');
     let dir_escaped = if trimmed.ends_with(':') {
@@ -243,6 +250,20 @@ impl From<RectF> for D2D_RECT_F {
     }
 }
 
+const LANG_BUTTON: RectF = rect(WIN_W - 22.0 - 132.0, 22.0, WIN_W - 22.0, 50.0);
+const LANG_ROW: f32 = 30.0;
+/// The open list of languages, right under its button.
+const LANG_LIST: RectF = rect(
+    LANG_BUTTON.left,
+    LANG_BUTTON.bottom + 2.0,
+    LANG_BUTTON.right,
+    LANG_BUTTON.bottom + 2.0 + 8.0 + LANG_ROW * Language::ALL.len() as f32,
+);
+fn lang_item(language: Language) -> RectF {
+    let top = LANG_LIST.top + 4.0 + LANG_ROW * language as usize as f32;
+    rect(LANG_LIST.left + 4.0, top, LANG_LIST.right - 4.0, top + LANG_ROW)
+}
+
 fn contains(r: RectF, x: f32, y: f32) -> bool {
     x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
 }
@@ -254,6 +275,8 @@ enum TextStyle {
     Body,
     Small,
     Btn,
+    Name,
+    NameOf(Language),
 }
 
 struct D2dGfx {
@@ -261,15 +284,102 @@ struct D2dGfx {
     rt: ID2D1HwndRenderTarget,
     brush: ID2D1SolidColorBrush,
     round_stroke: ID2D1StrokeStyle,
-    fmt_title: IDWriteTextFormat,
-    fmt_bold: IDWriteTextFormat,
-    fmt_body: IDWriteTextFormat,
-    fmt_small: IDWriteTextFormat,
-    fmt_btn: IDWriteTextFormat,
+    dwrite: IDWriteFactory,
+    fmt: Formats,
+    /// Each language's own name in its own font, by place in `Language::ALL`.
+    fmt_names: [IDWriteTextFormat; Language::ALL.len()],
+}
+
+/// The text styles in the font of one language.
+struct Formats {
+    title: IDWriteTextFormat,
+    bold: IDWriteTextFormat,
+    body: IDWriteTextFormat,
+    small: IDWriteTextFormat,
+    btn: IDWriteTextFormat,
+    /// The language button's: bold, left, centered on its height.
+    name: IDWriteTextFormat,
+}
+
+impl Formats {
+    fn new(dwrite: &IDWriteFactory, language: Language) -> Self {
+        Self {
+            title: text_format(dwrite, language, 20.0, true, false, false),
+            bold: text_format(dwrite, language, 13.0, true, false, false),
+            body: text_format(dwrite, language, 13.0, false, false, false),
+            small: text_format(dwrite, language, 11.5, false, false, true),
+            btn: text_format(dwrite, language, 13.0, true, true, false),
+            name: name_format(dwrite, language, true),
+        }
+    }
+}
+
+fn text_format(
+    dwrite: &IDWriteFactory,
+    language: Language,
+    size: f32,
+    bold: bool,
+    centered: bool,
+    wrap: bool,
+) -> IDWriteTextFormat {
+    unsafe {
+        let weight = if bold {
+            DWRITE_FONT_WEIGHT_SEMI_BOLD
+        } else {
+            DWRITE_FONT_WEIGHT_NORMAL
+        };
+        let fmt = dwrite
+            .CreateTextFormat(
+                &HSTRING::from(language.font()),
+                None,
+                weight,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                size,
+                w!(""),
+            )
+            .expect("CreateTextFormat failed");
+        let _ = fmt.SetTextAlignment(if centered {
+            DWRITE_TEXT_ALIGNMENT_CENTER
+        } else {
+            DWRITE_TEXT_ALIGNMENT_LEADING
+        });
+        let _ = fmt.SetParagraphAlignment(if centered {
+            DWRITE_PARAGRAPH_ALIGNMENT_CENTER
+        } else {
+            DWRITE_PARAGRAPH_ALIGNMENT_NEAR
+        });
+        let _ = fmt.SetWordWrapping(if wrap {
+            DWRITE_WORD_WRAPPING_WRAP
+        } else {
+            DWRITE_WORD_WRAPPING_NO_WRAP
+        });
+        if !wrap && !centered {
+            if let Ok(ellipsis) = dwrite.CreateEllipsisTrimmingSign(&fmt) {
+                let _ = fmt.SetTrimming(
+                    &DWRITE_TRIMMING {
+                        granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                        delimiter: 0,
+                        delimiterCount: 0,
+                    },
+                    Some(&ellipsis),
+                );
+            }
+        }
+        fmt
+    }
+}
+
+fn name_format(dwrite: &IDWriteFactory, language: Language, bold: bool) -> IDWriteTextFormat {
+    let fmt = text_format(dwrite, language, 13.0, bold, false, false);
+    unsafe {
+        let _ = fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    }
+    fmt
 }
 
 impl D2dGfx {
-    fn new(hwnd: HWND, px_w: i32, px_h: i32, dpi: f32) -> Self {
+    fn new(hwnd: HWND, px_w: i32, px_h: i32, dpi: f32, language: Language) -> Self {
         unsafe {
             let d2d: ID2D1Factory =
                 D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)
@@ -288,64 +398,15 @@ impl D2dGfx {
                 )
                 .expect("CreateStrokeStyle failed");
 
-            let mk_fmt = |size: f32, bold: bool, centered: bool, wrap: bool| -> IDWriteTextFormat {
-                let weight = if bold {
-                    DWRITE_FONT_WEIGHT_SEMI_BOLD
-                } else {
-                    DWRITE_FONT_WEIGHT_NORMAL
-                };
-                let fmt = dwrite
-                    .CreateTextFormat(
-                        w!("Segoe UI"),
-                        None,
-                        weight,
-                        DWRITE_FONT_STYLE_NORMAL,
-                        DWRITE_FONT_STRETCH_NORMAL,
-                        size,
-                        w!(""),
-                    )
-                    .expect("CreateTextFormat failed");
-                let _ = fmt.SetTextAlignment(if centered {
-                    DWRITE_TEXT_ALIGNMENT_CENTER
-                } else {
-                    DWRITE_TEXT_ALIGNMENT_LEADING
-                });
-                let _ = fmt.SetParagraphAlignment(if centered {
-                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER
-                } else {
-                    DWRITE_PARAGRAPH_ALIGNMENT_NEAR
-                });
-                let _ = fmt.SetWordWrapping(if wrap {
-                    DWRITE_WORD_WRAPPING_WRAP
-                } else {
-                    DWRITE_WORD_WRAPPING_NO_WRAP
-                });
-                if !wrap && !centered {
-                    if let Ok(ellipsis) = dwrite.CreateEllipsisTrimmingSign(&fmt) {
-                        let _ = fmt.SetTrimming(
-                            &DWRITE_TRIMMING {
-                                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-                                delimiter: 0,
-                                delimiterCount: 0,
-                            },
-                            Some(&ellipsis),
-                        );
-                    }
-                }
-                fmt
-            };
-
             let (rt, brush) = Self::create_target(&d2d, hwnd, px_w, px_h, dpi);
             Self {
                 d2d,
                 rt,
                 brush,
                 round_stroke,
-                fmt_title: mk_fmt(20.0, true, false, false),
-                fmt_bold: mk_fmt(13.0, true, false, false),
-                fmt_body: mk_fmt(13.0, false, false, false),
-                fmt_small: mk_fmt(11.5, false, false, true),
-                fmt_btn: mk_fmt(13.0, true, true, false),
+                fmt: Formats::new(&dwrite, language),
+                fmt_names: Language::ALL.map(|l| name_format(&dwrite, l, false)),
+                dwrite,
             }
         }
     }
@@ -407,11 +468,13 @@ impl D2dGfx {
     fn text(&self, s: &str, style: TextStyle, r: RectF, c: D2D1_COLOR_F) {
         let wide: Vec<u16> = s.encode_utf16().collect();
         let fmt = match style {
-            TextStyle::Title => &self.fmt_title,
-            TextStyle::Bold => &self.fmt_bold,
-            TextStyle::Body => &self.fmt_body,
-            TextStyle::Small => &self.fmt_small,
-            TextStyle::Btn => &self.fmt_btn,
+            TextStyle::Title => &self.fmt.title,
+            TextStyle::Bold => &self.fmt.bold,
+            TextStyle::Body => &self.fmt.body,
+            TextStyle::Small => &self.fmt.small,
+            TextStyle::Btn => &self.fmt.btn,
+            TextStyle::Name => &self.fmt.name,
+            TextStyle::NameOf(language) => &self.fmt_names[language as usize],
         };
         unsafe {
             self.brush.SetColor(&c);
@@ -456,6 +519,30 @@ impl D2dGfx {
         }
     }
 
+    fn line(&self, from: (f32, f32), to: (f32, f32), c: D2D1_COLOR_F, w: f32) {
+        let point = |(x, y): (f32, f32)| Vector2 { X: x, Y: y };
+        unsafe {
+            self.brush.SetColor(&c);
+            self.rt.DrawLine(point(from), point(to), &self.brush, w, Some(&self.round_stroke));
+        }
+    }
+
+    fn globe(&self, x: f32, y: f32, c: D2D1_COLOR_F) {
+        const R: f32 = 6.0;
+        unsafe {
+            self.brush.SetColor(&c);
+            for width in [R, 2.6] {
+                let ring = D2D1_ELLIPSE {
+                    point: Vector2 { X: x, Y: y },
+                    radiusX: width,
+                    radiusY: R,
+                };
+                self.rt.DrawEllipse(&ring, &self.brush, 1.2, None);
+            }
+        }
+        self.line((x - R, y), (x + R, y), c, 1.2);
+    }
+
     fn checkmark(&self, box_r: RectF, c: D2D1_COLOR_F) {
         unsafe {
             if let Ok(geo) = self.d2d.CreatePathGeometry() {
@@ -493,7 +580,8 @@ struct App {
     px_h: i32,
     gfx: D2dGfx,
     mode: Mode,
-    is_vi: bool,
+    language: Language,
+    lang_open: bool,
     dark: bool,
     elevated: bool,
     install_dir: PathBuf,
@@ -504,7 +592,10 @@ struct App {
     create_desktop: bool,
     launch_after: bool,
     status: Status,
-    message: String,
+    /// Why the last attempt failed.
+    error: String,
+    /// The failure was the user or Windows refusing administrator rights.
+    uac_refused: bool,
     installed_exe: Option<PathBuf>,
     hovered: Option<Hit>,
     tracking: bool,
@@ -533,7 +624,12 @@ impl App {
         if self.status == Status::Busy {
             return Vec::new();
         }
-        let mut out = vec![(Hit::Lang, rect(WIN_W - 22.0 - 44.0, 22.0, WIN_W - 22.0, 48.0))];
+        let mut out = vec![(Hit::Lang, LANG_BUTTON)];
+        if self.lang_open {
+            // Until the list closes, a click anywhere else only closes it.
+            out.extend(Language::ALL.map(|l| (Hit::LangItem(l), lang_item(l))));
+            return out;
+        }
         if self.mode == Mode::Install {
             out.push((Hit::PathInput, rect(36.0, 114.0, WIN_W - 160.0, 144.0)));
             out.push((Hit::Browse, rect(WIN_W - 152.0, 114.0, WIN_W - 36.0, 144.0)));
@@ -549,7 +645,7 @@ impl App {
             out.push((Hit::Cancel, rect(WIN_W - 22.0 - 92.0, by, WIN_W - 22.0, by + 34.0)));
             out.push((
                 Hit::Primary,
-                rect(WIN_W - 22.0 - 92.0 - 10.0 - 138.0, by, WIN_W - 22.0 - 92.0 - 10.0, by + 34.0),
+                rect(WIN_W - 22.0 - 92.0 - 10.0 - 150.0, by, WIN_W - 22.0 - 92.0 - 10.0, by + 34.0),
             ));
         }
         out
@@ -614,19 +710,24 @@ impl App {
 
         // Header
         g.text(&format!("{APP_NAME} v{APP_VERSION} Setup"), TextStyle::Title, rect(22.0, 18.0, 460.0, 46.0), text_pri);
-        let sub = match (self.mode, self.is_vi) {
-            (Mode::Install, true) => "Trình cài đặt hình nền động cho Windows",
-            (Mode::Install, false) => "Installer for a live wallpaper on Windows",
-            (Mode::Uninstall, true) => "Gỡ cài đặt puwdesk khỏi máy tính này",
-            (Mode::Uninstall, false) => "Uninstall puwdesk from this computer",
+        let say = |text| self.language.pick(text);
+        let sub = match self.mode {
+            Mode::Install => words::ABOUT,
+            Mode::Uninstall => words::UNINSTALL_TITLE,
         };
-        g.text(sub, TextStyle::Small, rect(22.0, 46.0, 460.0, 66.0), text_sec);
+        g.text(say(sub), TextStyle::Small, rect(22.0, 46.0, LANG_BUTTON.left - 8.0, 66.0), text_sec);
 
-        // EN / VI button
-        let lang_r = rect(WIN_W - 22.0 - 44.0, 22.0, WIN_W - 22.0, 48.0);
-        g.fill_rrect(lang_r, 6.0, if self.hovered == Some(Hit::Lang) { btn_hov } else { btn_bg });
-        g.stroke_rrect(lang_r, 6.0, border, 1.0);
-        g.text(if self.is_vi { "EN" } else { "VI" }, TextStyle::Btn, lang_r, text_pri);
+        if self.status != Status::Busy {
+            let r = LANG_BUTTON;
+            let y = (r.top + r.bottom) / 2.0;
+            g.fill_rrect(r, 6.0, if self.hovered == Some(Hit::Lang) { btn_hov } else { btn_bg });
+            g.stroke_rrect(r, 6.0, border, 1.0);
+            g.globe(r.left + 17.0, y, text_pri);
+            g.text(self.language.name(), TextStyle::Name, rect(r.left + 31.0, r.top, r.right - 24.0, r.bottom), text_pri);
+            let tip = (r.right - 15.0, y + 2.0);
+            g.line((tip.0 - 4.0, tip.1 - 4.0), tip, text_pri, 1.4);
+            g.line(tip, (tip.0 + 4.0, tip.1 - 4.0), text_pri, 1.4);
+        }
 
         // Card 1: Folder + options
         let card1_b = if self.mode == Mode::Install { 268.0 } else { 140.0 };
@@ -636,7 +737,7 @@ impl App {
 
         if self.mode == Mode::Install {
             g.text(
-                if self.is_vi { "Thư mục cài đặt" } else { "Installation folder" },
+                say(words::INSTALL_DIR),
                 TextStyle::Bold,
                 rect(36.0, 90.0, 360.0, 110.0),
                 text_pri,
@@ -665,36 +766,32 @@ impl App {
             let browse_r = rect(WIN_W - 152.0, 114.0, WIN_W - 36.0, 144.0);
             g.fill_rrect(browse_r, 6.0, if self.hovered == Some(Hit::Browse) { btn_hov } else { btn_bg });
             g.stroke_rrect(browse_r, 6.0, border, 1.0);
-            g.text(if self.is_vi { "Chọn thư mục…" } else { "Browse…" }, TextStyle::Btn, browse_r, text_pri);
+            g.text(say(words::BROWSE), TextStyle::Btn, browse_r, text_pri);
 
             let checkboxes = [
                 (
                     Hit::ChkStartup,
                     154.0,
                     self.enable_startup,
-                    if self.is_vi {
-                        "Khởi động cùng Windows"
-                    } else {
-                        "Start with Windows"
-                    },
+                    say(words::START_WITH_WINDOWS),
                 ),
                 (
                     Hit::ChkStartMenu,
                     180.0,
                     self.create_start_menu,
-                    if self.is_vi { "Tạo lối tắt trong Start Menu" } else { "Create Start Menu shortcut" },
+                    say(words::START_MENU),
                 ),
                 (
                     Hit::ChkDesktop,
                     206.0,
                     self.create_desktop,
-                    if self.is_vi { "Tạo lối tắt ngoài Desktop" } else { "Create Desktop shortcut" },
+                    say(words::DESKTOP),
                 ),
                 (
                     Hit::ChkLaunch,
                     232.0,
                     self.launch_after,
-                    if self.is_vi { "Mở puwdesk sau khi cài xong" } else { "Launch puwdesk after installation" },
+                    say(words::LAUNCH),
                 ),
             ];
             for (hit, y, checked, label) in checkboxes {
@@ -710,13 +807,13 @@ impl App {
             }
         } else {
             g.text(
-                if self.is_vi { "Gỡ cài đặt puwdesk khỏi máy tính này" } else { "Uninstall puwdesk from this computer" },
+                say(words::UNINSTALL_TITLE),
                 TextStyle::Bold,
                 rect(36.0, 90.0, WIN_W - 36.0, 110.0),
                 text_pri,
             );
             g.text(
-                &format!("{}: {}", if self.is_vi { "Thư mục" } else { "Folder" }, self.install_dir.display()),
+                &format!("{}: {}", say(words::FOLDER), self.install_dir.display()),
                 TextStyle::Small,
                 rect(36.0, 112.0, WIN_W - 36.0, 132.0),
                 text_sec,
@@ -736,29 +833,21 @@ impl App {
         g.stroke_rrect(card2, 8.0, border, 1.0);
 
         g.text(
-            if self.is_vi { "Quyền & thay đổi trên máy" } else { "Permissions & system changes" },
+            say(words::CHANGES),
             TextStyle::Bold,
             rect(36.0, c2_top + 10.0, WIN_W - 36.0, c2_top + 28.0),
             text_pri,
         );
         let (uac_txt, uac_col) = if self.elevated {
-            (if self.is_vi { "• Quyền quản trị (UAC): Đã cấp" } else { "• Administrator (UAC): Granted" }, ok_col)
+            (say(words::UAC_GRANTED), ok_col)
         } else if need_uac {
             (
-                if self.is_vi {
-                    "• Quyền quản trị (UAC): Sẽ hỏi khi bấm để ghi vào thư mục hệ thống"
-                } else {
-                    "• Administrator (UAC): Will prompt to write the system folder"
-                },
+                say(words::UAC_ASKS),
                 warn_col,
             )
         } else {
             (
-                if self.is_vi {
-                    "• Quyền quản trị (UAC): Không cần (cài trong thư mục người dùng)"
-                } else {
-                    "• Administrator (UAC): Not required (user folder install)"
-                },
+                say(words::UAC_NOT_NEEDED),
                 ok_col,
             )
         };
@@ -766,53 +855,37 @@ impl App {
 
         let detail_txt = match self.mode {
             Mode::Install => {
-                let startup = if self.enable_startup {
-                    if self.is_vi {
-                        "• Thêm puwdesk vào danh sách khởi động của Windows (không cần UAC)"
-                    } else {
-                        "• Adds puwdesk to Windows startup (no UAC needed)"
-                    }
-                } else if self.is_vi {
-                    "• Không tự khởi động cùng Windows"
+                let startup = say(if self.enable_startup {
+                    words::ADDS_STARTUP
                 } else {
-                    "• puwdesk will not start with Windows"
-                };
-                let reg = if self.is_vi {
-                    "• Đăng ký gỡ cài đặt trong Windows Settings -> Apps"
-                } else {
-                    "• Registers uninstall entry in Windows Settings -> Apps"
-                };
+                    words::NO_STARTUP
+                });
+                let reg = say(words::REGISTERS);
                 format!("{startup}\n{reg}")
             }
             Mode::Uninstall => {
-                if self.is_vi {
-                    "• Tắt puwdesk, xoá mục khởi động, lối tắt và mục Settings -> Apps\n• Giữ nguyên cài đặt người dùng tại %LOCALAPPDATA%\\PuwDesk".into()
-                } else {
-                    "• Stops puwdesk, removes startup entry, shortcuts and Settings -> Apps entry\n• Keeps user settings in %LOCALAPPDATA%\\PuwDesk".into()
-                }
+                format!("{}
+{}", say(words::REMOVES), say(words::KEEPS))
             }
         };
         g.text(&detail_txt, TextStyle::Small, rect(36.0, c2_top + 50.0, WIN_W - 36.0, c2_bot - 6.0), text_sec);
 
         // Footer note & status message
         g.text(
-            if self.is_vi {
-                "Bản cài đặt chưa có chữ ký số (Unsigned) · Chỉ tải từ github.com/erikpuw/puwdesk"
-            } else {
-                "Unsigned installer build · Download only from github.com/erikpuw/puwdesk"
-            },
+            say(words::UNSIGNED),
             TextStyle::Small,
             rect(22.0, c2_bot + 8.0, WIN_W - 22.0, c2_bot + 24.0),
             text_sec,
         );
 
-        if !self.message.is_empty() {
+        let message = self.message();
+        if !message.is_empty() {
             let col = match self.status {
                 Status::Done => accent,
                 Status::Failed => err_col,
                 Status::Ready | Status::Busy => text_sec,
             };
-            g.text(&self.message, TextStyle::Small, rect(22.0, c2_bot + 28.0, WIN_W - 22.0, self.win_h() - 62.0), col);
+            g.text(&message, TextStyle::Small, rect(22.0, c2_bot + 28.0, WIN_W - 22.0, self.win_h() - 62.0), col);
         }
 
         // Bottom buttons
@@ -820,37 +893,49 @@ impl App {
         if self.status == Status::Done {
             let fin_r = rect(WIN_W - 22.0 - 116.0, by, WIN_W - 22.0, by + 34.0);
             g.fill_rrect(fin_r, 6.0, if self.hovered == Some(Hit::Primary) { accent_hov } else { accent });
-            g.text(if self.is_vi { "Hoàn tất" } else { "Finish" }, TextStyle::Btn, fin_r, accent_ink);
+            g.text(say(words::FINISH), TextStyle::Btn, fin_r, accent_ink);
         } else if self.status == Status::Busy {
             let busy_r = rect(WIN_W - 22.0 - 148.0, by, WIN_W - 22.0, by + 34.0);
             g.fill_rrect(busy_r, 6.0, btn_bg);
             g.stroke_rrect(busy_r, 6.0, border, 1.0);
-            let busy_txt = match (self.mode, self.is_vi) {
-                (Mode::Install, true) => "Đang cài đặt…",
-                (Mode::Install, false) => "Installing…",
-                (Mode::Uninstall, true) => "Đang gỡ…",
-                (Mode::Uninstall, false) => "Uninstalling…",
-            };
+            let busy_txt = say(match self.mode {
+                Mode::Install => words::INSTALLING,
+                Mode::Uninstall => words::UNINSTALLING,
+            });
             g.text(busy_txt, TextStyle::Btn, busy_r, text_sec);
         } else {
-            let pri_r = rect(WIN_W - 22.0 - 92.0 - 10.0 - 138.0, by, WIN_W - 22.0 - 92.0 - 10.0, by + 34.0);
+            let pri_r = rect(WIN_W - 22.0 - 92.0 - 10.0 - 150.0, by, WIN_W - 22.0 - 92.0 - 10.0, by + 34.0);
             g.fill_rrect(pri_r, 6.0, if self.hovered == Some(Hit::Primary) { accent_hov } else { accent });
-            let pri_txt = match (self.mode, self.is_vi, need_uac && !self.elevated) {
-                (Mode::Install, true, true) => "Cài đặt (UAC)",
-                (Mode::Install, true, false) => "Cài đặt",
-                (Mode::Install, false, true) => "Install (UAC)",
-                (Mode::Install, false, false) => "Install",
-                (Mode::Uninstall, true, true) => "Gỡ cài đặt (UAC)",
-                (Mode::Uninstall, true, false) => "Gỡ cài đặt",
-                (Mode::Uninstall, false, true) => "Uninstall (UAC)",
-                (Mode::Uninstall, false, false) => "Uninstall",
-            };
-            g.text(pri_txt, TextStyle::Btn, pri_r, accent_ink);
+            let mut pri_txt = say(match self.mode {
+                Mode::Install => words::INSTALL,
+                Mode::Uninstall => words::UNINSTALL,
+            })
+            .to_string();
+            if need_uac && !self.elevated {
+                pri_txt.push_str(" (UAC)");
+            }
+            g.text(&pri_txt, TextStyle::Btn, pri_r, accent_ink);
 
             let can_r = rect(WIN_W - 22.0 - 92.0, by, WIN_W - 22.0, by + 34.0);
             g.fill_rrect(can_r, 6.0, if self.hovered == Some(Hit::Cancel) { btn_hov } else { btn_bg });
             g.stroke_rrect(can_r, 6.0, border, 1.0);
-            g.text(if self.is_vi { "Đóng" } else { "Cancel" }, TextStyle::Btn, can_r, text_pri);
+            g.text(say(words::CLOSE), TextStyle::Btn, can_r, text_pri);
+        }
+
+        if self.lang_open {
+            g.fill_rrect(LANG_LIST, 8.0, card);
+            g.stroke_rrect(LANG_LIST, 8.0, border, 1.0);
+            for language in Language::ALL {
+                let r = lang_item(language);
+                let current = language == self.language;
+                if current || self.hovered == Some(Hit::LangItem(language)) {
+                    g.fill_rrect(r, 6.0, btn_hov);
+                }
+                g.text(language.name(), TextStyle::NameOf(language), rect(r.left + 8.0, r.top, r.right - 24.0, r.bottom), text_pri);
+                if current {
+                    g.checkmark(rect(r.right - 24.0, r.top + 7.0, r.right - 8.0, r.top + 23.0), text_pri);
+                }
+            }
         }
 
         let end_res = unsafe { g.rt.EndDraw(None, None) };
@@ -860,6 +945,32 @@ impl App {
                 self.repaint();
             }
         }
+    }
+
+    /// What the window reports below the cards.
+    fn message(&self) -> String {
+        let say = |text| self.language.pick(text);
+        match (self.status, self.mode) {
+            (Status::Ready, _) => String::new(),
+            (Status::Busy, Mode::Install) => say(words::INSTALL_WAIT).into(),
+            (Status::Busy, Mode::Uninstall) => say(words::UNINSTALL_WAIT).into(),
+            (Status::Done, Mode::Install) => {
+                let dir = self.installed_exe.as_deref().and_then(Path::parent).unwrap_or(&self.install_dir);
+                say(words::INSTALLED)
+                    .replace("{app}", &format!("{APP_NAME} v{APP_VERSION}"))
+                    .replace("{}", &dir.display().to_string())
+            }
+            (Status::Done, Mode::Uninstall) => say(words::UNINSTALLED).into(),
+            (Status::Failed, _) if self.uac_refused => say(words::UAC_REFUSED).replace("{}", &self.error),
+            (Status::Failed, _) => self.error.clone(),
+        }
+    }
+
+    fn fail(&mut self, error: String, uac_refused: bool) {
+        self.status = Status::Failed;
+        self.error = error;
+        self.uac_refused = uac_refused;
+        self.repaint();
     }
 
     fn prepare_primary(&mut self) -> PrimaryAction {
@@ -880,18 +991,12 @@ impl App {
             Mode::Uninstall => true,
         };
         if need_uac && !self.elevated {
-            let args = build_elevate_args(self.mode, self.is_vi, &opts);
+            let args = build_elevate_args(self.mode, self.language, &opts);
             return PrimaryAction::Elevate(args);
         }
 
         self.status = Status::Busy;
         self.hovered = None;
-        self.message = match (self.mode, self.is_vi) {
-            (Mode::Install, true) => "Đang cài đặt puwdesk, vui lòng chờ…".into(),
-            (Mode::Install, false) => "Installing puwdesk, please wait…".into(),
-            (Mode::Uninstall, true) => "Đang gỡ cài đặt puwdesk, vui lòng chờ…".into(),
-            (Mode::Uninstall, false) => "Uninstalling puwdesk, please wait…".into(),
-        };
         self.repaint();
 
         match self.mode {
@@ -903,34 +1008,11 @@ impl App {
     fn apply_work_result(&mut self, res: WorkResult) {
         match res {
             WorkResult::Install(Ok(exe)) => {
-                let installed_dir = exe
-                    .parent()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_else(|| self.install_dir.display().to_string());
                 self.installed_exe = Some(exe);
                 self.status = Status::Done;
-                self.message = if self.is_vi {
-                    format!("Đã cài đặt thành công {APP_NAME} v{APP_VERSION} tại {installed_dir}")
-                } else {
-                    format!("{APP_NAME} v{APP_VERSION} installed to {installed_dir}")
-                };
             }
-            WorkResult::Install(Err(err)) => {
-                self.status = Status::Failed;
-                self.message = err;
-            }
-            WorkResult::Uninstall(Ok(())) => {
-                self.status = Status::Done;
-                self.message = if self.is_vi {
-                    format!("Đã gỡ cài đặt {APP_NAME} khỏi máy.")
-                } else {
-                    format!("{APP_NAME} has been uninstalled.")
-                };
-            }
-            WorkResult::Uninstall(Err(err)) => {
-                self.status = Status::Failed;
-                self.message = err;
-            }
+            WorkResult::Uninstall(Ok(())) => self.status = Status::Done,
+            WorkResult::Install(Err(err)) | WorkResult::Uninstall(Err(err)) => return self.fail(err, false),
         }
         self.repaint();
     }
@@ -942,7 +1024,21 @@ impl App {
         }
     }
 
+    /// Leaves the path box, back to the last folder if it was emptied, and closes the language list.
+    fn click_away(&mut self) {
+        self.lang_open = false;
+        if self.editing_path {
+            self.editing_path = false;
+            self.set_path_from_text();
+            self.path_text = self.install_dir.display().to_string();
+        }
+    }
+
     fn on_char(&mut self, ch: char) {
+        if ch == '\u{1B}' && self.lang_open {
+            self.lang_open = false;
+            return self.repaint();
+        }
         if !self.editing_path || self.status == Status::Busy || self.status == Status::Done {
             return;
         }
@@ -955,15 +1051,7 @@ impl App {
                 // Ctrl+Backspace: clear entire path
                 self.path_text.clear();
             }
-            '\r' | '\u{1B}' => {
-                self.editing_path = false;
-                if self.path_text.trim().is_empty() {
-                    self.path_text = self.install_dir.display().to_string();
-                } else {
-                    self.set_path_from_text();
-                    self.path_text = self.install_dir.display().to_string();
-                }
-            }
+            '\r' | '\u{1B}' => self.click_away(),
             '\u{16}' => {
                 // Ctrl+V paste
                 if let Some(clip) = read_clipboard_text(self.hwnd) {
@@ -991,17 +1079,16 @@ impl App {
     }
 
     fn on_click(&mut self, hit: Hit) -> PrimaryAction {
-        if hit != Hit::PathInput && self.editing_path {
-            self.editing_path = false;
-            if self.path_text.trim().is_empty() {
-                self.path_text = self.install_dir.display().to_string();
-            } else {
-                self.set_path_from_text();
-                self.path_text = self.install_dir.display().to_string();
-            }
+        let was_open = self.lang_open;
+        if hit != Hit::PathInput {
+            self.click_away();
         }
         match hit {
-            Hit::Lang => self.is_vi = !self.is_vi,
+            Hit::Lang => self.lang_open = !was_open,
+            Hit::LangItem(language) => {
+                self.language = language;
+                self.gfx.fmt = Formats::new(&self.gfx.dwrite, language);
+            }
             Hit::PathInput => {
                 if self.status != Status::Done && self.status != Status::Busy {
                     self.editing_path = true;
@@ -1069,13 +1156,7 @@ fn execute_primary_action(hwnd: HWND, action: PrimaryAction) {
                 APP.with(|a| {
                     if let Ok(mut guard) = a.try_borrow_mut() {
                         if let Some(app) = guard.as_mut() {
-                            app.status = Status::Failed;
-                            app.message = if app.is_vi {
-                                format!("Đã huỷ xin quyền quản trị (UAC): {err}")
-                            } else {
-                                format!("UAC elevation cancelled: {err}")
-                            };
-                            app.repaint();
+                            app.fail(err.to_string(), true);
                         }
                     }
                 });
@@ -1207,16 +1288,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                         a.try_borrow_mut().ok().and_then(|mut g| {
                             g.as_mut().map(|app| {
                                 app.editing_path = false;
-                                (app.hwnd, app.install_dir.clone(), app.is_vi)
+                                (app.hwnd, app.install_dir.clone(), app.language)
                             })
                         })
                     });
-                    if let Some((owner, cur_dir, is_vi)) = info {
-                        let title = if is_vi {
-                            "Chọn thư mục cài đặt puwdesk"
-                        } else {
-                            "Choose puwdesk installation folder"
-                        };
+                    if let Some((owner, cur_dir, language)) = info {
+                        let title = language.pick(words::PICK_DIR);
                         if let Some(chosen) = shortcut::pick_folder(Some(owner), &cur_dir, title) {
                             APP.with(|a| {
                                 if let Ok(mut guard) = a.try_borrow_mut() {
@@ -1242,16 +1319,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 APP.with(|a| {
                     if let Ok(mut guard) = a.try_borrow_mut() {
                         if let Some(app) = guard.as_mut() {
-                            if app.editing_path {
-                                app.editing_path = false;
-                                if app.path_text.trim().is_empty() {
-                                    app.path_text = app.install_dir.display().to_string();
-                                } else {
-                                    app.set_path_from_text();
-                                    app.path_text = app.install_dir.display().to_string();
-                                }
-                                app.repaint();
-                            }
+                            app.click_away();
+                            app.repaint();
                         }
                     }
                 });
@@ -1373,7 +1442,7 @@ fn main() {
         };
         RegisterClassExW(&wc);
 
-        let title = windows::core::HSTRING::from(format!("{APP_NAME} v{APP_VERSION} Setup"));
+        let title = HSTRING::from(format!("{APP_NAME} v{APP_VERSION} Setup"));
         let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
@@ -1416,7 +1485,7 @@ fn main() {
         let sy = (GetSystemMetricsForDpi(SM_CYSCREEN, dpi_u32) - wh) / 2;
         let _ = SetWindowPos(hwnd, None, sx.max(0), sy.max(0), ww, wh, SWP_NOZORDER);
 
-        let gfx = D2dGfx::new(hwnd, px_w, px_h, dpi);
+        let gfx = D2dGfx::new(hwnd, px_w, px_h, dpi, cli.language);
         let initial_dir = cli.dir.unwrap_or_else(|| {
             if cli.mode == Mode::Uninstall {
                 std::env::current_exe()
@@ -1436,7 +1505,8 @@ fn main() {
             px_h,
             gfx,
             mode: cli.mode,
-            is_vi: cli.is_vi,
+            language: cli.language,
+            lang_open: false,
             dark,
             elevated: is_elevated(),
             install_dir: initial_dir,
@@ -1447,7 +1517,8 @@ fn main() {
             create_desktop: cli.desktop,
             launch_after: cli.launch,
             status: Status::Ready,
-            message: String::new(),
+            error: String::new(),
+            uac_refused: false,
             installed_exe: None,
             hovered: None,
             tracking: false,
@@ -1480,7 +1551,7 @@ mod tests {
             enable_startup: true,
             launch_after: true,
         };
-        let args = build_elevate_args(Mode::Install, true, &opts);
+        let args = build_elevate_args(Mode::Install, Language::Vi, &opts);
         assert_eq!(
             args,
             r#"--auto-install --vi --dir "C:\Program Files\puwdesk" --startup=1 --startmenu=1 --desktop=0 --launch=1"#
@@ -1505,11 +1576,29 @@ mod tests {
         let parsed = CliArgs::parse_from(false, &raw);
         assert!(parsed.mode == Mode::Install);
         assert!(parsed.auto_run);
-        assert!(!parsed.is_vi);
+        assert!(parsed.language == Language::En);
         assert_eq!(parsed.dir, Some(PathBuf::from(r"C:\Program Files\puwdesk")));
         assert!(!parsed.startup);
         assert!(parsed.start_menu);
         assert!(!parsed.desktop);
         assert!(parsed.launch);
+    }
+
+    #[test]
+    fn the_elevated_copy_keeps_the_language() {
+        let opts = InstallOptions {
+            install_dir: PathBuf::from(r"C:\puwdesk"),
+            create_start_menu: true,
+            create_desktop: true,
+            enable_startup: false,
+            launch_after: true,
+        };
+        for language in Language::ALL {
+            for mode in [Mode::Install, Mode::Uninstall] {
+                let args = build_elevate_args(mode, language, &opts);
+                let args: Vec<String> = args.split(' ').map(String::from).collect();
+                assert!(CliArgs::parse_from(false, &args).language == language);
+            }
+        }
     }
 }

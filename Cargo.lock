@@ -248,6 +248,7 @@ dependencies = [
  "flate2",
  "ico",
  "image",
+ "serde",
  "windows",
  "windows-core",
  "windows-numerics",
