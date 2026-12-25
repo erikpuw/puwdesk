@@ -67,7 +67,7 @@ pub const TREES: [Point; 5] = [
     [1366., 411.],
 ];
 /// Clumps of bamboo behind the house, clear of its roof.
-pub const BAMBOO: [Point; 3] = [[1862., 206.], [1776., 152.], [1470., 200.]];
+pub const BAMBOO: [Point; 3] = [[1892., 292.], [1806., 212.], [1452., 262.]];
 pub struct Palm {
     pub at: Point,
     pub height: f32,
