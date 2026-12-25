@@ -1,9 +1,17 @@
 pub const FLORA_COUNT: usize = 12;
 pub const SPRITE_COUNT: usize = 25;
 /// Seconds one visit of the bird, butterfly and bee lasts.
-pub const VISITS: [f32; 3] = [BIRD_ARRIVE + BIRD_GROUND + 4., 14., 14.];
-/// The bird flies in for this long, then forages on the grass for `BIRD_GROUND` seconds.
-const BIRD_ARRIVE: f32 = 4.;
+pub const VISITS: [f32; 3] = [
+    BIRD_FLIGHT + BIRD_GROUND + BIRD_FLIGHT,
+    FLIGHT + REST + FLIGHT,
+    FLIGHT + REST + FLIGHT,
+];
+/// The butterfly and the bee fly in for `FLIGHT` seconds, sit for `REST`, then fly off. At 30 frames
+/// per second anything faster is seen moving in steps.
+const FLIGHT: f32 = 7.;
+const REST: f32 = 6.;
+/// The bird flies in for this long, forages on the grass for `BIRD_GROUND` seconds and flies off as slowly.
+const BIRD_FLIGHT: f32 = 8.;
 const BIRD_GROUND: f32 = 12.;
 /// Where the bird lands, and how far along the grass it may hop either side.
 const BIRD_LANDING: [f32; 2] = [0.56, 0.565];
@@ -76,6 +84,14 @@ fn sprite(tile: u32, point: [f32; 2], size: [f32; 2], anchor_y: f32) -> SpriteUn
     }
 }
 
+/// Moves an animal's wings between its two pictures, one whole swing per beat; the shader folds them
+/// through the poses between. `pivot[3]` carries the second picture and, after the point, the swing.
+pub(super) fn flap(animal: &mut SpriteUniform, tiles: [u32; 2], beats: f32) {
+    let swing = 0.5 - 0.5 * (beats * std::f32::consts::PI).cos();
+    animal.atlas[0] = tiles[0] as f32;
+    animal.pivot[3] = tiles[1] as f32 + swing * 0.99;
+}
+
 /// Gentle float of the whole island in art uv: two slow swells so it never looks like a loop.
 /// Everything attached to the island (terrain, tree, plants, pond, loot ground) moves by this.
 pub fn island_offset(time: f32, reduced_motion: bool) -> [f32; 2] {
@@ -118,17 +134,22 @@ fn visit(
     perch: [f32; 2],
     to: [f32; 2],
 ) -> Option<([f32; 2], bool, f32)> {
-    if !(0. ..14.).contains(&phase) {
+    let total = FLIGHT + REST + FLIGHT;
+    if !(0. ..total).contains(&phase) {
         None
-    } else if phase < 4. {
-        Some((flight(from, perch, phase / 4.), false, (phase * 3.).min(1.)))
-    } else if phase < 10. {
+    } else if phase < FLIGHT {
+        Some((
+            flight(from, perch, phase / FLIGHT),
+            false,
+            (phase * 3.).min(1.),
+        ))
+    } else if phase < FLIGHT + REST {
         Some((perch, true, 1.))
     } else {
         Some((
-            flight(perch, to, (phase - 10.) / 4.),
+            flight(perch, to, (phase - FLIGHT - REST) / FLIGHT),
             false,
-            ((14. - phase) * 3.).min(1.),
+            ((total - phase) * 3.).min(1.),
         ))
     }
 }
@@ -208,9 +229,9 @@ pub fn sprites(
         if !reduced_motion {
             let front = (time * 0.06).fract() * 1.4 - 0.2;
             let envelope = (1. - (point[0] - front).abs() / 0.28).max(0.).powi(2);
-            let gust = (time * 2.4 - point[0] * 6.).sin() * envelope * 0.007;
+            let gust = (time * 2.4 - point[0] * 6.).sin() * envelope * 0.009;
             plant.atlas[3] =
-                (gust + (time * 1.1 + index as f32).sin() * 0.0006 + pointer_wind * 0.25)
+                (gust + (time * 1.1 + index as f32).sin() * 0.0022 + pointer_wind * 0.25)
                     * if anchor < 0.5 { 1. } else { 0.5 };
         }
         data[index] = plant;
@@ -226,27 +247,29 @@ pub fn sprites(
     // The bird crosses the whole visible sky, so it enters and leaves past the screen edges
     // (`span` is the visible range in painting widths; wide screens show sky beyond 0..1).
     let bird_phase = phases[0];
-    let ground_end = BIRD_ARRIVE + BIRD_GROUND;
+    let ground_end = BIRD_FLIGHT + BIRD_GROUND;
     let departure = forage(BIRD_GROUND - 0.001, bird_seed).0;
     let perch = [departure[0], BIRD_LANDING[1]];
     if (0. ..VISITS[0]).contains(&bird_phase) {
-        let flap = 8 + ((time * 8.) as u32 & 1);
-        let (point, tile, facing, tilt, opacity) = if bird_phase < BIRD_ARRIVE {
+        let (point, flying, facing, tilt, opacity) = if bird_phase < BIRD_FLIGHT {
             let point = flight(
                 [span[0] - 0.08, 0.28],
                 BIRD_LANDING,
-                bird_phase / BIRD_ARRIVE,
+                bird_phase / BIRD_FLIGHT,
             );
-            (point, flap, 1., 0., (bird_phase * 3.).min(1.))
+            (point, true, 1., 0., (bird_phase * 3.).min(1.))
         } else if bird_phase < ground_end {
-            let ([x, lift], facing, tilt) = forage(bird_phase - BIRD_ARRIVE, bird_seed);
-            ([x, BIRD_LANDING[1] - lift], 10, facing, tilt, 1.)
+            let ([x, lift], facing, tilt) = forage(bird_phase - BIRD_FLIGHT, bird_seed);
+            ([x, BIRD_LANDING[1] - lift], false, facing, tilt, 1.)
         } else {
             let progress = (bird_phase - ground_end) / (VISITS[0] - ground_end);
             let point = flight(perch, [span[1] + 0.08, 0.26], progress);
-            (point, flap, 1., 0., ((VISITS[0] - bird_phase) * 3.).min(1.))
+            (point, true, 1., 0., ((VISITS[0] - bird_phase) * 3.).min(1.))
         };
-        data[12] = sprite(tile, point, [0.065, 0.116], 0.73);
+        data[12] = sprite(10, point, [0.065, 0.116], 0.73);
+        if flying {
+            flap(&mut data[12], [8, 9], time * 6.);
+        }
         data[12].atlas[1] = facing;
         data[12].atlas[2] = opacity;
         data[12].pivot[2] = tilt * facing;
@@ -255,27 +278,21 @@ pub fn sprites(
     if let Some((point, perched, opacity)) =
         visit(phases[1], [0.12, 0.43], butterfly_perch, [0.05, 0.28])
     {
-        let tile = if perched {
-            13
-        } else {
-            12 + ((time * 5.) as u32 & 1)
-        };
-        data[13] = sprite(tile, point, [0.026, 0.046], 0.7);
-        data[13].atlas[1] = if phases[1] < 10. { 1. } else { -1. };
+        data[13] = sprite(13, point, [0.026, 0.046], 0.7);
+        if !perched {
+            flap(&mut data[13], [12, 13], time * 5.);
+        }
+        data[13].atlas[1] = if phases[1] < FLIGHT + REST { 1. } else { -1. };
         data[13].atlas[2] = opacity;
     }
     let bee_perch = sprite_point(&data[5], [0.5, 0.42]);
     if let Some((point, perched, opacity)) = visit(phases[2], [0.96, 0.40], bee_perch, [1.06, 0.34])
     {
-        let tile = if perched {
-            15
-        } else if (time * 12.) as u32 & 1 == 0 {
-            11
-        } else {
-            14
-        };
-        data[14] = sprite(tile, point, [0.023, 0.041], 0.73);
-        data[14].atlas[1] = if phases[2] < 10. { -1. } else { 1. };
+        data[14] = sprite(15, point, [0.023, 0.041], 0.73);
+        if !perched {
+            flap(&mut data[14], [11, 14], time * 12.);
+        }
+        data[14].atlas[1] = if phases[2] < FLIGHT + REST { -1. } else { 1. };
         data[14].atlas[2] = opacity;
     }
     data

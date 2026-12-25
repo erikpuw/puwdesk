@@ -65,7 +65,7 @@ fn plant_roots_stay_fixed_while_free_ends_move() {
 
 #[test]
 fn butterfly_faces_its_direction_of_flight_on_arrival_and_departure() {
-    for time in [3., 4., 13., 14.] {
+    for time in [3., 4., 16., 17.] {
         let before = sprites(time, 0., false)[13];
         let after = sprites(time + 0.05, 0., false)[13];
         let velocity_x = after.bounds[0] - before.bounds[0];
@@ -74,6 +74,52 @@ fn butterfly_faces_its_direction_of_flight_on_arrival_and_departure() {
             "Butterfly flies backwards at {time}s"
         );
     }
+}
+
+#[test]
+fn visitors_fly_slowly_enough_for_thirty_frames_a_second_and_ease_their_wings() {
+    for (index, tiles) in [(0, [8., 9.]), (1, [12., 13.]), (2, [11., 14.])] {
+        let mut last: Option<SpriteUniform> = None;
+        let mut between = 0;
+        for frame in 0..(habitat::VISITS[index] * 30.) as u32 {
+            let phase = frame as f32 / 30.;
+            let mut phases = [-1.; 3];
+            phases[index] = phase;
+            let animal = habitat::sprites(phase, 0., false, phases, 7, [0., 1.])[12 + index];
+            if animal.pivot[3] > 0. {
+                assert_eq!([animal.atlas[0], animal.pivot[3].floor()], tiles);
+                between += usize::from((0.1..0.9).contains(&animal.pivot[3].fract()));
+                if let Some(before) = last {
+                    let step = (animal.bounds[0] - before.bounds[0]).abs() * 1920.;
+                    assert!(
+                        step < 9.,
+                        "{index}: moves {step} pixels in one frame at {phase}s"
+                    );
+                }
+                last = Some(animal);
+            } else {
+                last = None;
+            }
+        }
+        assert!(
+            between > 40,
+            "{index}: wings snap between pictures ({between})"
+        );
+    }
+}
+
+#[test]
+fn plants_sway_visibly_even_without_a_gust() {
+    let tips: Vec<f32> = (0..300)
+        .map(|frame| sprites(frame as f32 / 30., 0., false)[0].atlas[3] * 1920.)
+        .collect();
+    let reach = tips.iter().copied().fold(f32::MIN, f32::max);
+    assert!(reach > 3., "only {reach} pixels");
+    let fastest = tips
+        .windows(2)
+        .map(|t| (t[1] - t[0]).abs())
+        .fold(0., f32::max);
+    assert!(fastest < 2., "jerks by {fastest} pixels in one frame");
 }
 
 #[test]
@@ -87,7 +133,7 @@ fn waterfall_source_is_fixed_and_reduced_motion_keeps_the_water_visible() {
 
 #[test]
 fn bee_lands_on_the_moving_flower_and_bird_visits_only_sometimes() {
-    for time in [10., 12., 14.] {
+    for time in [14., 16., 17.] {
         let data = sprites(time, 0.01, false);
         let flower = sprite_point(&data[5], [0.5, 0.42]);
         let bee = data[14];
@@ -95,7 +141,7 @@ fn bee_lands_on_the_moving_flower_and_bird_visits_only_sometimes() {
         assert_eq!([bee.bounds[0], bee.bounds[1]], flower);
         assert_eq!(data[12].atlas[0], 10.);
     }
-    for time in [0., 30., 45.] {
+    for time in [0., 40., 45.] {
         assert_eq!(sprites(time, 0., false)[12].atlas[2], 0.);
     }
 }

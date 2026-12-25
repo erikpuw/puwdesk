@@ -182,10 +182,10 @@ fn startled_bird_flies_past_the_visible_sky_edge_on_wide_screens() {
     let wide = [-0.6, 1.6];
     let mut game = Game::default();
     let mut seed = 1;
-    let mut sprites = habitat::sprites(10., 0., false, [5., 5., 5.], 7, wide);
+    let mut sprites = habitat::sprites(10., 0., false, [9., 9., 9.], 7, wide);
     let point = [sprites[12].bounds[0], sprites[12].bounds[1] - 0.02];
     assert_eq!(game.press(point, &sprites, &mut seed), Action::Bird);
-    for _ in 0..24 {
+    for _ in 0..44 {
         game.update(0.1, None, false);
     }
     game.apply(&mut sprites, 0., false, wide);

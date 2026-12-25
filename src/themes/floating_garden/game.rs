@@ -5,6 +5,8 @@ use super::{
 
 const ITEM_SIZE: [f32; 2] = [0.045, 0.080];
 const IDLE_SECONDS: f32 = 30.;
+/// Seconds a startled bird takes to leave the sky.
+const BIRD_FLEES: f32 = 4.5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -234,7 +236,7 @@ impl Game {
         self.cooldown = (self.cooldown - dt).max(0.);
         self.bee_heat = (self.bee_heat - dt * 0.12).max(0.);
         self.swarm = (self.swarm - dt).max(0.);
-        for (escape, duration) in [(&mut self.bird, 2.5), (&mut self.bee, 0.8)] {
+        for (escape, duration) in [(&mut self.bird, BIRD_FLEES), (&mut self.bee, 0.8)] {
             if let Some(state) = escape {
                 state.age += dt;
                 if state.age >= duration {
@@ -325,7 +327,7 @@ impl Game {
             };
         }
         if let Some(escape) = self.bird {
-            let progress = (escape.age / 2.5).clamp(0., 1.);
+            let progress = (escape.age / BIRD_FLEES).clamp(0., 1.);
             let destination = if escape.from[0] >= 0.5 {
                 span[1] + 0.12
             } else {
@@ -339,13 +341,13 @@ impl Game {
             };
             bird.bounds[0] = escape.from[0] + (destination - escape.from[0]) * progress;
             bird.bounds[1] = escape.from[1] - progress * 0.3;
-            bird.atlas[0] = 8. + ((time * 12.) as u32 & 1) as f32;
+            habitat::flap(bird, [8, 9], time * 9.);
             bird.atlas[1] = if destination > escape.from[0] {
                 1.
             } else {
                 -1.
             };
-            bird.atlas[2] = ((2.5 - escape.age) / 0.4).clamp(0., 1.);
+            bird.atlas[2] = ((BIRD_FLEES - escape.age) / 0.4).clamp(0., 1.);
         }
         if let Some(escape) = self.bee {
             let dodge = (escape.age / 0.8 * std::f32::consts::PI).sin();
@@ -369,15 +371,12 @@ impl Game {
                     0.041,
                 ];
                 bee.atlas = [
-                    if (time * 12. + index as f32) as u32 & 1 == 0 {
-                        11.
-                    } else {
-                        14.
-                    },
+                    0.,
                     if phase.sin() > 0. { -1. } else { 1. },
                     (self.swarm / 0.8).min(1.),
                     0.,
                 ];
+                habitat::flap(&mut bee, [11, 14], time * 12. + index as f32);
                 sprites[17 + index] = bee;
             }
         }
