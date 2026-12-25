@@ -372,8 +372,8 @@ pub fn text(key: TextKey, language: Language) -> &'static str {
             "Khi thoát puwdesk, màn hình sẽ quay về hình nền này.",
             "When puwdesk closes, the desktop returns to this wallpaper.",
             "退出 puwdesk 后，桌面会恢复为这张壁纸。",
-            "puwdesk를 종료하면 이 배경 화면으로 돌아갑니다.",
-            "puwdesk を終了すると、デスクトップはこの壁紙に戻ります。",
+            "종료하면 이 배경 화면으로 돌아갑니다.",
+            "puwdesk を終了すると、この壁紙に戻ります。",
             "เมื่อปิด puwdesk เดสก์ท็อปจะกลับไปใช้วอลเปเปอร์นี้",
         ],
     };
