@@ -71,7 +71,7 @@ Music and Sounds are off until you turn them on there. Sounds follow the weather
 
 ## Fishing Island
 
-By day the old man looks after the island himself. He picks and sows the vegetable beds, shakes ripe fruit off the trees and tends the pond, then goes back to fishing. Click the pier, a bed, a tree or the pond and he does that first. If you turn off "The old man works on his own" under Theme, he goes home and stays there until you click something for him to do. The two stalls on the beach open the fish board and the crop board, and puwdesk remembers what he has caught and picked.
+By day, when "The old man works on his own" is on under Theme, he looks after the island himself. He picks and sows the vegetable beds, shakes ripe fruit off the trees, waters growing beds and trees when it is dry, feeds the animals and tends the pond. Between chores he fishes in short spells, strolls around the yard or rests indoors instead of sitting at the pier nonstop. Click the pier, a bed, a tree or the pond and he does that first. If you turn it off, he goes home and stays indoors, and clicking lets you tend beds, pick fruit, feed the animals or fish directly without him coming out. The two stalls on the beach open the fish board and the crop board, and puwdesk remembers what he has caught and picked.
 
 Five kinds of fruit tree grow here: mango, orange, rose apple, pomelo and star apple. Bamboo stands behind the house, chickens scratch about on the lawn and ducks swim in the pond. The birds settle down at night and during storms.
 

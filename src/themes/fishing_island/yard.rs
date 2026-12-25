@@ -40,7 +40,7 @@ const SEATS: [Point; 4] = [[-29., -4.], [-15., 26.], [18., 26.], [30., -4.]];
 /// Seconds until the grain or a bowl is eaten up.
 const EATEN: f32 = 12.;
 /// Seconds after a meal before they are hungry again.
-const FULL: f32 = 900.;
+const FULL: f32 = 360.;
 
 /// How one kind of animal lives on the lawn.
 struct Habit {
@@ -107,8 +107,8 @@ const HABITS: [Habit; 4] = [
         asleep: 6,
         stay: [4., 12.],
         size: 17.,
-        nook: &[[8., 42.], [44., 30.], [72., 16.]],
-        bowl: 20.,
+        nook: &[[8., 38.], [24., 18.]],
+        bowl: 26.,
     },
 ];
 /// The foot of the door steps, along the house and out from its front wall.

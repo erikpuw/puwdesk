@@ -40,6 +40,15 @@ const ROD_SWINGS: f32 = 0.3;
 const BOARD_TIME: f32 = 90.;
 /// Where he casts when the pier itself is clicked.
 const USUAL_CAST: Point = [590., 700.];
+/// Places he likes to stroll to between chores and fishing spells.
+const STROLL_SPOTS: [Point; 6] = [
+    [1170., 660.],
+    [1420., 560.],
+    [1350., 920.],
+    [1540., 460.],
+    [1400., 760.],
+    [1240., 580.],
+];
 
 /// The moment on the user's clock.
 #[derive(Clone, Copy, Debug)]
@@ -135,6 +144,7 @@ pub enum Act {
     Serve(Flock),
     Wave,
     Look,
+    Pause,
 }
 impl Act {
     fn length(self) -> f32 {
@@ -150,6 +160,7 @@ impl Act {
             Self::Feed => 3.2,
             Self::Wave => 1.7,
             Self::Look => f32::INFINITY,
+            Self::Pause => 4.5,
         }
     }
 }
@@ -357,6 +368,10 @@ pub struct Game {
     idle: f32,
     /// He has been sent somewhere, so he waits longer before he does something by himself.
     ordered: bool,
+    /// Remaining fishing turns in the current spell before he takes a break.
+    fish_left: u8,
+    /// True right after a fishing spell ends so he does something else before casting again.
+    just_fished: bool,
     pub man: Man,
     pub line: Angling,
     pub goal: Option<Goal>,
@@ -399,6 +414,8 @@ impl Game {
             grown_at: progress.saved_at.map(|at| at as f64),
             idle: 0.,
             ordered: false,
+            fish_left: 0,
+            just_fished: false,
             man: Man {
                 at: land::door(),
                 ..Man::default()
@@ -499,6 +516,10 @@ impl Game {
         let [_, _, storm] = self.weather.levels(self.time);
         self.is_home_time() || storm > 0.5
     }
+    /// Whether the user acts on the island directly instead of sending the old man.
+    fn hands_on(&self) -> bool {
+        self.stays_home() || !self.auto_work
+    }
 
     // ---------- What he does ----------
 
@@ -506,26 +527,86 @@ impl Game {
     pub fn set_auto_work(&mut self, on: bool) {
         if self.auto_work && !on {
             self.ordered = false;
+            self.goal = None;
+            if self.line.on
+                && !self.is_alone()
+                && matches!(self.line.phase, Phase::Cast | Phase::Wait)
+            {
+                self.line.on = false;
+            }
         }
         self.auto_work = on;
     }
 
-    /// The next thing on the island that waits for a hand.
-    fn chore(&self) -> Option<Job> {
+    /// Everything on the island that waits for a hand right now.
+    fn chores(&self) -> Vec<Job> {
         let Progress {
             beds, trees, pond, ..
         } = &self.progress;
-        let ready = |plot: &Plot| matches!(plot.stage, 0 | RIPE);
-        let bed = beds.iter().position(ready).map(Job::Bed);
-        let tree = trees
-            .iter()
-            .position(|t| t.plot.stage == 0 || t.plot.stage == RIPE && t.fruit >= FULL_TREE)
-            .map(Job::Tree);
-        let hungry = pond.care == 0.;
-        let flock = Flock::ALL.into_iter().find(|f| self.yard.is_hungry(*f));
-        bed.or(tree)
-            .or((ready(pond) || hungry).then_some(Job::Pond))
-            .or(flock.map(Job::Animals))
+        let wet = self.is_wet();
+        let mut jobs = Vec::new();
+        for (i, bed) in beds.iter().enumerate() {
+            let needs_water = (1..RIPE).contains(&bed.stage) && bed.care == 0. && !wet;
+            if matches!(bed.stage, 0 | RIPE) || needs_water {
+                jobs.push(Job::Bed(i));
+            }
+        }
+        for (i, tree) in trees.iter().enumerate() {
+            let needs_water = (1..RIPE).contains(&tree.plot.stage) && tree.plot.care == 0. && !wet;
+            if tree.plot.stage == 0
+                || (tree.plot.stage == RIPE && tree.fruit >= FULL_TREE)
+                || needs_water
+            {
+                jobs.push(Job::Tree(i));
+            }
+        }
+        if matches!(pond.stage, 0 | RIPE) || pond.care == 0. {
+            jobs.push(Job::Pond);
+        }
+        for flock in Flock::ALL {
+            if self.yard.is_hungry(flock) {
+                jobs.push(Job::Animals(flock));
+            }
+        }
+        jobs
+    }
+    fn has_chore(&self) -> bool {
+        !self.chores().is_empty()
+    }
+    /// Picks a nearby chore with a small bit of variety so he waters right after sowing too.
+    fn pick_chore(&mut self) -> Option<Job> {
+        let jobs = self.chores();
+        let from = self.man.at;
+        jobs.into_iter()
+            .map(|job| {
+                let to = job.spot();
+                let dist = (to[0] - from[0]).hypot((to[1] - from[1]) / KZ);
+                (job, dist * self.between(0.75, 1.25))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(job, _)| job)
+    }
+    /// What he does when no chores wait: fishes for a spell, strolls, shakes a palm or rests.
+    fn next_leisure(&mut self) -> Job {
+        if !self.just_fished && self.chance(0.45) {
+            self.fish_left = 2 + (self.unit() * 3.) as u8;
+            return Job::Fish;
+        }
+        self.just_fished = false;
+        let r = self.unit();
+        if r < 0.22 {
+            Job::House
+        } else if r < 0.36 {
+            Job::Palm(usize::from(self.chance(0.5)))
+        } else {
+            let from = self.man.at;
+            let far: Vec<Point> = STROLL_SPOTS
+                .into_iter()
+                .filter(|spot| (spot[0] - from[0]).hypot(spot[1] - from[1]) > 80.)
+                .collect();
+            let pick = (self.unit() * far.len() as f32) as usize % far.len().max(1);
+            Job::Walk(far.get(pick).copied().unwrap_or(STROLL_SPOTS[0]))
+        }
     }
 
     /// Sends him to do `job`, dropping what he is doing.
@@ -533,6 +614,9 @@ impl Game {
         self.line.on = false;
         self.goal = None;
         self.ordered = true;
+        if job == Job::Fish {
+            self.fish_left = 2 + (self.unit() * 3.) as u8;
+        }
         self.man.task = Some(job);
         if self.man.in_doorway() {
             return; // First through the door, then to the new job.
@@ -594,6 +678,7 @@ impl Game {
                 self.board = Some(board);
                 self.begin(Act::Look);
             }
+            Job::Walk(_) if !self.ordered => self.begin(Act::Pause),
             _ => {}
         }
     }
@@ -874,7 +959,7 @@ impl Game {
                 let text = self.say(words);
                 self.tag(at, text);
             }
-            Act::Wave | Act::Look => return,
+            Act::Wave | Act::Look | Act::Pause => return,
         }
         self.unsaved |= !matches!(act, Act::Enter | Act::Leave | Act::Rest | Act::Serve(_));
     }
@@ -1081,7 +1166,15 @@ impl Game {
                         self.phase(Phase::Wait);
                         self.line.bite = self.between(3.5, 8.);
                         // Nobody is there to wait for another bite.
-                        self.line.on = !self.is_alone();
+                        if self.is_alone() {
+                            self.line.on = false;
+                        } else if self.auto_work {
+                            self.fish_left = self.fish_left.saturating_sub(1);
+                            if self.fish_left == 0 {
+                                self.line.on = false;
+                                self.just_fished = true;
+                            }
+                        }
                     }
                 }
             }
@@ -1097,10 +1190,16 @@ impl Game {
                 self.splash(self.hook_at(), 30, 1.8);
                 self.cues.push(Cue::Splash);
             }
-            // Between two fish he looks after the island, or goes home when he was only called out.
+            // Between two fish he looks after the island, stops after his spell, or goes home.
             Phase::Show if since > 3.2 => {
-                if !self.is_alone() && self.auto_work && self.chore().is_none() {
-                    self.cast(self.line.float);
+                if !self.is_alone() && self.auto_work {
+                    self.fish_left = self.fish_left.saturating_sub(1);
+                    if self.fish_left > 0 && !self.has_chore() {
+                        self.cast(self.line.float);
+                    } else {
+                        self.line.on = false;
+                        self.just_fished = true;
+                    }
                 } else {
                     self.line.on = false;
                 }
@@ -1268,8 +1367,8 @@ impl Game {
             }
             _ => {}
         }
-        if self.stays_home() {
-            // Nobody calls him out at night or in a storm: the user does the work instead.
+        if self.hands_on() {
+            // Nobody comes out when he is resting or auto work is off: the user does it directly.
             match hit {
                 Hit::Job(Job::Board(board)) => {
                     self.board = Some(board);
@@ -1279,6 +1378,9 @@ impl Game {
                 Hit::Sea | Hit::Pier if self.man.inside => return self.throw(hit, p),
                 Hit::Sea => self.ring(p, 0.7),
                 _ => {}
+            }
+            if !self.stays_home() {
+                return;
             }
             let text = if self.is_asleep() {
                 self.say([
@@ -1346,7 +1448,7 @@ impl Game {
             if self.line.phase == Phase::Wait {
                 self.cast(float);
             }
-        } else if self.stays_home() {
+        } else if self.hands_on() {
             self.line.on = true;
             self.cast(float);
         } else {
@@ -1547,7 +1649,7 @@ impl Game {
             }
             _ => {}
         }
-        if self.man.since >= act.length()
+        if (self.man.since >= act.length() || (act == Act::Pause && self.has_chore()))
             && !(act == Act::Rest && (self.stays_home() || !self.auto_work || self.line.on))
         {
             self.man.act = None;
@@ -1748,7 +1850,7 @@ impl Game {
         }
     }
     /// After dark, in a storm or when he is not to work on his own he finishes what he is doing and
-    /// goes home; otherwise idle hands find work or go fishing.
+    /// goes home; otherwise idle hands find work, fish for a spell or stroll.
     fn keep_day(&mut self) {
         let landing =
             self.line.on && matches!(self.line.phase, Phase::Bite | Phase::Reel | Phase::Show);
@@ -1757,12 +1859,14 @@ impl Game {
         }
         let busy = !self.man.path.is_empty() || self.line.on;
         let called = self.ordered && (busy || self.idle <= 12.);
-        if self.stays_home() || !self.auto_work && !called {
+        if self.hands_on() {
             if !self.man.inside && self.man.task != Some(Job::House) {
                 self.order(Job::House);
+                self.ordered = false;
             }
         } else if self.auto_work && !busy && !called && self.idle > 0.6 {
-            self.order(self.chore().unwrap_or(Job::Fish));
+            let next = self.pick_chore().unwrap_or_else(|| self.next_leisure());
+            self.order(next);
             self.ordered = false;
         }
     }
@@ -1832,6 +1936,7 @@ mod tests {
     #[test]
     fn he_walks_to_the_pier_and_catches_fish_by_day() {
         let mut game = game(DAY);
+        game.set_auto_work(true);
         game.order(Job::Fish);
         play(&mut game, 20., DAY);
         assert!(game.line.on, "{:?} {:?}", game.man.at, game.man.act);
@@ -1843,6 +1948,7 @@ mod tests {
     #[test]
     fn he_goes_home_in_the_evening_and_the_user_does_his_work() {
         let mut game = game(DAY);
+        game.set_auto_work(true);
         game.order(Job::Fish);
         play(&mut game, 20., DAY);
         assert!(!game.man.inside);
@@ -1903,6 +2009,7 @@ mod tests {
     #[test]
     fn a_click_marks_where_he_will_stand_until_he_is_there() {
         let mut game = game(DAY);
+        game.set_auto_work(true);
         for p in [land::foot(BEDS[4]), [560., 640.], land::foot([1330., 700.])] {
             game.press(p);
             let goal = game.goal.as_ref().expect("no mark").at;
@@ -1919,6 +2026,7 @@ mod tests {
     #[test]
     fn a_click_on_an_animal_sends_him_with_food() {
         let mut game = game(DAY);
+        game.set_auto_work(true);
         for (i, flock) in [(1, Flock::Hens), (4, Flock::Pets)] {
             let [x, y] = land::lift(game.yard.herd[i].body.at, 0.);
             assert_eq!(game.hit([x, y - 6.]), Hit::Job(Job::Animals(flock)));
@@ -1930,12 +2038,13 @@ mod tests {
     #[test]
     fn a_click_on_a_ripe_bed_brings_the_harvest_in() {
         let mut game = game(DAY);
+        game.set_auto_work(true);
         play(&mut game, 5., DAY);
         assert_eq!(game.hit(land::foot(BEDS[0])), Hit::Job(Job::Bed(0)));
         game.press(land::foot(BEDS[0]));
         play(&mut game, 20., DAY);
         assert_eq!(game.progress.goods[0], PLANT_SPOTS.len() as u32);
-        assert_eq!(game.progress.beds[0].stage, 0);
+        assert!(game.progress.beds[0].stage < RIPE);
         assert!(game.unsaved);
     }
     #[test]
@@ -2000,10 +2109,10 @@ mod tests {
         }
     }
     #[test]
-    fn left_alone_he_tends_the_island_and_then_goes_fishing() {
+    fn left_alone_he_tends_the_island_waters_it_and_fishes_in_spells() {
         let mut game = game(DAY);
         game.auto_work = true;
-        play(&mut game, 240., DAY);
+        play(&mut game, 360., DAY);
         assert!(game.progress.goods[..CROPS].iter().any(|n| *n > 0));
         // Every kind but the one that still has to be planted.
         let picked = TREE_GOODS.map(|good| game.progress.goods[good] > 0);
@@ -2012,16 +2121,76 @@ mod tests {
             game.progress
                 .beds
                 .iter()
-                .all(|b| (1..RIPE).contains(&b.stage))
+                .all(|b| (1..RIPE).contains(&b.stage) && b.care > 0.)
         );
-        assert!(game.progress.trees.iter().all(|t| t.plot.stage > 0));
+        assert!(
+            game.progress
+                .trees
+                .iter()
+                .all(|t| t.plot.stage > 0 && (t.plot.stage >= RIPE || t.plot.care > 0.))
+        );
         assert!(game.progress.pond.care > 0.);
         assert!(!Flock::ALL.iter().any(|flock| game.yard.is_hungry(*flock)));
-        assert!(game.line.on, "{:?}", game.man.act);
-        // A bed that ripens meanwhile brings him back after the next catch.
+        // A bed that ripens meanwhile brings him back to tend it.
         game.progress.beds[4].stage = RIPE;
         play(&mut game, 240., DAY);
         assert!(game.progress.beds[4].stage < RIPE);
+    }
+    #[test]
+    fn he_waters_growing_beds_and_trees_unless_it_rains() {
+        let mut game = game(DAY);
+        game.set_auto_work(true);
+        for bed in &mut game.progress.beds {
+            *bed = Plot::new(bed.kind, 1);
+        }
+        for tree in &mut game.progress.trees {
+            tree.plot = Plot::new(tree.plot.kind, 1);
+        }
+        game.progress.pond.care = 1.;
+        game.yard.feed(Flock::Hens);
+        game.yard.feed(Flock::Pets);
+        // In the rain he skips watering.
+        game.sky = Sky::Rain;
+        game.weather = Weather::starting(7, Kind::Rain);
+        play(&mut game, 20., DAY);
+        assert!(game.progress.beds.iter().all(|b| b.care == 0.));
+        assert!(game.progress.trees.iter().all(|t| t.plot.care == 0.));
+        // Once it clears, he waters the growing beds and trees himself.
+        game.sky = Sky::Clear;
+        game.weather = Weather::starting(7, Kind::Clear);
+        play(&mut game, 200., DAY);
+        assert!(game.progress.beds.iter().all(|b| b.care > 0.));
+        assert!(game.progress.trees.iter().all(|t| t.plot.care > 0.));
+    }
+    #[test]
+    fn he_stops_fishing_after_a_spell_instead_of_sitting_forever() {
+        let mut game = game(DAY);
+        game.set_auto_work(true);
+        // Clear chores so he focuses on fishing first.
+        for bed in &mut game.progress.beds {
+            *bed = Plot::new(bed.kind, 1);
+            bed.care = 1.;
+        }
+        for tree in &mut game.progress.trees {
+            tree.plot = Plot::new(tree.plot.kind, 1);
+            tree.plot.care = 1.;
+        }
+        game.progress.pond.care = 1.;
+        game.yard.feed(Flock::Hens);
+        game.yard.feed(Flock::Pets);
+        game.order(Job::Fish);
+        let mut fished = false;
+        let mut stopped = false;
+        for _ in 0..30 * 180 {
+            play(&mut game, 1. / 30., DAY);
+            if game.line.on {
+                fished = true;
+            } else if fished {
+                stopped = true;
+                break;
+            }
+        }
+        assert!(fished && stopped, "fished={fished}, stopped={stopped}");
     }
     #[test]
     fn a_click_comes_before_the_work_he_finds_himself() {
@@ -2051,7 +2220,7 @@ mod tests {
         assert!(!game.man.inside);
     }
     #[test]
-    fn told_not_to_work_he_goes_home_and_comes_out_only_when_called() {
+    fn told_not_to_work_he_goes_home_and_the_user_acts_directly() {
         // Whatever he is at: on his way, at work, or fishing, by himself or because of a click.
         for (seconds, fishing) in [(1., false), (12., false), (20., true)] {
             let mut game = game(DAY);
@@ -2064,13 +2233,21 @@ mod tests {
             game.set_auto_work(false);
             play(&mut game, 60., DAY);
             assert!(game.man.inside, "after {seconds} s: {:?}", game.man.task);
-            play(&mut game, 120., DAY);
-            assert!(game.man.inside);
 
+            // Clicking a bed, animals and the sea acts immediately while he stays indoors.
             game.progress.beds[5].stage = RIPE;
             game.press(land::foot(BEDS[5]));
-            play(&mut game, 60., DAY);
             assert_eq!(game.progress.beds[5].stage, 0);
+            assert!(game.man.inside && game.goal.is_none());
+
+            let [x, y] = land::lift(game.yard.herd[1].body.at, 0.);
+            game.press([x, y - 6.]);
+            assert!(!game.yard.is_hungry(Flock::Hens));
+            assert!(game.man.inside);
+
+            game.press([560., 640.]);
+            assert!(game.is_alone() && game.man.inside);
+            play(&mut game, 60., DAY);
             assert!(game.man.inside);
 
             game.set_auto_work(true);
@@ -2102,6 +2279,7 @@ mod tests {
         };
         let count = |cues: &[Cue], cue| cues.iter().filter(|c| **c == cue).count();
         // Out of the door, over the grass, along the pier, and the first cast.
+        game.set_auto_work(true);
         game.rest();
         game.order(Job::Fish);
         let mut cues = Vec::new();
@@ -2118,7 +2296,11 @@ mod tests {
         game.hook(true);
         assert_eq!(std::mem::take(&mut game.cues), [Cue::Splash]);
         game.order(Job::Bed(0));
-        let cues = heard(&mut game, 20.);
+        game.cues.clear();
+        let mut cues = Vec::new();
+        while game.progress.beds[0].stage == RIPE {
+            cues.extend(heard(&mut game, 0.1));
+        }
         assert_eq!(count(&cues, Cue::Harvest), 1);
         assert_eq!(count(&cues, Cue::Thunder), 0);
         game.sky = Sky::Storm;

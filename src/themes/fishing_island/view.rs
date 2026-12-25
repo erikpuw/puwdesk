@@ -944,7 +944,11 @@ impl Painter<'_> {
         let alpha = if porch { smooth(-27., -8., deep) } else { 1. };
         self.put_with(&name, at, Put { alpha, ..PUT });
         if porch {
-            let cover = if deep < 3. { "door_front" } else { "door_eave" };
+            let cover = if deep < -16. {
+                "door_front"
+            } else {
+                "door_eave"
+            };
             self.put_with(cover, [0.; 2], Put { inset: 4., ..PUT });
         }
         let line = &game.line;

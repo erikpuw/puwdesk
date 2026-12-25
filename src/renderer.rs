@@ -970,6 +970,7 @@ mod tests {
             let now = Now { unix: 0., hour };
             let start = || {
                 let mut game = Game::new(Progress::default(), now, 5);
+                game.set_auto_work(time == "day");
                 game.sky = Sky::Clear;
                 for _ in 0..90 {
                     game.update(1. / 30., now);
