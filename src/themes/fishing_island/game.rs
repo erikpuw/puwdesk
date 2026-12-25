@@ -50,12 +50,10 @@ const STROLL_SPOTS: [Point; 6] = [
     [1240., 580.],
 ];
 
-/// Hours at which the dog and the cat get their two meals.
+/// Hours at which the animals get their two meals.
 const MEALS: [f32; 2] = [6., 15.];
-/// Seconds between two feedings of the chickens.
-const HENS_EVERY: f64 = 3600.;
-/// Seconds after a meal in which the chickens, and the dog and the cat, take no more.
-const FULL: [f64; 2] = [1800., 7200.];
+/// Seconds after a meal in which they take no more.
+const FULL: f64 = 7200.;
 
 /// The moment on the user's clock.
 #[derive(Clone, Copy, Debug)]
@@ -581,22 +579,16 @@ impl Game {
     }
     /// They have just eaten and want nothing.
     fn is_full(&self, flock: Flock) -> bool {
-        (self.since_meal(flock)).is_some_and(|since| since < FULL[flock as usize])
+        (self.since_meal(flock)).is_some_and(|since| since < FULL)
     }
     /// Whether the old man should feed them now.
     fn is_mealtime(&self, flock: Flock) -> bool {
         let Some(since) = self.since_meal(flock) else {
             return true;
         };
-        let every = match flock {
-            Flock::Hens => HENS_EVERY,
-            // Fed before the last mealtime began; a minute more, for the meal that starts right on it.
-            Flock::Pets => {
-                let past = MEALS.map(|meal| (self.clock - meal).rem_euclid(24.));
-                f64::from(past[0].min(past[1])) * 3600. + 60.
-            }
-        };
-        !self.is_full(flock) && since >= every
+        // Fed before the last mealtime began; a minute more, for the meal that starts right on it.
+        let past = MEALS.map(|meal| (self.clock - meal).rem_euclid(24.));
+        !self.is_full(flock) && since >= f64::from(past[0].min(past[1])) * 3600. + 60.
     }
     fn has_chore(&self) -> bool {
         !self.chores().is_empty()
@@ -2381,23 +2373,19 @@ mod tests {
             game.clock = hours % 24.;
             game.grown_at = Some(f64::from(hours) * 3600.);
         };
-        // The dog and the cat: on the first and the second day, half an hour apart.
-        let mut meals = Vec::new();
-        let mut grain = 0;
+        // Looked at every half hour of two days.
+        let mut meals = [Vec::new(), Vec::new()];
         for half in 12..96 {
             let hours = half as f32 / 2.;
             at(&mut game, hours);
-            if game.is_mealtime(Flock::Pets) {
-                game.finish(Act::Serve(Flock::Pets));
-                meals.push(hours);
-            }
-            if game.is_mealtime(Flock::Hens) {
-                game.finish(Act::Serve(Flock::Hens));
-                grain += 1;
+            for flock in Flock::ALL {
+                if game.is_mealtime(flock) {
+                    game.finish(Act::Serve(flock));
+                    meals[flock as usize].push(hours);
+                }
             }
         }
-        assert_eq!(meals, [6., 15., 30., 39.]);
-        assert_eq!(grain, 42);
+        assert_eq!(meals, [[6., 15., 30., 39.]; 2]);
         // Fed by the user shortly before a mealtime, they are not hungry again right away.
         at(&mut game, 62.5);
         game.finish(Act::Serve(Flock::Pets));
