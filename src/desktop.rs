@@ -15,7 +15,7 @@ use puwdesk::{
     frame_clock::FrameClock,
     run_state::{
         RunInputs, WindowState, blocks_desktop, needs_live_renderer, notification_blocks_desktop,
-        should_animate,
+        should_animate, stays_ready,
     },
 };
 use std::{
@@ -551,6 +551,11 @@ unsafe extern "system" fn scan_window(hwnd: HWND, data: LPARAM) -> BOOL {
     }
     if blocked { 0 } else { 1 }
 }
+/// False only while the computer runs on its battery.
+fn plugged_in() -> bool {
+    let mut power: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
+    unsafe { GetSystemPowerStatus(&mut power) == 0 || power.ACLineStatus != 0 }
+}
 fn visible_app(screens: &[Screen]) -> Option<String> {
     let mut state = 0i32;
     if unsafe { windows_sys::Win32::UI::Shell::SHQueryUserNotificationState(&mut state) } >= 0
@@ -997,6 +1002,7 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
         let mut clock = FrameClock::new(start);
         let frame_timer = FrameTimer::new()?;
         let mut running = false;
+        let mut ready = false;
         let mut previous_running = None;
         let mut previous_blocker: Option<String> = None;
         let mut total_frames = 0u64;
@@ -1130,12 +1136,13 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                     eprintln!("Desktop blocker: {}", blocker.as_deref().unwrap_or("none"));
                     previous_blocker = blocker.clone();
                 }
-                running = !walls.is_empty()
-                    && should_animate(RunInputs {
-                        visible_app: blocker.is_some(),
-                        session_locked: LOCKED.load(Ordering::Relaxed),
-                        display_active: DISPLAY_ACTIVE.load(Ordering::Relaxed),
-                    });
+                let inputs = RunInputs {
+                    visible_app: blocker.is_some(),
+                    session_locked: LOCKED.load(Ordering::Relaxed),
+                    display_active: DISPLAY_ACTIVE.load(Ordering::Relaxed),
+                };
+                running = !walls.is_empty() && should_animate(inputs);
+                ready = stays_ready(inputs, plugged_in());
             }
             if previous_running != Some(running) {
                 eprintln!(
@@ -1147,6 +1154,9 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                     }
                 );
                 previous_running = Some(running);
+                if ready {
+                    clear_ram();
+                }
             }
             let current_settings = settings.borrow().clone();
             let theme = current_settings.wallpaper.theme_id();
@@ -1207,6 +1217,12 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                 if cleared && file_error.is_none() {
                     clear_ram();
                 }
+            } else if !live && ready {
+                for wall in &walls {
+                    if let Some(renderer) = &wall.renderer {
+                        renderer.pause().map_err(|e| e.to_string())?;
+                    }
+                }
             } else if !live {
                 if walls.iter().any(|w| w.renderer.is_some()) {
                     if matches!(current_settings.wallpaper, Wallpaper::Video { .. }) {
@@ -1233,6 +1249,7 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                 }
             } else {
                 // A switch between the theme and a video moves the wallpaper to the GPU that suits it.
+                // A GPU that was reset while the wallpaper was paused is opened anew too.
                 let wrong_gpu = walls.iter().any(|w| {
                     w.renderer
                         .as_ref()

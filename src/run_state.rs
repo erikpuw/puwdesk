@@ -9,6 +9,12 @@ pub fn should_animate(inputs: RunInputs) -> bool {
     !inputs.visible_app && !inputs.session_locked && inputs.display_active
 }
 
+/// Whether a paused wallpaper stays in memory, so that it moves again the moment the desktop is
+/// back. This keeps the graphics card awake, so on battery it is let go and opened anew instead.
+pub fn stays_ready(inputs: RunInputs, plugged_in: bool) -> bool {
+    inputs.visible_app && !inputs.session_locked && inputs.display_active && plugged_in
+}
+
 pub fn notification_blocks_desktop(state: i32) -> bool {
     use windows_sys::Win32::UI::Shell::{
         QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,

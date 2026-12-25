@@ -651,9 +651,17 @@ impl Renderer {
     pub fn theme_error(&self) -> Option<(ThemeId, String)> {
         self.gpu.theme_error.borrow().clone()
     }
-    /// True when this renderer sits on the GPU that `source` asks for.
+    /// True when this renderer sits on the GPU that `source` asks for, and that GPU still answers.
     pub fn suits(&self, source: &Wallpaper) -> bool {
         self.gpu.fast == source.wants_fast_gpu()
+            && unsafe { self.gpu.device.GetDeviceRemovedReason() }.is_ok()
+    }
+    /// Halts the video; a theme stands still as long as nobody draws it.
+    pub fn pause(&self) -> Result<()> {
+        match self.gpu.video.borrow_mut().as_mut() {
+            Some(video) => video.set_running(false),
+            None => Ok(()),
+        }
     }
     pub fn video_position(&self) -> Option<f64> {
         self.gpu
