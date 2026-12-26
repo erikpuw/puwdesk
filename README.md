@@ -17,11 +17,13 @@
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/floating-garden.jpg" alt="A tree and a small pond on an island floating above the clouds"></td>
-    <td width="50%"><img src="docs/images/fishing-island.jpg" alt="An old man fishing from a pier, with his house, garden and pond behind him"></td>
+    <td width="33%"><img src="docs/images/floating-garden.jpg" alt="A tree and a small pond on an island floating above the clouds"></td>
+    <td width="33%"><img src="docs/images/ba-na-hills.jpg" alt="Two stone hands holding up the Golden Bridge above a forested valley, with its lamps lit"></td>
+    <td width="33%"><img src="docs/images/fishing-island.jpg" alt="An old man fishing from a pier, with his house, garden and pond behind him"></td>
   </tr>
   <tr>
     <td align="center">Floating Garden at noon</td>
+    <td align="center">Ba Na Hills in the evening</td>
     <td align="center">Fishing Island, just as a fish bites</td>
   </tr>
 </table>

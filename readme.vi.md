@@ -17,11 +17,13 @@
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/floating-garden.jpg" alt="Cây cổ thụ và ao nhỏ trên hòn đảo nổi giữa mây"></td>
-    <td width="50%"><img src="docs/images/fishing-island.jpg" alt="Ông lão ngồi câu ở đầu cầu, phía sau là nhà, vườn rau và ao cá"></td>
+    <td width="33%"><img src="docs/images/floating-garden.jpg" alt="Cây cổ thụ và ao nhỏ trên hòn đảo nổi giữa mây"></td>
+    <td width="33%"><img src="docs/images/ba-na-hills.jpg" alt="Đôi bàn tay đá nâng Cầu Vàng trên thung lũng, đèn dọc cầu đã bật"></td>
+    <td width="33%"><img src="docs/images/fishing-island.jpg" alt="Ông lão ngồi câu ở đầu cầu, phía sau là nhà, vườn rau và ao cá"></td>
   </tr>
   <tr>
     <td align="center">Đảo nổi buổi trưa</td>
+    <td align="center">Bà Nà Hills lúc chập tối</td>
     <td align="center">Câu cá, đúng lúc cá cắn câu</td>
   </tr>
 </table>

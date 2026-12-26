@@ -17,11 +17,13 @@
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/floating-garden.jpg" alt="구름 위에 떠 있는 섬의 나무와 작은 연못"></td>
-    <td width="50%"><img src="docs/images/fishing-island.jpg" alt="부두에서 낚시하는 할아버지, 그 뒤로 보이는 집과 텃밭과 연못"></td>
+    <td width="33%"><img src="docs/images/floating-garden.jpg" alt="구름 위에 떠 있는 섬의 나무와 작은 연못"></td>
+    <td width="33%"><img src="docs/images/ba-na-hills.jpg" alt="골짜기 위로 골든브리지를 받치는 두 개의 돌 손과 불이 켜진 다리 조명"></td>
+    <td width="33%"><img src="docs/images/fishing-island.jpg" alt="부두에서 낚시하는 할아버지, 그 뒤로 보이는 집과 텃밭과 연못"></td>
   </tr>
   <tr>
     <td align="center">한낮의 하늘 정원</td>
+    <td align="center">저녁 무렵의 바나힐</td>
     <td align="center">물고기가 막 입질하는 순간의 낚시 섬</td>
   </tr>
 </table>

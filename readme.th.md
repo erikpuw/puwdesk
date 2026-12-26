@@ -17,11 +17,13 @@
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/floating-garden.jpg" alt="ต้นไม้และบ่อน้ำเล็ก ๆ บนเกาะที่ลอยอยู่เหนือเมฆ"></td>
-    <td width="50%"><img src="docs/images/fishing-island.jpg" alt="คุณตานั่งตกปลาบนสะพาน ด้านหลังเป็นบ้าน สวน และบ่อปลา"></td>
+    <td width="33%"><img src="docs/images/floating-garden.jpg" alt="ต้นไม้และบ่อน้ำเล็ก ๆ บนเกาะที่ลอยอยู่เหนือเมฆ"></td>
+    <td width="33%"><img src="docs/images/ba-na-hills.jpg" alt="มือหินสองข้างประคองสะพานทองเหนือหุบเขา ไฟตามสะพานสว่างแล้ว"></td>
+    <td width="33%"><img src="docs/images/fishing-island.jpg" alt="คุณตานั่งตกปลาบนสะพาน ด้านหลังเป็นบ้าน สวน และบ่อปลา"></td>
   </tr>
   <tr>
     <td align="center">สวนลอยฟ้าตอนเที่ยง</td>
+    <td align="center">บานาฮิลล์ตอนหัวค่ำ</td>
     <td align="center">เกาะตกปลา ตอนปลากินเบ็ดพอดี</td>
   </tr>
 </table>

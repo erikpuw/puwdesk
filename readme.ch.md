@@ -17,11 +17,13 @@
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/floating-garden.jpg" alt="云海之上的浮岛，岛上有一棵树和一个小池塘"></td>
-    <td width="50%"><img src="docs/images/fishing-island.jpg" alt="老爷爷在栈桥上钓鱼，身后是他的房子、菜园和池塘"></td>
+    <td width="33%"><img src="docs/images/floating-garden.jpg" alt="云海之上的浮岛，岛上有一棵树和一个小池塘"></td>
+    <td width="33%"><img src="docs/images/ba-na-hills.jpg" alt="一双石手在山谷上方托起金桥，桥上的灯已经亮起"></td>
+    <td width="33%"><img src="docs/images/fishing-island.jpg" alt="老爷爷在栈桥上钓鱼，身后是他的房子、菜园和池塘"></td>
   </tr>
   <tr>
     <td align="center">正午的空中花园</td>
+    <td align="center">傍晚的巴拿山</td>
     <td align="center">垂钓小岛，鱼儿刚好咬钩</td>
   </tr>
 </table>

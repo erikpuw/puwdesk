@@ -17,11 +17,13 @@
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/floating-garden.jpg" alt="雲の上に浮かぶ島の木と小さな池"></td>
-    <td width="50%"><img src="docs/images/fishing-island.jpg" alt="桟橋で釣りをするおじいさん。後ろに家と畑と池が見える"></td>
+    <td width="33%"><img src="docs/images/floating-garden.jpg" alt="雲の上に浮かぶ島の木と小さな池"></td>
+    <td width="33%"><img src="docs/images/ba-na-hills.jpg" alt="谷の上で黄金の橋を支える 2 つの石の手。橋の明かりがついている"></td>
+    <td width="33%"><img src="docs/images/fishing-island.jpg" alt="桟橋で釣りをするおじいさん。後ろに家と畑と池が見える"></td>
   </tr>
   <tr>
     <td align="center">昼の空中庭園</td>
+    <td align="center">夕方のバーナーヒルズ</td>
     <td align="center">ちょうど魚がかかった釣りの島</td>
   </tr>
 </table>
