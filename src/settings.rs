@@ -204,6 +204,7 @@ pub struct Settings {
     pub interaction: bool,
     pub reduced_motion: bool,
     pub floating_garden: Mood,
+    pub ba_na_hills: ThemeOptions,
     pub fishing_island: ThemeOptions,
     pub wallpaper: Wallpaper,
     /// Videos offered in the settings window; the files stay where the user keeps them.
@@ -230,6 +231,7 @@ impl Settings {
                 mood: self.floating_garden,
                 ..ThemeOptions::default()
             },
+            ThemeId::BaNaHills => self.ba_na_hills,
             ThemeId::FishingIsland => self.fishing_island,
         }
     }
@@ -240,6 +242,7 @@ impl Settings {
                 self.reduced_motion = options.reduced_motion;
                 self.floating_garden = options.mood;
             }
+            ThemeId::BaNaHills => self.ba_na_hills = options,
             ThemeId::FishingIsland => self.fishing_island = options,
         }
     }
@@ -287,6 +290,7 @@ impl Default for Settings {
             interaction: true,
             reduced_motion: false,
             floating_garden: Mood::default(),
+            ba_na_hills: ThemeOptions::default(),
             fishing_island: ThemeOptions::default(),
             wallpaper: Wallpaper::default(),
             videos: Vec::new(),

@@ -1,7 +1,9 @@
 //! Draws Fishing Island: the sea in a small picture of its own, the ground in full detail, the
 //! pictures over both, then strokes and words by Direct2D on the same surface.
 
-use crate::renderer::{Program, required, upload};
+use crate::renderer::{
+    Layer, Program, buffer, plain_target, required, sampler, upload, viewport, write,
+};
 use puwdesk::{
     i18n::Language,
     theme_pack::Pack,
@@ -14,7 +16,7 @@ use puwdesk::{
 use std::mem::size_of;
 use windows::{
     Win32::{
-        Foundation::{E_FAIL, E_INVALIDARG},
+        Foundation::E_INVALIDARG,
         Graphics::{
             Direct2D::{Common::*, *},
             Direct3D::*,
@@ -57,9 +59,7 @@ pub struct IslandGpu {
 pub struct IslandTarget {
     screen: Option<ID3D11RenderTargetView>,
     page: ID2D1Bitmap1,
-    sea_size: [u32; 2],
-    sea: Option<ID3D11RenderTargetView>,
-    water: Option<ID3D11ShaderResourceView>,
+    sea: Layer,
 }
 
 impl IslandGpu {
@@ -147,10 +147,6 @@ impl IslandGpu {
         sea_size: [u32; 2],
     ) -> Result<IslandTarget> {
         unsafe {
-            let buffer: ID3D11Texture2D = swapchain.GetBuffer(0)?;
-            let mut screen = None;
-            // The swapchain's own format: these shaders put out finished colours.
-            device.CreateRenderTargetView(&buffer, None, Some(&mut screen))?;
             let page = self.pen.context.CreateBitmapFromDxgiSurface(
                 &swapchain.GetBuffer::<IDXGISurface>(0)?,
                 Some(&D2D1_BITMAP_PROPERTIES1 {
@@ -164,35 +160,10 @@ impl IslandGpu {
                     ..Default::default()
                 }),
             )?;
-            let mut picture = None;
-            device.CreateTexture2D(
-                &D3D11_TEXTURE2D_DESC {
-                    Width: sea_size[0],
-                    Height: sea_size[1],
-                    MipLevels: 1,
-                    ArraySize: 1,
-                    Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-                    SampleDesc: DXGI_SAMPLE_DESC {
-                        Count: 1,
-                        Quality: 0,
-                    },
-                    Usage: D3D11_USAGE_DEFAULT,
-                    BindFlags: (D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE).0 as u32,
-                    ..Default::default()
-                },
-                None,
-                Some(&mut picture),
-            )?;
-            let picture: ID3D11Texture2D = required(picture, "sea texture")?;
-            let (mut sea, mut water) = (None, None);
-            device.CreateRenderTargetView(&picture, None, Some(&mut sea))?;
-            device.CreateShaderResourceView(&picture, None, Some(&mut water))?;
             Ok(IslandTarget {
-                screen,
+                screen: Some(plain_target(device, swapchain)?),
                 page,
-                sea_size,
-                sea,
-                water,
+                sea: Layer::new(device, sea_size)?,
             })
         }
     }
@@ -211,7 +182,7 @@ impl IslandGpu {
         compose: impl FnOnce(&mut dyn FnMut(&str, Font) -> f32) -> Frame,
     ) -> Result<()> {
         let frame = compose(&mut |text, font| self.pen.measure(text, font, language));
-        if target.as_ref().is_none_or(|t| t.sea_size != frame.sea) {
+        if target.as_ref().is_none_or(|t| t.sea.size != frame.sea) {
             *target = None;
             *target = Some(self.target(device, swapchain, frame.sea)?);
         }
@@ -223,14 +194,17 @@ impl IslandGpu {
             self.bind(ctx, raster);
             // The sea; its picture must not be bound as a texture meanwhile.
             ctx.PSSetShaderResources(WATER_SLOT as u32, Some(&[None]));
-            ctx.OMSetRenderTargets(Some(std::slice::from_ref(&target.sea)), None);
+            ctx.OMSetRenderTargets(Some(std::slice::from_ref(&target.sea.target)), None);
             ctx.OMSetBlendState(None, None, u32::MAX);
             viewport(ctx, frame.sea);
             self.sea.set(ctx);
             ctx.Draw(3, 0);
 
             ctx.OMSetRenderTargets(Some(std::slice::from_ref(&target.screen)), None);
-            ctx.PSSetShaderResources(WATER_SLOT as u32, Some(std::slice::from_ref(&target.water)));
+            ctx.PSSetShaderResources(
+                WATER_SLOT as u32,
+                Some(std::slice::from_ref(&target.sea.view)),
+            );
             viewport(ctx, size);
             self.ground.set(ctx);
             ctx.Draw(3, 0);
@@ -288,68 +262,6 @@ impl IslandGpu {
     }
 }
 
-fn viewport(ctx: &ID3D11DeviceContext, size: [u32; 2]) {
-    unsafe {
-        ctx.RSSetViewports(Some(&[D3D11_VIEWPORT {
-            Width: size[0] as f32,
-            Height: size[1] as f32,
-            MaxDepth: 1.,
-            ..Default::default()
-        }]));
-    }
-}
-fn write(ctx: &ID3D11DeviceContext, buffer: &ID3D11Buffer, data: &[u8]) -> Result<()> {
-    unsafe {
-        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        ctx.Map(buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut mapped))?;
-        if mapped.pData.is_null() {
-            ctx.Unmap(buffer, 0);
-            return Err(Error::new(E_FAIL, "Cannot map scene data"));
-        }
-        std::ptr::copy_nonoverlapping(data.as_ptr(), mapped.pData.cast(), data.len());
-        ctx.Unmap(buffer, 0);
-        Ok(())
-    }
-}
-fn buffer(device: &ID3D11Device, bytes: usize, bind: D3D11_BIND_FLAG) -> Result<ID3D11Buffer> {
-    let mut buffer = None;
-    unsafe {
-        device.CreateBuffer(
-            &D3D11_BUFFER_DESC {
-                ByteWidth: bytes as u32,
-                Usage: D3D11_USAGE_DYNAMIC,
-                BindFlags: bind.0 as u32,
-                CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0 as u32,
-                ..Default::default()
-            },
-            None,
-            Some(&mut buffer),
-        )?;
-    }
-    required(buffer, "scene buffer")
-}
-fn sampler(
-    device: &ID3D11Device,
-    address: D3D11_TEXTURE_ADDRESS_MODE,
-) -> Result<ID3D11SamplerState> {
-    let mut sampler = None;
-    unsafe {
-        device.CreateSamplerState(
-            &D3D11_SAMPLER_DESC {
-                Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
-                AddressU: address,
-                AddressV: address,
-                AddressW: address,
-                MaxAnisotropy: 1,
-                ComparisonFunc: D3D11_COMPARISON_NEVER,
-                MaxLOD: f32::MAX,
-                ..Default::default()
-            },
-            Some(&mut sampler),
-        )?;
-    }
-    required(sampler, "sampler")
-}
 /// Blends colours by the two factors; the screen itself always stays opaque.
 fn blend(
     device: &ID3D11Device,

@@ -70,6 +70,7 @@ impl Synth {
     pub fn new(theme: ThemeId) -> Self {
         let (tune, nature) = match theme {
             ThemeId::FloatingGarden => (garden::tune(), Nature::Garden(Default::default())),
+            ThemeId::BaNaHills => (garden::tune(), Nature::Garden(garden::Nature::dry())),
             ThemeId::FishingIsland => (island::tune(), Nature::Island(Default::default())),
         };
         Self {
@@ -181,7 +182,8 @@ mod tests {
     fn a_storm_is_louder_than_a_calm_day_and_never_harsh() {
         let garden = vec![Cue::Thunder, Cue::Rustle, Cue::Drop(1.), Cue::Chirp];
         let island = vec![Cue::Thunder, Cue::Splash, Cue::Cast, Cue::DoorCloses];
-        for (theme, cues) in ThemeId::ALL.into_iter().zip([garden, island]) {
+        let bridge = vec![Cue::Thunder];
+        for (theme, cues) in ThemeId::ALL.into_iter().zip([garden, bridge, island]) {
             let level = |air, cues| {
                 let mut synth = Synth::new(theme);
                 loudness(&play(&mut synth, SOUND, &Heard { air, cues }, 8.))

@@ -1,4 +1,5 @@
 use crate::{
+    bridge_renderer::{BridgeGpu, BridgeTarget},
     island_renderer::{IslandGpu, IslandTarget},
     loading::Loading,
 };
@@ -62,15 +63,128 @@ impl Program {
     }
 }
 
+pub(crate) fn viewport(ctx: &ID3D11DeviceContext, size: [u32; 2]) {
+    unsafe {
+        ctx.RSSetViewports(Some(&[D3D11_VIEWPORT {
+            Width: size[0] as f32,
+            Height: size[1] as f32,
+            MaxDepth: 1.,
+            ..Default::default()
+        }]));
+    }
+}
+pub(crate) fn write(ctx: &ID3D11DeviceContext, buffer: &ID3D11Buffer, data: &[u8]) -> Result<()> {
+    unsafe {
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        ctx.Map(buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut mapped))?;
+        if mapped.pData.is_null() {
+            ctx.Unmap(buffer, 0);
+            return Err(Error::new(E_FAIL, "Cannot map scene data"));
+        }
+        std::ptr::copy_nonoverlapping(data.as_ptr(), mapped.pData.cast(), data.len());
+        ctx.Unmap(buffer, 0);
+        Ok(())
+    }
+}
+pub(crate) fn buffer(
+    device: &ID3D11Device,
+    bytes: usize,
+    bind: D3D11_BIND_FLAG,
+) -> Result<ID3D11Buffer> {
+    let mut buffer = None;
+    unsafe {
+        device.CreateBuffer(
+            &D3D11_BUFFER_DESC {
+                ByteWidth: bytes as u32,
+                Usage: D3D11_USAGE_DYNAMIC,
+                BindFlags: bind.0 as u32,
+                CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0 as u32,
+                ..Default::default()
+            },
+            None,
+            Some(&mut buffer),
+        )?;
+    }
+    required(buffer, "scene buffer")
+}
+pub(crate) fn sampler(
+    device: &ID3D11Device,
+    address: D3D11_TEXTURE_ADDRESS_MODE,
+) -> Result<ID3D11SamplerState> {
+    let mut sampler = None;
+    unsafe {
+        device.CreateSamplerState(
+            &D3D11_SAMPLER_DESC {
+                Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+                AddressU: address,
+                AddressV: address,
+                AddressW: address,
+                MaxAnisotropy: 1,
+                ComparisonFunc: D3D11_COMPARISON_NEVER,
+                MaxLOD: f32::MAX,
+                ..Default::default()
+            },
+            Some(&mut sampler),
+        )?;
+    }
+    required(sampler, "sampler")
+}
+/// The screen for shaders that put out finished colours: the swapchain's own format.
+pub(crate) fn plain_target(
+    device: &ID3D11Device,
+    swapchain: &IDXGISwapChain1,
+) -> Result<ID3D11RenderTargetView> {
+    unsafe {
+        let buffer: ID3D11Texture2D = swapchain.GetBuffer(0)?;
+        let mut view = None;
+        device.CreateRenderTargetView(&buffer, None, Some(&mut view))?;
+        required(view, "swapchain target")
+    }
+}
+/// A picture that one pass draws and a later one reads.
+pub(crate) struct Layer {
+    pub(crate) size: [u32; 2],
+    pub(crate) target: Option<ID3D11RenderTargetView>,
+    pub(crate) view: Option<ID3D11ShaderResourceView>,
+}
+impl Layer {
+    pub(crate) fn new(device: &ID3D11Device, size: [u32; 2]) -> Result<Self> {
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: size[0],
+            Height: size[1],
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: (D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE).0 as u32,
+            ..Default::default()
+        };
+        let (mut picture, mut target, mut view) = (None, None, None);
+        unsafe {
+            device.CreateTexture2D(&desc, None, Some(&mut picture))?;
+            let picture: ID3D11Texture2D = required(picture, "layer")?;
+            device.CreateRenderTargetView(&picture, None, Some(&mut target))?;
+            device.CreateShaderResourceView(&picture, None, Some(&mut view))?;
+        }
+        Ok(Self { size, target, view })
+    }
+}
+
 /// A theme's pack on the GPU.
 enum ThemeArt {
     Garden(GardenGpu),
+    Bridge(BridgeGpu),
     Island(Box<IslandGpu>),
 }
 impl ThemeArt {
     fn theme(&self) -> ThemeId {
         match self {
             Self::Garden(_) => ThemeId::FloatingGarden,
+            Self::Bridge(_) => ThemeId::BaNaHills,
             Self::Island(_) => ThemeId::FishingIsland,
         }
     }
@@ -100,6 +214,7 @@ This file holds the {} theme",
         }
         let art = match theme {
             ThemeId::FloatingGarden => GardenGpu::create(device, &pack).map(Self::Garden),
+            ThemeId::BaNaHills => BridgeGpu::create(device, &pack).map(Self::Bridge),
             ThemeId::FishingIsland => {
                 IslandGpu::create(device, &pack).map(|art| Self::Island(Box::new(art)))
             }
@@ -202,6 +317,7 @@ pub(crate) fn upload(device: &ID3D11Device, texture: &Texture) -> Result<ID3D11S
             Format::Bc7Srgb => DXGI_FORMAT_BC7_UNORM_SRGB,
             Format::Bc7 => DXGI_FORMAT_BC7_UNORM,
             Format::Bc5 => DXGI_FORMAT_BC5_UNORM,
+            Format::Rgba8 => DXGI_FORMAT_R8G8B8A8_UNORM,
         },
         SampleDesc: DXGI_SAMPLE_DESC {
             Count: 1,
@@ -399,6 +515,7 @@ pub struct Renderer {
     gpu: Rc<Gpu>,
     swapchain: IDXGISwapChain1,
     target: Option<ID3D11RenderTargetView>,
+    bridge: Option<BridgeTarget>,
     island: Option<IslandTarget>,
     composition_target: IDCompositionTarget,
     _visual: IDCompositionVisual,
@@ -447,17 +564,10 @@ impl Renderer {
                 .CreateTargetForHwnd(HWND(hwnd as *mut _), true)?;
             composition_target.SetRoot(&visual)?;
             gpu.composition.Commit()?;
-            let mut uniform = None;
-            gpu.device.CreateBuffer(
-                &D3D11_BUFFER_DESC {
-                    ByteWidth: size_of::<SceneUniform>() as u32,
-                    Usage: D3D11_USAGE_DYNAMIC,
-                    BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
-                    CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0 as u32,
-                    ..Default::default()
-                },
-                None,
-                Some(&mut uniform),
+            let uniform = buffer(
+                &gpu.device,
+                size_of::<SceneUniform>(),
+                D3D11_BIND_CONSTANT_BUFFER,
             )?;
             let adapter_name = gpu.name.clone();
             Ok(Self {
@@ -466,10 +576,11 @@ impl Renderer {
                 gpu,
                 swapchain,
                 target,
+                bridge: None,
                 island: None,
                 composition_target,
                 _visual: visual,
-                uniform: required(uniform, "scene constants")?,
+                uniform,
                 width,
                 height,
                 adapter_name,
@@ -478,12 +589,17 @@ impl Renderer {
         }
     }
 
+    /// What a theme keeps for this screen besides the screen itself.
+    fn release_targets(&mut self) {
+        self.bridge = None;
+        self.island = None;
+    }
     pub fn resize(&mut self, width: u32, height: u32) -> Result<()> {
         self.video_timestamp = None;
         unsafe {
             self.gpu.context.OMSetRenderTargets(None, None);
             self.target.take();
-            self.island = None;
+            self.release_targets();
             self.gpu.context.Flush();
             self.width = width.max(1);
             self.height = height.max(1);
@@ -546,9 +662,17 @@ impl Renderer {
             };
             match (art, scene) {
                 (ThemeArt::Garden(art), Scene::Garden { scene, .. }) => {
-                    self.island = None;
                     self.draw_garden(art, scene)?;
                 }
+                (ThemeArt::Bridge(art), Scene::Bridge(scene)) => art.draw(
+                    &self.gpu.device,
+                    ctx,
+                    &self.swapchain,
+                    &self.gpu.raster,
+                    &mut self.bridge,
+                    [self.width, self.height],
+                    scene,
+                )?,
                 (ThemeArt::Island(art), Scene::Island(scene)) => art.draw(
                     &self.gpu.device,
                     ctx,
@@ -573,33 +697,11 @@ impl Renderer {
         unsafe {
             let ctx = &self.gpu.context;
             let data = scene.uniform(self.width, self.height);
-            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-            ctx.Map(
-                &self.uniform,
-                0,
-                D3D11_MAP_WRITE_DISCARD,
-                0,
-                Some(&mut mapped),
-            )?;
-            if mapped.pData.is_null() {
-                ctx.Unmap(&self.uniform, 0);
-                return Err(Error::new(E_FAIL, "Cannot map scene constants"));
-            }
-            std::ptr::copy_nonoverlapping(
-                (&data as *const SceneUniform).cast::<u8>(),
-                mapped.pData.cast(),
-                size_of::<SceneUniform>(),
-            );
-            ctx.Unmap(&self.uniform, 0);
+            write(ctx, &self.uniform, bytemuck::bytes_of(&data))?;
             ctx.OMSetRenderTargets(Some(std::slice::from_ref(&self.target)), None);
             ctx.OMSetBlendState(None, None, u32::MAX);
             ctx.RSSetState(&self.gpu.raster);
-            ctx.RSSetViewports(Some(&[D3D11_VIEWPORT {
-                Width: self.width as f32,
-                Height: self.height as f32,
-                MaxDepth: 1.,
-                ..Default::default()
-            }]));
+            viewport(ctx, [self.width, self.height]);
             ctx.IASetInputLayout(None);
             ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             let buffers = [Some(self.uniform.clone())];
@@ -764,7 +866,7 @@ impl Renderer {
         if &self.source != source {
             self.source = source.clone();
             self.video_timestamp = None;
-            self.island = None;
+            self.release_targets();
         }
         if let Some(video) = self.gpu.video.borrow_mut().as_mut() {
             video.set_running(running)?;
@@ -787,8 +889,10 @@ mod tests {
     use super::*;
     use puwdesk::{
         i18n::Language,
-        mood::{Sky, TimeOfDay},
+        mood::{Mood, Sky, TimeOfDay},
+        settings::ThemeOptions,
         themes::{
+            ba_na_hills,
             fishing_island::{
                 data::FISH,
                 game::{Board, Game, Hit, Job, Now, Phase},
@@ -1058,6 +1162,73 @@ mod tests {
             renderer.read_back().unwrap();
             let each = start.elapsed().as_secs_f32() * 1000. / 120.;
             eprintln!("{}, {name}: {each:.2} ms per frame", renderer.adapter_name);
+        }
+        unsafe { DestroyWindow(hwnd) };
+    }
+
+    /// Same variables. Every hour and weather the user may choose, and what a frame costs.
+    #[test]
+    #[ignore = "needs a GPU and the built theme pack; writes pictures for a person to look at"]
+    fn draw_the_bridge_through_the_day() {
+        let pack = Pack::decode(&std::fs::read(std::env::var("PUWDESK_PACK").unwrap()).unwrap());
+        let folder = std::path::PathBuf::from(std::env::var("PUWDESK_SHOTS").unwrap());
+        let pack = pack.unwrap();
+        let hwnd = hidden_window();
+        for size in [[1920, 1080], [3440, 1440], [3840, 2160], [1080, 1920]] {
+            let mut renderer =
+                unsafe { Renderer::new(hwnd as isize, size[0], size[1], None) }.unwrap();
+            let gpu = renderer.gpu.clone();
+            let art = BridgeGpu::create(&gpu.device, &pack).unwrap();
+            let paint = |renderer: &mut Renderer, scene: &ba_na_hills::Scene| {
+                art.draw(
+                    &gpu.device,
+                    &gpu.context,
+                    &renderer.swapchain,
+                    &gpu.raster,
+                    &mut renderer.bridge,
+                    size,
+                    scene,
+                )
+                .unwrap();
+            };
+            for time in &TimeOfDay::ALL[1..] {
+                for sky in &ThemeId::BaNaHills.skies()[1..] {
+                    if size != [1920, 1080] && *time != TimeOfDay::Noon {
+                        continue;
+                    }
+                    let options = ThemeOptions {
+                        mood: Mood {
+                            time: *time,
+                            sky: *sky,
+                            ..Mood::default()
+                        },
+                        ..ThemeOptions::default()
+                    };
+                    let mut scene = ba_na_hills::Scene::new(5);
+                    for _ in 0..300 {
+                        scene.update(std::time::Duration::from_millis(33), None, options);
+                    }
+                    // Storms are drawn, and timed, in the light of their first lightning.
+                    while *sky == Sky::Storm && scene.take_sounds().cues.is_empty() {
+                        scene.update(std::time::Duration::from_millis(80), None, options);
+                    }
+                    scene.update(std::time::Duration::from_millis(80), None, options);
+                    let name = format!("bridge-{time:?}-{sky:?}-{}x{}", size[0], size[1]);
+                    paint(&mut renderer, &scene);
+                    let (_, _, pixels) = renderer.read_back().unwrap();
+                    std::fs::write(folder.join(format!("{name}.bgra")), pixels).unwrap();
+                    if *time != TimeOfDay::Noon {
+                        continue;
+                    }
+                    let start = std::time::Instant::now();
+                    for _ in 0..30 {
+                        paint(&mut renderer, &scene);
+                    }
+                    renderer.read_back().unwrap();
+                    let all = start.elapsed().as_secs_f32();
+                    eprintln!("{name}: {:.1} ms per frame", all * 1000. / 30.);
+                }
+            }
         }
         unsafe { DestroyWindow(hwnd) };
     }

@@ -26,6 +26,8 @@ pub enum Format {
     Bc7 = 3,
     /// Two channels of plain numbers.
     Bc5 = 4,
+    /// Plain numbers that block formats would spoil.
+    Rgba8 = 5,
 }
 
 impl Format {
@@ -35,20 +37,27 @@ impl Format {
             2 => Some(Self::Bc7Srgb),
             3 => Some(Self::Bc7),
             4 => Some(Self::Bc5),
+            5 => Some(Self::Rgba8),
             _ => None,
         }
     }
+    /// Stored pixel by pixel instead of in blocks of 4x4.
+    fn is_plain(self) -> bool {
+        matches!(self, Self::Rgba8Srgb | Self::Rgba8)
+    }
     /// Bytes per row of a level `width` pixels wide (block formats store rows of 4x4 blocks).
     pub fn row_pitch(self, width: u32) -> usize {
-        match self {
-            Self::Rgba8Srgb => width as usize * 4,
-            _ => width.div_ceil(4) as usize * 16,
+        if self.is_plain() {
+            width as usize * 4
+        } else {
+            width.div_ceil(4) as usize * 16
         }
     }
     pub fn level_size(self, width: u32, height: u32) -> usize {
-        let rows = match self {
-            Self::Rgba8Srgb => height,
-            _ => height.div_ceil(4),
+        let rows = if self.is_plain() {
+            height
+        } else {
+            height.div_ceil(4)
         };
         self.row_pitch(width) * rows as usize
     }
@@ -220,8 +229,7 @@ fn check_texture(t: &Texture) -> Result<(), String> {
     if t.width == 0 || t.height == 0 || t.width > MAX_SIDE || t.height > MAX_SIDE {
         return bad("has an invalid size");
     }
-    if t.format != Format::Rgba8Srgb && (!t.width.is_multiple_of(4) || !t.height.is_multiple_of(4))
-    {
+    if !t.format.is_plain() && (!t.width.is_multiple_of(4) || !t.height.is_multiple_of(4)) {
         return bad("must be a multiple of 4 pixels to be compressed");
     }
     let full = 1 + t.width.max(t.height).ilog2() as usize;

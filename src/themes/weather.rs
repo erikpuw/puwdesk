@@ -1,5 +1,5 @@
-//! Local weather cycle: clear, windy, rain and storm spells of 8-20 minutes that cross-fade over a
-//! minute. Nothing is fetched; the cycle runs from a seed on this machine.
+//! Local weather cycle: clear, windy or foggy, rain and storm spells of 8-20 minutes that cross-fade
+//! over a minute. Nothing is fetched; the cycle runs from a seed on this machine.
 
 use super::random_unit;
 use crate::mood::Sky;
@@ -8,18 +8,20 @@ use crate::mood::Sky;
 pub enum Kind {
     Clear,
     Windy,
+    Fog,
     Rain,
     Storm,
 }
 
 impl Kind {
-    /// Wind, rain and storm strength of a settled spell.
-    fn levels(self) -> [f32; 3] {
+    /// Wind, rain, storm and fog strength of a settled spell.
+    fn levels(self) -> [f32; 4] {
         match self {
-            Kind::Clear => [0., 0., 0.],
-            Kind::Windy => [1., 0., 0.],
-            Kind::Rain => [0.45, 1., 0.],
-            Kind::Storm => [0.9, 1., 1.],
+            Kind::Clear => [0., 0., 0., 0.],
+            Kind::Windy => [1., 0., 0., 0.],
+            Kind::Fog => [0., 0., 0., 1.],
+            Kind::Rain => [0.45, 1., 0., 0.],
+            Kind::Storm => [0.9, 1., 1., 0.],
         }
     }
 }
@@ -38,8 +40,10 @@ pub const FLASH_TIME: f32 = 0.7;
 #[derive(Clone)]
 pub struct Weather {
     seed: u32,
+    /// What comes round between clear and rain: wind, or fog.
+    mild: Kind,
     /// Strengths the current spell grew out of.
-    from: [f32; 3],
+    from: [f32; 4],
     kind: Kind,
     held: bool,
     started: f32,
@@ -52,9 +56,19 @@ pub struct Weather {
 
 impl Weather {
     pub fn new(seed: u32) -> Self {
+        Self::with_mild(seed, Kind::Windy)
+    }
+    /// A cycle that has foggy spells where others have windy ones.
+    pub fn with_fog(seed: u32) -> Self {
+        Self::with_mild(seed, Kind::Fog)
+    }
+    fn with_mild(seed: u32, mild: Kind) -> Self {
         let mut seed = seed.max(1);
-        let kind = pick(&mut seed);
-        Self::starting(seed, kind)
+        let kind = pick(&mut seed, mild);
+        Self {
+            mild,
+            ..Self::starting(seed, kind)
+        }
     }
 
     /// A cycle that opens on a given spell, already settled.
@@ -63,6 +77,7 @@ impl Weather {
         let ends = SPELL.0 + random_unit(&mut seed) * SPELL.1;
         Self {
             seed,
+            mild: Kind::Windy,
             from: kind.levels(),
             kind,
             held: false,
@@ -93,6 +108,7 @@ impl Weather {
             }
             Sky::Clear => Kind::Clear,
             Sky::Windy => Kind::Windy,
+            Sky::Fog => Kind::Fog,
             Sky::Rain => Kind::Rain,
             Sky::Storm => Kind::Storm,
         };
@@ -110,7 +126,7 @@ impl Weather {
 
     pub fn update(&mut self, time: f32, reduced_motion: bool) {
         if time >= self.ends && !self.held {
-            let kind = pick(&mut self.seed);
+            let kind = pick(&mut self.seed, self.mild);
             self.turn(kind, time, CHANGE);
             self.ends = time + SPELL.0 + random_unit(&mut self.seed) * SPELL.1;
         }
@@ -140,8 +156,8 @@ impl Weather {
         }
     }
 
-    /// Wind, rain and storm strength now, cross-faded between spells.
-    pub fn levels(&self, time: f32) -> [f32; 3] {
+    /// Wind, rain, storm and fog strength now, cross-faded between spells.
+    pub fn levels(&self, time: f32) -> [f32; 4] {
         let t = ((time - self.started) / self.change).clamp(0., 1.);
         let t = t * t * (3. - 2. * t);
         let (from, to) = (self.from, self.kind.levels());
@@ -173,11 +189,11 @@ impl Weather {
     }
 }
 
-/// Clear 55%, windy 25%, rain 15%, storm 5%.
-fn pick(seed: &mut u32) -> Kind {
+/// Clear 55%, windy or foggy 25%, rain 15%, storm 5%.
+fn pick(seed: &mut u32, mild: Kind) -> Kind {
     match random_unit(seed) {
         r if r < 0.55 => Kind::Clear,
-        r if r < 0.80 => Kind::Windy,
+        r if r < 0.80 => mild,
         r if r < 0.95 => Kind::Rain,
         _ => Kind::Storm,
     }

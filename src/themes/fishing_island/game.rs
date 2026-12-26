@@ -510,18 +510,18 @@ impl Game {
 
     /// Wind, rain and storm strength, and the light of a lightning flash.
     pub fn air(&self) -> [f32; 4] {
-        let [wind, rain, storm] = self.weather.levels(self.time);
+        let [wind, rain, storm, _] = self.weather.levels(self.time);
         let flash = self.weather.flash(self.time, self.reduced_motion);
         [wind, rain, storm, flash]
     }
     /// It rains or storms.
     fn is_wet(&self) -> bool {
-        let [_, rain, storm] = self.weather.levels(self.time);
+        let [_, rain, storm, _] = self.weather.levels(self.time);
         rain.max(storm) > 0.3
     }
     /// At night and in a storm he keeps to the house; rain alone does not stop him.
     fn stays_home(&self) -> bool {
-        let [_, _, storm] = self.weather.levels(self.time);
+        let [_, _, storm, _] = self.weather.levels(self.time);
         self.is_home_time() || storm > 0.5
     }
     /// Whether the user acts on the island directly instead of sending the old man.

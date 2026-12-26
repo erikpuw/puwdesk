@@ -4,10 +4,10 @@
 
 <h1 align="center">puwdesk</h1>
 
-<p align="center"><b>Live wallpapers for Windows, with a floating garden and a fishing island built in.</b></p>
+<p align="center"><b>Live wallpapers for Windows, with a floating garden, the Golden Bridge at Ba Na Hills and a fishing island built in.</b></p>
 
 <p align="center">
-  Use the Floating Garden or Fishing Island theme, or set your own videos and pictures as the wallpaper.<br>
+  Use the Floating Garden, Ba Na Hills or Fishing Island theme, or set your own videos and pictures as the wallpaper.<br>
   Written in Rust. It pauses by itself while you play a game or use a fullscreen window.
 </p>
 
@@ -31,6 +31,7 @@
 | Feature | What it does |
 |---|---|
 | **Floating Garden** | A garden above the clouds that follows your clock for day and night, with changing weather. Click a bird, poke a bee or shake the tree and it reacts. |
+| **Ba Na Hills – Golden Bridge** | The bridge held up by two stone hands, high above a valley in Da Nang. Light and weather change through the day, and lamps come on along the bridge in the evening. |
 | **Fishing Island** | An old man fishes, gardens and keeps a fish pond by the sea. Click something on the island and he walks over to do it. The left side is open water, which leaves room for desktop icons. |
 | **Video** | Loops MP4 or MKV files without sound. |
 | **Pictures** | Uses JPG or PNG files, with four display modes: Fill, Fit, Stretch and Center. A painting of Saigon is in the list the first time you open puwdesk. |
@@ -48,7 +49,7 @@ The installer is not code signed, so Windows SmartScreen may warn you. To uninst
 
 Right-click the puwdesk icon in the system tray to open settings or quit.
 
-Go to Video or Pictures, add a file or click "Add folder...", then click a preview to change the wallpaper. Floating Garden and Fishing Island are under Theme. Language and Start with Windows are under General.
+Go to Video or Pictures, add a file or click "Add folder...", then click a preview to change the wallpaper. Floating Garden, Ba Na Hills and Fishing Island are under Theme. Scroll down to see them all. Language and Start with Windows are under General.
 
 <p align="center"><img src="docs/images/settings-en.png" width="560" alt="The puwdesk settings window on the Pictures tab, with the Saigon painting in the list"></p>
 
@@ -68,6 +69,16 @@ Shaking the tree may drop one of 100 items to drag or throw, including a few adu
 To keep one time of day or one kind of weather, pick it in the Time and Weather lists next to Floating Garden under Theme.
 
 Music and Sounds are off until you turn them on there. Sounds follow the weather and what you click: wind, rain, thunder, birds by day and crickets by night. They stop while a full-screen app or game covers the desktop.
+
+## Ba Na Hills – Golden Bridge
+
+Two stone hands hold the bridge up over the forest. Clouds drift across the valley and the trees sway in the wind. The scene follows your clock: sunrise, noon, sunset, then night with stars, town lights in the valley and lamps along the bridge.
+
+The weather moves between clear, foggy, rainy and stormy. Fog hides the mountains far away and leaves the bridge in view. Storms bring lightning.
+
+Move the mouse and the far mountains shift a little. To stop that, turn off "The view follows the mouse" next to the theme.
+
+It has its own Time and Weather lists, Music, Sounds and Reduce motion. Music and Sounds are off until you turn them on.
 
 ## Fishing Island
 

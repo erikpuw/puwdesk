@@ -69,9 +69,10 @@ use windows_sys::Win32::{
         Controls::{Dialogs::*, *},
         HiDpi::*,
         Input::KeyboardAndMouse::{
-            EnableWindow, GetCapture, GetFocus, ReleaseCapture, SetCapture, SetFocus, VK_DELETE,
-            VK_SPACE,
+            EnableWindow, GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus,
+            VK_DELETE, VK_LBUTTON, VK_SPACE,
         },
+        Shell::{DefSubclassProc, SetWindowSubclass},
         WindowsAndMessaging::*,
     },
 };
@@ -92,6 +93,7 @@ const FIT: i32 = 117;
 const ADD_FOLDER: i32 = 118;
 const VERSION: i32 = 119;
 const WIN_WALLPAPER: i32 = 124;
+const THEME_SCROLL: i32 = 141;
 /// One navigation button per page, in page order.
 const NAV: [(i32, TextKey); 4] = [
     (120, TextKey::Video),
@@ -139,6 +141,7 @@ impl MoodControls {
 const GARDEN: MoodControls = MoodControls::new(128);
 const ISLAND: MoodControls = MoodControls::new(134);
 const AUTO_WORK: i32 = 140;
+const BRIDGE: MoodControls = MoodControls::new(145);
 const CARDS: [ThemeCard; ThemeId::ALL.len()] = [
     ThemeCard {
         theme: ThemeId::FloatingGarden,
@@ -148,6 +151,15 @@ const CARDS: [ThemeCard; ThemeId::ALL.len()] = [
         interact: TextKey::Interaction,
         auto_work: None,
         mood: GARDEN,
+    },
+    ThemeCard {
+        theme: ThemeId::BaNaHills,
+        tile: 142,
+        interaction: 143,
+        reduced: 144,
+        interact: TextKey::BridgeInteraction,
+        auto_work: None,
+        mood: BRIDGE,
     },
     ThemeCard {
         theme: ThemeId::FishingIsland,
@@ -197,6 +209,7 @@ fn sky_name(sky: Sky) -> TextKey {
         Sky::Auto => TextKey::SkyAuto,
         Sky::Clear => TextKey::SkyClear,
         Sky::Windy => TextKey::SkyWindy,
+        Sky::Fog => TextKey::SkyFog,
         Sky::Rain => TextKey::SkyRain,
         Sky::Storm => TextKey::SkyStorm,
     }
@@ -204,6 +217,7 @@ fn sky_name(sky: Sky) -> TextKey {
 fn theme_name(theme: ThemeId, language: Language) -> &'static str {
     match theme {
         ThemeId::FloatingGarden => text(TextKey::FloatingGarden, language),
+        ThemeId::BaNaHills => text(TextKey::BaNaHills, language),
         ThemeId::FishingIsland => text(TextKey::FishingIsland, language),
     }
 }
@@ -219,9 +233,9 @@ const CLIENT: (i32, i32) = (660, 468);
 const NAV_WIDTH: i32 = 148;
 const FILE_TILE: (i32, i32) = (144, 81);
 const THEME_TILE: (i32, i32) = (204, 115);
-/// Left, top, width and height of the full-width row of the theme at `index`.
+/// Left, top, width and height of the full-width row of the theme at `index`, before scrolling.
 fn card_rect(index: usize) -> (i32, i32, i32, i32) {
-    const HEIGHTS: [i32; CARDS.len()] = [180, 211];
+    const HEIGHTS: [i32; CARDS.len()] = [180, 180, 211];
     let top = 50 + HEIGHTS[..index].iter().map(|h| h + 12).sum::<i32>();
     (
         NAV_WIDTH + 20,
@@ -229,6 +243,44 @@ fn card_rect(index: usize) -> (i32, i32, i32, i32) {
         CLIENT.0 - NAV_WIDTH - 40,
         HEIGHTS[index],
     )
+}
+/// How tall the theme page is; the window shows a part of it.
+fn theme_page_height() -> i32 {
+    let (_, top, _, height) = card_rect(CARDS.len() - 1);
+    top + height + 12
+}
+/// How far one notch of the mouse wheel scrolls it.
+const WHEEL_STEP: i32 = 60;
+const HEADING_RECT: (i32, i32, i32, i32) = (NAV_WIDTH + 20, 14, 160, 26);
+const TILE_CAPTIONED: (i32, i32) = (
+    THEME_TILE.0 + 2 * TILE_BORDER,
+    THEME_TILE.1 + 2 * TILE_BORDER + CAPTION,
+);
+/// Everything on the theme page that scrolls, with its place before scrolling.
+fn theme_controls() -> impl Iterator<Item = (i32, i32, i32, i32, i32)> {
+    let cards = CARDS.iter().enumerate().flat_map(|(index, card)| {
+        let (x, y, w, h) = card_rect(index);
+        // The options sit right of the picture, which is centered on their height.
+        let (tile_w, tile_h) = TILE_CAPTIONED;
+        let (left, list) = (x + 10 + tile_w + 16, x + w - 152);
+        let (label, wide) = (list - left - 8, x + w - 12 - left);
+        let m = &card.mood;
+        [
+            (card.tile, x + 10, y + (h - tile_h) / 2, tile_w, tile_h),
+            (m.time_label, left, y + 14, label, 24),
+            (m.time, list, y + 12, 140, 200),
+            (m.sky_label, left, y + 50, label, 24),
+            (m.sky, list, y + 48, 140, 200),
+            (card.interaction, left, y + 82, wide, 30),
+            (m.music, left, y + 113, 110, 30),
+            (m.sound, left + 112, y + 113, 110, 30),
+            (card.reduced, left, y + h - 36, wide, 30),
+        ]
+        .into_iter()
+        .chain(card.auto_work.map(|id| (id, left, y + 144, wide, 30)))
+    });
+    let (x, y, w, h) = HEADING_RECT;
+    std::iter::once((HEADING, x, y, w, h)).chain(cards)
 }
 const WIN_TILE: (i32, i32) = (160, 90);
 const TILE_BORDER: i32 = 3;
@@ -743,6 +795,8 @@ struct UiState {
     d2d: RefCell<Option<D2dUi>>,
     dpi: Cell<i32>,
     page: Cell<usize>,
+    /// How far the theme page is scrolled, in pixels.
+    theme_scroll: Cell<i32>,
     startup: Cell<bool>,
     /// The language the choices in dropdowns are listed in.
     list_language: Cell<Option<Language>>,
@@ -774,6 +828,7 @@ impl UiState {
             d2d: RefCell::new(None),
             dpi: Cell::new(96),
             page: Cell::new(VIDEO_PAGE),
+            theme_scroll: Cell::new(0),
             startup: Cell::new(startup),
             list_language: Cell::new(None),
             picker: RefCell::new(None),
@@ -859,7 +914,7 @@ impl UiState {
                 );
                 choose(
                     controls.sky,
-                    &mut Sky::ALL.iter().map(|k| (sky_name(*k), *k == mood.sky)),
+                    &mut (card.theme.skies().iter()).map(|k| (sky_name(*k), *k == mood.sky)),
                 );
                 let show = if page == THEME_PAGE {
                     SW_SHOWNA
@@ -944,6 +999,7 @@ impl UiState {
             for (id, visible) in [
                 (FILES, files && !empty),
                 (SCROLL, files && !empty),
+                (THEME_SCROLL, page == THEME_PAGE),
                 (EMPTY, files && empty),
                 (ADD, files),
                 (ADD_FOLDER, files),
@@ -1014,7 +1070,7 @@ impl UiState {
             return;
         }
         let row = self.scale(FILE_TILE.1 + CAPTION + 7);
-        let position = unsafe { list_thumb(GetDlgItem(hwnd, SCROLL)) }.map_or(0, |(_, at)| at);
+        let position = unsafe { thumb_of(GetDlgItem(hwnd, SCROLL)) }.map_or(0, |(_, at)| at);
         let near: Vec<PathBuf> = {
             let files = self.listed.borrow();
             preview_order((position.max(0) / row) as usize, files.len())
@@ -1123,28 +1179,7 @@ impl UiState {
             let fonts = Fonts::new(dpi, language);
             let left = NAV_WIDTH + 20;
             let width = CLIENT.0 - left - 20;
-            let tile = |(w, h): (i32, i32)| (w + 2 * TILE_BORDER, h + 2 * TILE_BORDER + CAPTION);
-            let theme = tile(THEME_TILE);
-            let cards = CARDS.iter().enumerate().flat_map(|(index, card)| {
-                let (x, y, w, h) = card_rect(index);
-                // The options sit right of the picture, which is centered on their height.
-                let (left, list) = (x + 10 + theme.0 + 16, x + w - 152);
-                let (label, wide) = (list - left - 8, x + w - 12 - left);
-                let m = &card.mood;
-                [
-                    (card.tile, x + 10, y + (h - theme.1) / 2, theme.0, theme.1),
-                    (m.time_label, left, y + 14, label, 24),
-                    (m.time, list, y + 12, 140, 200),
-                    (m.sky_label, left, y + 50, label, 24),
-                    (m.sky, list, y + 48, 140, 200),
-                    (card.interaction, left, y + 82, wide, 30),
-                    (m.music, left, y + 113, 110, 30),
-                    (m.sound, left + 112, y + 113, 110, 30),
-                    (card.reduced, left, y + h - 36, wide, 30),
-                ]
-                .into_iter()
-                .chain(card.auto_work.map(|id| (id, left, y + 144, wide, 30)))
-            });
+            self.theme_scroll.set(0);
             // The row of buttons along the bottom edge.
             let bottom = CLIENT.1 - 48;
             let others = [
@@ -1152,12 +1187,12 @@ impl UiState {
                 (NAV[1].0, 8, 52, NAV_WIDTH - 16, 36),
                 (NAV[2].0, 8, 92, NAV_WIDTH - 16, 36),
                 (NAV[3].0, 8, 132, NAV_WIDTH - 16, 36),
-                (HEADING, left, 14, 160, 26),
                 (FIT_LABEL, left + width - 290, 12, 120, 24),
                 (FIT, left + width - 160, 10, 160, 160),
                 // The list is wide enough to push its own scroll bar out of the window; SCROLL replaces it.
                 (FILES, left - 8, 46, CLIENT.0 - left + 8, 338),
                 (SCROLL, CLIENT.0 - 14, 46, 10, 338),
+                (THEME_SCROLL, CLIENT.0 - 14, 8, 10, CLIENT.1 - 16),
                 (EMPTY, left, 50, width, 326),
                 (ADD, left, bottom, 130, 32),
                 (ADD_FOLDER, left + 138, bottom, 150, 32),
@@ -1170,7 +1205,7 @@ impl UiState {
                 (EXIT, left, bottom, 130, 32),
                 (VERSION, left + 140, bottom + 6, width - 140, 20),
             ];
-            for (id, x, y, w, h) in others.into_iter().chain(cards) {
+            for (id, x, y, w, h) in others.into_iter().chain(theme_controls()) {
                 let child = GetDlgItem(hwnd, id);
                 let [x, y, mut w, h] = [x, y, w, h].map(|v| self.scale(v));
                 if id == FILES {
@@ -1215,6 +1250,42 @@ impl UiState {
             }
         }
     }
+    /// Scrolls the theme page so that `position` pixels of it are above the window.
+    fn scroll_themes(&self, hwnd: HWND, position: i32) {
+        let hidden = self.scale(theme_page_height()) - self.scale(CLIENT.1);
+        let position = position.clamp(0, hidden.max(0));
+        if self.theme_scroll.replace(position) == position {
+            return;
+        }
+        let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+        unsafe {
+            let mut moves = BeginDeferWindowPos(CARDS.len() as i32 * 10 + 1);
+            for (id, x, y, ..) in theme_controls() {
+                let (x, y) = (self.scale(x), self.scale(y) - position);
+                moves = DeferWindowPos(moves, GetDlgItem(hwnd, id), null_mut(), x, y, 0, 0, flags);
+            }
+            EndDeferWindowPos(moves);
+            InvalidateRect(GetDlgItem(hwnd, THEME_SCROLL), null(), 0);
+            // The frames around the cards are the window's own.
+            InvalidateRect(hwnd, null(), 1);
+            UpdateWindow(hwnd);
+        }
+    }
+    /// Brings a control of the theme page into view when the keyboard reaches it.
+    fn reveal(&self, hwnd: HWND, id: i32) {
+        let clicked = unsafe { GetKeyState(VK_LBUTTON as i32) } < 0;
+        let Some(card) = CARDS.iter().position(|card| card.owns(id)) else {
+            return;
+        };
+        if clicked || self.page.get() != THEME_PAGE {
+            return;
+        }
+        let (_, top, _, height) = card_rect(card);
+        let above = self.scale(if card == 0 { 0 } else { top - 12 });
+        let below = self.scale(top + height + 12) - self.scale(CLIENT.1);
+        let position = self.theme_scroll.get();
+        self.scroll_themes(hwnd, position.max(below).min(above));
+    }
     fn erase(&self, hwnd: HWND, dc: HDC) {
         unsafe {
             let mut rect: RECT = std::mem::zeroed();
@@ -1242,11 +1313,12 @@ impl UiState {
                 };
                 for index in 0..CARDS.len() {
                     let (x, y, w, h) = card_rect(index);
+                    let scrolled = self.theme_scroll.get();
                     let card = RECT {
                         left: self.scale(x),
-                        top: self.scale(y),
+                        top: self.scale(y) - scrolled,
                         right: self.scale(x + w),
-                        bottom: self.scale(y + h),
+                        bottom: self.scale(y + h) - scrolled,
                     };
                     if d2d.bind(dc, card) {
                         let scale = self.dpi.get() as f32 / 96.0;
@@ -1775,6 +1847,7 @@ impl UiState {
         unsafe {
             if let Some(page) = NAV.iter().position(|(nav, _)| *nav == id) {
                 if self.page.replace(page) != page {
+                    self.scroll_themes(hwnd, 0);
                     if matches!(page, GENERAL_PAGE | THEME_PAGE) {
                         let win = self.windows_wallpaper.as_ref();
                         self.previews.borrow_mut().retain(|path, _| {
@@ -1839,7 +1912,8 @@ impl UiState {
                         } else if id == controls.sound {
                             mood.sound = checked;
                         } else {
-                            mood.sky = Sky::ALL.get(picked(id)).copied().unwrap_or_default();
+                            let skies = card.theme.skies();
+                            mood.sky = skies.get(picked(id)).copied().unwrap_or_default();
                         }
                     }
                     settings.set_options(card.theme, options);
@@ -2087,7 +2161,7 @@ impl UiState {
         }
     }
 }
-/// Where the scroll thumb is, in pixels of the SCROLL control, and how the list scrolls with it.
+/// Where the scroll thumb is, in pixels of its scroll bar, and how the content scrolls with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Thumb {
     top: i32,
@@ -2111,33 +2185,60 @@ impl Thumb {
             range,
         })
     }
-    /// The list position that puts the top of the thumb at `top`.
+    /// The position that puts the top of the thumb at `top`.
     fn position(&self, top: i32) -> i32 {
         top.clamp(0, self.travel) * self.range / self.travel.max(1)
     }
 }
-/// The list's thumb and its current position.
-unsafe fn list_thumb(scroll: HWND) -> Option<(Thumb, i32)> {
+/// The thumb of a scroll bar, and the current position of what it scrolls.
+unsafe fn thumb_of(scroll: HWND) -> Option<(Thumb, i32)> {
+    unsafe {
+        let (position, page, total) = if GetDlgCtrlID(scroll) == THEME_SCROLL {
+            let data = GetWindowLongPtrW(GetParent(scroll), GWLP_USERDATA) as *const UiState;
+            let data = data.as_ref()?;
+            let page = data.scale(CLIENT.1);
+            let total = data.scale(theme_page_height());
+            (data.theme_scroll.get(), page, total)
+        } else {
+            list_extent(GetDlgItem(GetParent(scroll), FILES))?
+        };
+        let mut rect: RECT = std::mem::zeroed();
+        GetClientRect(scroll, &mut rect);
+        let shortest = 24 * GetDpiForWindow(scroll).max(96) as i32 / 96;
+        Thumb::new(position, page, total, rect.bottom, shortest).map(|thumb| (thumb, position))
+    }
+}
+/// Position, visible height and full height of the file list.
+unsafe fn list_extent(list: HWND) -> Option<(i32, i32, i32)> {
     unsafe {
         let mut info = SCROLLINFO {
             cbSize: size_of::<SCROLLINFO>() as u32,
             fMask: SIF_ALL,
             ..std::mem::zeroed()
         };
-        let list = GetDlgItem(GetParent(scroll), FILES);
-        if GetScrollInfo(list, SB_VERT, &mut info) == 0 {
-            return None;
-        }
-        let mut rect: RECT = std::mem::zeroed();
-        GetClientRect(scroll, &mut rect);
-        let position = info.nPos - info.nMin;
-        let total = info.nMax - info.nMin + 1;
-        let shortest = 24 * GetDpiForWindow(scroll).max(96) as i32 / 96;
-        Thumb::new(position, info.nPage as i32, total, rect.bottom, shortest)
-            .map(|thumb| (thumb, position))
+        (GetScrollInfo(list, SB_VERT, &mut info) != 0).then(|| {
+            let total = info.nMax - info.nMin + 1;
+            (info.nPos - info.nMin, info.nPage as i32, total)
+        })
     }
 }
-/// A slim scroll bar without a visible track, for the file list. While dragging, the window's user
+/// Dropdowns on the theme page leave the wheel to the page, or scrolling would change them.
+unsafe extern "system" fn wheel_to_page(
+    hwnd: HWND,
+    msg: u32,
+    w: WPARAM,
+    l: LPARAM,
+    _: usize,
+    _: usize,
+) -> LRESULT {
+    unsafe {
+        if msg == WM_MOUSEWHEEL && SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0) == 0 {
+            return SendMessageW(GetParent(hwnd), msg, w, l);
+        }
+        DefSubclassProc(hwnd, msg, w, l)
+    }
+}
+/// A slim scroll bar without a visible track, for the file list and the theme page. While dragging, the window's user
 /// data holds how far below the top of the thumb it was grabbed.
 unsafe extern "system" fn scroll_procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
@@ -2149,7 +2250,7 @@ unsafe extern "system" fn scroll_procedure(hwnd: HWND, msg: u32, w: WPARAM, l: L
                 let dc = BeginPaint(hwnd, &mut paint);
                 let mut rect: RECT = std::mem::zeroed();
                 GetClientRect(hwnd, &mut rect);
-                let thumb = list_thumb(hwnd);
+                let thumb = thumb_of(hwnd);
                 let data = GetWindowLongPtrW(GetParent(hwnd), GWLP_USERDATA) as *const UiState;
                 let drew_d2d = if !data.is_null() {
                     let d2d_ref = (*data).d2d.borrow();
@@ -2195,7 +2296,7 @@ unsafe extern "system" fn scroll_procedure(hwnd: HWND, msg: u32, w: WPARAM, l: L
                 return 0;
             }
             WM_LBUTTONDOWN => {
-                if let Some((thumb, _)) = list_thumb(hwnd) {
+                if let Some((thumb, _)) = thumb_of(hwnd) {
                     let inside = y - thumb.top;
                     let grab = if (0..thumb.height).contains(&inside) {
                         inside
@@ -2210,11 +2311,17 @@ unsafe extern "system" fn scroll_procedure(hwnd: HWND, msg: u32, w: WPARAM, l: L
                 return 0;
             }
             WM_MOUSEMOVE if GetCapture() == hwnd => {
-                if let Some((thumb, position)) = list_thumb(hwnd) {
+                if let Some((thumb, position)) = thumb_of(hwnd) {
                     let grab = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as i32;
-                    let step = thumb.position(y - grab) - position;
-                    let list = GetDlgItem(GetParent(hwnd), FILES);
-                    SendMessageW(list, LVM_SCROLL, 0, step as isize);
+                    let wanted = thumb.position(y - grab);
+                    let window = GetParent(hwnd);
+                    if GetDlgCtrlID(hwnd) == THEME_SCROLL {
+                        let data = GetWindowLongPtrW(window, GWLP_USERDATA) as *const UiState;
+                        (*data).scroll_themes(window, wanted);
+                    } else {
+                        let list = GetDlgItem(window, FILES);
+                        SendMessageW(list, LVM_SCROLL, 0, (wanted - position) as isize);
+                    }
                 }
                 return 0;
             }
@@ -2226,7 +2333,8 @@ unsafe extern "system" fn scroll_procedure(hwnd: HWND, msg: u32, w: WPARAM, l: L
                 InvalidateRect(hwnd, null(), 0);
                 return 0;
             }
-            WM_MOUSEWHEEL => {
+            // The page gets the wheel anyway, from `DefWindowProcW`.
+            WM_MOUSEWHEEL if GetDlgCtrlID(hwnd) == SCROLL => {
                 let list = GetDlgItem(GetParent(hwnd), FILES);
                 return SendMessageW(list, msg, w, l);
             }
@@ -2299,8 +2407,24 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
             }
             0
         }
+        WM_MOUSEWHEEL if !data.is_null() => {
+            unsafe {
+                let data = &*data;
+                if data.page.get() == THEME_PAGE {
+                    let turned = (w >> 16) as i16 as i32;
+                    let step = data.scale(WHEEL_STEP) * turned / WHEEL_DELTA as i32;
+                    data.scroll_themes(hwnd, data.theme_scroll.get() - step);
+                }
+            }
+            0
+        }
         WM_COMMAND if !data.is_null() => {
             let id = (w & 0xffff) as i32;
+            let (acts, focused) = if is_dropdown(id) {
+                (CBN_SELCHANGE, CBN_SETFOCUS)
+            } else {
+                (BN_CLICKED, BN_SETFOCUS)
+            };
             if id == IDCANCEL {
                 unsafe {
                     SendMessageW(hwnd, WM_CLOSE, 0, 0);
@@ -2315,15 +2439,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                         (*data).use_selected(hwnd);
                     }
                 }
-            } else if (w >> 16) as u32
-                == if is_dropdown(id) {
-                    CBN_SELCHANGE
-                } else {
-                    BN_CLICKED
-                }
-            {
+            } else if (w >> 16) as u32 == acts {
                 unsafe {
                     (*data).changed(hwnd, id);
+                }
+            } else if (w >> 16) as u32 == focused {
+                unsafe {
+                    (*data).reveal(hwnd, id);
                 }
             }
             0
@@ -2505,10 +2627,27 @@ impl SettingsWindow {
                 state.data.as_ref() as *const UiState as isize,
             );
             let nav = (BS_AUTORADIOBUTTON | BS_PUSHLIKE) as u32;
-            let push = BS_PUSHBUTTON as u32 | WS_TABSTOP;
-            let check = BS_AUTOCHECKBOX as u32 | WS_TABSTOP;
+            // Cards ask to be told of the focus, to scroll into view.
+            let push = (BS_PUSHBUTTON | BS_NOTIFY) as u32 | WS_TABSTOP;
+            let check = (BS_AUTOCHECKBOX | BS_NOTIFY) as u32 | WS_TABSTOP;
             let list = CBS_DROPDOWNLIST as u32 | WS_TABSTOP | WS_VSCROLL;
-            for (id, class, style) in [
+            let cards = CARDS.iter().flat_map(|card| {
+                let m = &card.mood;
+                [
+                    (card.tile, "BUTTON", push),
+                    (m.time_label, "STATIC", SS_OWNERDRAW),
+                    (m.time, "COMBOBOX", list),
+                    (m.sky_label, "STATIC", SS_OWNERDRAW),
+                    (m.sky, "COMBOBOX", list),
+                    (card.interaction, "BUTTON", check),
+                    (m.music, "BUTTON", check),
+                    (m.sound, "BUTTON", check),
+                ]
+                .into_iter()
+                .chain(card.auto_work.map(|id| (id, "BUTTON", check)))
+                .chain([(card.reduced, "BUTTON", check)])
+            });
+            let before = [
                 (NAV[0].0, "BUTTON", nav | WS_GROUP | WS_TABSTOP),
                 (NAV[1].0, "BUTTON", nav),
                 (NAV[2].0, "BUTTON", nav),
@@ -2531,25 +2670,9 @@ impl SettingsWindow {
                 (ADD, "BUTTON", push),
                 (ADD_FOLDER, "BUTTON", push),
                 (REMOVE, "BUTTON", push),
-                (CARDS[0].tile, "BUTTON", push),
-                (GARDEN.time_label, "STATIC", SS_OWNERDRAW),
-                (GARDEN.time, "COMBOBOX", list),
-                (GARDEN.sky_label, "STATIC", SS_OWNERDRAW),
-                (GARDEN.sky, "COMBOBOX", list),
-                (CARDS[0].interaction, "BUTTON", check),
-                (GARDEN.music, "BUTTON", check),
-                (GARDEN.sound, "BUTTON", check),
-                (CARDS[0].reduced, "BUTTON", check),
-                (CARDS[1].tile, "BUTTON", push),
-                (ISLAND.time_label, "STATIC", SS_OWNERDRAW),
-                (ISLAND.time, "COMBOBOX", list),
-                (ISLAND.sky_label, "STATIC", SS_OWNERDRAW),
-                (ISLAND.sky, "COMBOBOX", list),
-                (CARDS[1].interaction, "BUTTON", check),
-                (ISLAND.music, "BUTTON", check),
-                (ISLAND.sound, "BUTTON", check),
-                (AUTO_WORK, "BUTTON", check),
-                (CARDS[1].reduced, "BUTTON", check),
+            ];
+            let after = [
+                (THEME_SCROLL, "PuwDesk.Scroll", 0),
                 (LANG_LABEL, "STATIC", SS_OWNERDRAW),
                 (LANG, "COMBOBOX", list),
                 (STARTUP, "BUTTON", check),
@@ -2557,7 +2680,8 @@ impl SettingsWindow {
                 (WIN_WALLPAPER, "STATIC", SS_OWNERDRAW),
                 (EXIT, "BUTTON", push),
                 (VERSION, "STATIC", SS_OWNERDRAW),
-            ] {
+            ];
+            for (id, class, style) in before.into_iter().chain(cards).chain(after) {
                 if CreateWindowExW(
                     0,
                     wide(class).as_ptr(),
@@ -2590,6 +2714,9 @@ impl SettingsWindow {
             SendMessageW(list, LVM_SETBKCOLOR, 0, BACKGROUND as isize);
             let languages = GetDlgItem(hwnd, LANG);
             let dropdowns = CARDS.iter().flat_map(|c| [c.mood.time, c.mood.sky]);
+            for id in dropdowns.clone() {
+                SetWindowSubclass(GetDlgItem(hwnd, id), Some(wheel_to_page), 0, 0);
+            }
             for id in [LANG, FIT].into_iter().chain(dropdowns) {
                 SetWindowTheme(GetDlgItem(hwnd, id), wide("DarkMode_CFD").as_ptr(), null());
             }
@@ -2703,23 +2830,25 @@ mod tests {
     }
 
     #[test]
-    fn theme_rows_fit_the_window_and_share_no_control() {
-        let (_, top, _, height) = card_rect(CARDS.len() - 1);
-        assert!(top + height <= CLIENT.1 - 12);
-        let mut ids: Vec<i32> = CARDS
-            .iter()
-            .flat_map(|c| {
-                let m = &c.mood;
-                let mood = [m.time_label, m.time, m.sky_label, m.sky, m.music, m.sound];
-                [c.tile, c.interaction, c.reduced].into_iter().chain(mood)
-            })
-            .chain([AUTO_WORK])
+    fn theme_rows_follow_each_other_and_share_no_control() {
+        let mut free = HEADING_RECT.1 + HEADING_RECT.3;
+        for (index, theme) in ThemeId::ALL.into_iter().enumerate() {
+            assert_eq!(CARDS[index].theme, theme);
+            let (left, top, width, height) = card_rect(index);
+            assert!(top > free && left + width < CLIENT.0 - 14);
+            free = top + height;
+        }
+        assert!(theme_page_height() > free);
+        let mut ids: Vec<i32> = theme_controls()
+            .map(|(id, ..)| id)
             .chain(NAV.map(|(id, _)| id))
-            .chain([WIN_WALLPAPER])
+            .chain([WIN_WALLPAPER, SCROLL, THEME_SCROLL])
             .collect();
+        let count = ids.len();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), CARDS.len() * 9 + 1 + NAV.len() + 1);
+        assert_eq!(ids.len(), count);
+        assert_eq!(count, 1 + CARDS.len() * 9 + 1 + NAV.len() + 3);
     }
 
     #[test]

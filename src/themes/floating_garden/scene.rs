@@ -264,7 +264,7 @@ impl Scene {
     }
     /// How the scene sounds now, and what happened since the last call.
     pub fn take_sounds(&mut self) -> Heard {
-        let [wind, rain, _] = self.weather.levels(self.time);
+        let [wind, rain, ..] = self.weather.levels(self.time);
         let day = self.clock.light[0];
         let visit = self.wildlife.phases(self.time)[2];
         let bees = if self.game.swarming() {
@@ -373,7 +373,7 @@ impl Scene {
         }
         self.game
             .apply(&mut sprites, self.time, self.reduced_motion, span);
-        let [_, rain, storm] = self.weather.levels(self.time);
+        let [_, rain, storm, _] = self.weather.levels(self.time);
         let animal_light = self.animal_light(rain);
         for animal in &mut sprites[super::habitat::FLORA_COUNT..super::habitat::FLORA_COUNT + 3] {
             animal.atlas[2] *= animal_light;

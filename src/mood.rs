@@ -33,17 +33,9 @@ pub enum Sky {
     Auto,
     Clear,
     Windy,
+    Fog,
     Rain,
     Storm,
-}
-impl Sky {
-    pub const ALL: [Self; 5] = [
-        Self::Auto,
-        Self::Clear,
-        Self::Windy,
-        Self::Rain,
-        Self::Storm,
-    ];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

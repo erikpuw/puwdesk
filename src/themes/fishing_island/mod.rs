@@ -11,7 +11,7 @@ pub mod terrain;
 pub mod view;
 mod yard;
 
-use super::Touch;
+use super::{Touch, local_hour};
 use crate::{
     audio::{Air, Heard},
     i18n::Language,
@@ -27,7 +27,6 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use terrain::{H, Point, W};
-use windows_sys::Win32::{Foundation::SYSTEMTIME, System::SystemInformation::GetLocalTime};
 
 pub const PACK: &str = "fishing-island";
 /// Shader entry points and their targets.
@@ -174,10 +173,8 @@ fn scene_point(touch: Touch) -> Point {
 }
 fn now() -> Now {
     let unix = SystemTime::now().duration_since(UNIX_EPOCH);
-    let mut local: SYSTEMTIME = unsafe { std::mem::zeroed() };
-    unsafe { GetLocalTime(&mut local) };
     Now {
         unix: unix.map_or(0., |t| t.as_secs_f64()),
-        hour: local.wHour as f32 + local.wMinute as f32 / 60. + local.wSecond as f32 / 3600.,
+        hour: local_hour(),
     }
 }

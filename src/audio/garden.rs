@@ -103,6 +103,8 @@ pub struct Nature {
     wind: [Near; 2],
     rain: [Low; 2],
     fall: [Low; 2],
+    /// How loud the waterfall is.
+    water: f32,
     drops: [Near; 2],
     drop: [f32; 2],
     song: Option<Song>,
@@ -120,6 +122,7 @@ impl Default for Nature {
             wind: Default::default(),
             rain: Default::default(),
             fall: Default::default(),
+            water: 0.035,
             drops: Default::default(),
             drop: [0.; 2],
             song: None,
@@ -131,6 +134,13 @@ impl Default for Nature {
     }
 }
 impl Nature {
+    /// The same air where no water falls.
+    pub fn dry() -> Self {
+        Self {
+            water: 0.,
+            ..Self::default()
+        }
+    }
     /// A bird calls out, as when it is chased off.
     pub fn chirp(&mut self) {
         self.sing(4.);
@@ -166,7 +176,7 @@ impl Nature {
             let hz = 260. + 330. * gust * (0.4 + wind) + 40. * side as f32;
             *out += self.wind[side].step(white, hz, 0.35) * (0.05 + 0.5 * wind) * gust;
             // Water falling from the pond: a dull, steady hiss.
-            *out += (self.fall[side].step(white, 0.11)) * 0.035;
+            *out += self.fall[side].step(white, 0.11) * self.water;
             if rain > 0.001 {
                 let hiss = white - self.rain[side].step(white, 0.22);
                 *out += hiss * 0.075 * rain;

@@ -49,6 +49,13 @@ fn first_run_defaults_to_vietnamese_and_roundtrips_english_and_options() {
             music: true,
             sound: false,
         },
+        ba_na_hills: ThemeOptions {
+            mood: Mood {
+                sky: Sky::Fog,
+                ..Mood::default()
+            },
+            ..ThemeOptions::default()
+        },
         fishing_island: ThemeOptions {
             interaction: true,
             reduced_motion: true,

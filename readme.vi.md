@@ -4,10 +4,10 @@
 
 <h1 align="center">puwdesk</h1>
 
-<p align="center"><b>Hình nền động cho Windows, có sẵn khu vườn nổi trên mây và hòn đảo câu cá.</b></p>
+<p align="center"><b>Hình nền động cho Windows, có sẵn khu vườn nổi trên mây, Cầu Vàng ở Bà Nà Hills và hòn đảo câu cá.</b></p>
 
 <p align="center">
-  Dùng theme Đảo nổi hay Câu cá, hoặc lấy video và ảnh của bạn làm hình nền.<br>
+  Dùng theme Đảo nổi, Bà Nà Hills hay Câu cá, hoặc lấy video và ảnh của bạn làm hình nền.<br>
   Viết bằng Rust, tự tạm dừng khi bạn chơi game hay mở cửa sổ toàn màn hình.
 </p>
 
@@ -31,6 +31,7 @@
 | Tính năng | Làm gì |
 |---|---|
 | **Đảo nổi** | Khu vườn trên mây có ngày và đêm theo giờ máy, thời tiết tự đổi. Bấm vào chim, chọc ong hay rung cây đều có phản ứng. |
+| **Bà Nà Hills – Cầu Vàng** | Cây cầu nằm trên đôi bàn tay đá, giữa núi rừng Đà Nẵng. Ánh sáng và thời tiết đổi theo từng buổi, chập tối thì đèn dọc cầu bật lên. |
 | **Câu cá** | Ông lão câu cá, làm vườn và nuôi cá trong ao bên bờ biển. Bấm vào thứ gì trên đảo thì ông đi tới làm việc đó. Bên trái là mặt biển trống để chừa chỗ cho icon desktop. |
 | **Video** | Phát lặp file MP4 hoặc MKV, không tiếng. |
 | **Hình nền** | Dùng file JPG hoặc PNG. Có bốn kiểu hiển thị: Fill, Fit, Stretch và Center. Lần đầu mở puwdesk đã có sẵn một bức tranh Sài Gòn trong danh sách. |
@@ -48,7 +49,7 @@ Bộ cài chưa có chữ ký số nên Windows SmartScreen có thể cảnh bá
 
 Nhấp phải vào icon puwdesk ở khay hệ thống để mở cài đặt hoặc thoát.
 
-Chọn mục Video hoặc Hình nền, bấm nút thêm file hay "Thêm thư mục...", rồi bấm vào ảnh xem trước để đổi hình nền. Đảo nổi và Câu cá nằm ở mục Theme. Ngôn ngữ và chạy cùng Windows nằm ở mục Chung.
+Chọn mục Video hoặc Hình nền, bấm nút thêm file hay "Thêm thư mục...", rồi bấm vào ảnh xem trước để đổi hình nền. Đảo nổi, Bà Nà Hills và Câu cá nằm ở mục Theme, cuộn xuống để xem hết. Ngôn ngữ và chạy cùng Windows nằm ở mục Chung.
 
 <p align="center"><img src="docs/images/settings-vi.png" width="560" alt="Cửa sổ cài đặt của puwdesk ở mục Hình nền, có sẵn tranh Sài Gòn trong danh sách"></p>
 
@@ -68,6 +69,16 @@ Rung cây có thể làm rơi một trong 100 món đồ để bạn kéo hoặc
 Muốn giữ một buổi trong ngày hay một kiểu thời tiết, chọn ở ô Thời gian và Thời tiết cạnh Đảo nổi trong mục Theme.
 
 Nhạc nền và Âm thanh cũng nằm ở đó, mặc định tắt. Âm thanh đi theo thời tiết và chỗ bạn bấm: gió, mưa, sấm, ban ngày có chim, ban đêm có dế. Khi game hay ứng dụng che kín desktop thì tiếng tự dừng.
+
+## Bà Nà Hills – Cầu Vàng
+
+Đôi bàn tay đá nâng cây cầu trên rừng. Mây trôi qua thung lũng, cây lá đung đưa theo gió. Cảnh đi theo giờ máy: bình minh, trưa, hoàng hôn, rồi đêm có sao, đèn phố dưới thung lũng và đèn dọc cầu.
+
+Trời lúc quang, lúc sương mù, lúc mưa hay bão. Sương mù che núi ở xa, cây cầu vẫn thấy rõ. Bão thì có chớp.
+
+Đưa chuột qua lại thì núi xa nghiêng theo một chút. Không thích thì tắt "Cảnh xa nghiêng theo chuột" cạnh theme này.
+
+Theme có ô Thời gian, Thời tiết, Nhạc nền, Âm thanh và Giảm chuyển động riêng. Nhạc và âm thanh mặc định tắt.
 
 ## Câu cá
 

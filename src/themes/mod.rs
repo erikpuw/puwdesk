@@ -1,13 +1,15 @@
+pub mod ba_na_hills;
 pub mod fishing_island;
 pub mod floating_garden;
 pub mod weather;
 
-use crate::{audio::Heard, i18n::Language, settings::ThemeOptions};
+use crate::{audio::Heard, i18n::Language, mood::Sky, settings::ThemeOptions};
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+use windows_sys::Win32::{Foundation::SYSTEMTIME, System::SystemInformation::GetLocalTime};
 
 /// The themes shipped with puwdesk, in the order the settings window lists them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -15,15 +17,17 @@ use std::{
 pub enum ThemeId {
     #[default]
     FloatingGarden,
+    BaNaHills,
     FishingIsland,
 }
 impl ThemeId {
-    pub const ALL: [Self; 2] = [Self::FloatingGarden, Self::FishingIsland];
+    pub const ALL: [Self; 3] = [Self::FloatingGarden, Self::BaNaHills, Self::FishingIsland];
 
     /// File stem of the theme's pack in the `themes` folder next to puwdesk.exe.
     pub fn pack(self) -> &'static str {
         match self {
             Self::FloatingGarden => floating_garden::PACK,
+            Self::BaNaHills => ba_na_hills::PACK,
             Self::FishingIsland => fishing_island::PACK,
         }
     }
@@ -31,8 +35,17 @@ impl ThemeId {
     pub fn shaders(self) -> &'static [(&'static str, &'static str)] {
         match self {
             Self::FloatingGarden => &floating_garden::SHADERS,
+            Self::BaNaHills => &ba_na_hills::SHADERS,
             Self::FishingIsland => &fishing_island::SHADERS,
         }
+    }
+    /// The weathers its user may choose from.
+    pub fn skies(self) -> [Sky; 5] {
+        let mild = match self {
+            Self::BaNaHills => Sky::Fog,
+            Self::FloatingGarden | Self::FishingIsland => Sky::Windy,
+        };
+        [Sky::Auto, Sky::Clear, mild, Sky::Rain, Sky::Storm]
     }
     /// Where the theme's `extension` file ships: the pack itself, or its `png` preview.
     pub fn file(self, extension: &str) -> Result<PathBuf, String> {
@@ -69,6 +82,7 @@ pub enum Scene {
         /// Where the pointer was last frame, in painting coordinates.
         last: Option<[f32; 2]>,
     },
+    Bridge(Box<ba_na_hills::Scene>),
     Island(fishing_island::Scene),
 }
 impl Scene {
@@ -79,22 +93,25 @@ impl Scene {
                 scene: Box::default(),
                 last: None,
             },
+            ThemeId::BaNaHills => Self::Bridge(Box::default()),
             ThemeId::FishingIsland => Self::Island(fishing_island::Scene::open(data)),
         }
     }
-    /// The same theme on one more screen: a garden of its own, or another view of the one island.
+    /// The same theme on one more screen: a garden of its own, or another view of the one place.
     pub fn beside(&self) -> Self {
         match self {
             Self::Garden { .. } => Self::Garden {
                 scene: Box::default(),
                 last: None,
             },
+            Self::Bridge(bridge) => Self::Bridge(bridge.clone()),
             Self::Island(island) => Self::Island(island.beside()),
         }
     }
     pub fn theme(&self) -> ThemeId {
         match self {
             Self::Garden { .. } => ThemeId::FloatingGarden,
+            Self::Bridge(_) => ThemeId::BaNaHills,
             Self::Island(_) => ThemeId::FishingIsland,
         }
     }
@@ -125,6 +142,7 @@ impl Scene {
                     }),
                 );
             }
+            Self::Bridge(bridge) => bridge.update(dt, pointer, options),
             Self::Island(island) => island.update(dt, options, language),
         }
     }
@@ -132,6 +150,7 @@ impl Scene {
     pub fn take_sounds(&mut self) -> Heard {
         match self {
             Self::Garden { scene, .. } => scene.take_sounds(),
+            Self::Bridge(bridge) => bridge.take_sounds(),
             Self::Island(island) => island.take_sounds(),
         }
     }
@@ -139,6 +158,7 @@ impl Scene {
     pub fn click(&mut self, touch: Touch) -> bool {
         match self {
             Self::Garden { scene, .. } => garden_point(touch).is_some_and(|uv| scene.click(uv)),
+            Self::Bridge(_) => false,
             Self::Island(island) => {
                 island.click(touch);
                 false
@@ -162,6 +182,7 @@ impl Scene {
     pub fn pause(&mut self) {
         match self {
             Self::Garden { last, .. } => *last = None,
+            Self::Bridge(_) => {}
             Self::Island(island) => island.pause(),
         }
     }
@@ -169,6 +190,13 @@ impl Scene {
 
 fn garden_point(touch: Touch) -> Option<[f32; 2]> {
     floating_garden::scene::scene_uv(touch.size[0], touch.size[1], touch.at)
+}
+
+/// The hour on the Windows clock, from 0 to 24.
+pub(crate) fn local_hour() -> f32 {
+    let mut local: SYSTEMTIME = unsafe { std::mem::zeroed() };
+    unsafe { GetLocalTime(&mut local) };
+    local.wHour as f32 + local.wMinute as f32 / 60. + local.wSecond as f32 / 3600.
 }
 
 /// The next number from 0 to 1 of a small random sequence; `seed` must not be 0.

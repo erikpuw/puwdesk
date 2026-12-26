@@ -5,10 +5,18 @@ use puwdesk::{
 
 #[test]
 fn spells_last_eight_to_twenty_minutes_and_every_kind_comes_round() {
+    for (start, kinds) in [
+        (Weather::new as fn(u32) -> Weather, "Clear Rain Storm Windy"),
+        (Weather::with_fog, "Clear Fog Rain Storm"),
+    ] {
+        assert_eq!(kinds_of_a_long_run(start), kinds);
+    }
+}
+fn kinds_of_a_long_run(start: fn(u32) -> Weather) -> String {
     let mut seen = std::collections::BTreeSet::new();
     let mut changes = Vec::new();
     for seed in 1..=8u32 {
-        let mut weather = Weather::new(seed.wrapping_mul(0x9e3779b9));
+        let mut weather = start(seed.wrapping_mul(0x9e3779b9));
         let mut kind = weather.kind();
         let mut since = 0.;
         for tick in 0..(12 * 3600) {
@@ -22,13 +30,13 @@ fn spells_last_eight_to_twenty_minutes_and_every_kind_comes_round() {
             seen.insert(format!("{:?}", weather.kind()));
         }
     }
-    assert_eq!(seen.len(), 4, "{seen:?}");
     // Two spells in a row may be the same kind, so a change can span several spells; the first
     // gap is cut short by the start of the run.
     assert!(
         changes.iter().skip(1).all(|gap| *gap >= 479.),
         "{changes:?}"
     );
+    Vec::from_iter(seen).join(" ")
 }
 
 #[test]
