@@ -1,5 +1,7 @@
 # Nội dung đưa lên GitHub
 
+[English](github-content.en.md)
+
 Source công khai gồm mã Rust (cả trình cài đặt trong `installer/`), cấu hình Cargo, kiểm thử, script build, icon ứng dụng, README sáu ngôn ngữ, `CONTRIBUTING.md`, `SECURITY.md` và thư mục `.github/` (mẫu issue, tự build và chạy test trên GitHub). Giữ `Cargo.lock`, `THIRD_PARTY_NOTICES.md` và các giấy phép thư viện đang được Git theo dõi.
 
 Các mục sau được `.gitignore` bỏ qua và giữ trên máy:
