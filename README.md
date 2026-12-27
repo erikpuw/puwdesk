@@ -107,7 +107,7 @@ cargo test --locked
 cargo build --release --locked
 ```
 
-The theme artwork is not in this repository, so your own build can only show videos and pictures. See also [what goes on GitHub](docs/github-content.md) (Vietnamese).
+The theme artwork is not in this repository, so your own build can only show videos and pictures. See also [what goes on GitHub](docs/github-content.en.md).
 
 ## License
 
