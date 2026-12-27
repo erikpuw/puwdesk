@@ -14,7 +14,7 @@ The following are ignored by `.gitignore` and kept on the local machine:
 | `docs/assets/`, `docs/superpowers/`, `docs/releases/` | Reference images, prompts, design documents, internal plans and release notes for the project owner to copy when publishing a release |
 | `target/`, `dist/`, `*.log`, `*.mp4` | Build cache, builds, release packages, logs and private videos; the installer is published separately via GitHub Releases |
 | `.superpowers/`, `.gitnexus/`, `.codebase-memory/`, `.agents/`, `.codex/` | Local tool data and agent configuration |
-| `.env`, `.env.*`, `private/`, `*.pfx`, `*.p12`, `*.pem`, `*.key` | Environment variables, keys and certificates, where `private/theme.key` is the theme package encryption key; `.env.example` may be tracked |
+| `.env`, `.env.*`, `private/`, `*.pfx`, `*.p12`, `*.pem`, `*.key` | Private environment variables, keys and certificates, where `private/theme.key` is the theme package encryption key; `.env.example` may be tracked |
 
 The existing `licenses/` rule prevents untracked files from being added in that directory. Library licences already tracked by Git remain in the repo and are needed for packaging.
 
