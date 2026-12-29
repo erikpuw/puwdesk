@@ -66,12 +66,11 @@ pub struct VideoPlayer {
     error: Arc<AtomicI32>,
     timestamp: Option<i64>,
     running: bool,
-    muted: bool,
     pending_seek: Option<f64>,
     _foundation: Foundation,
 }
 impl VideoPlayer {
-    pub fn new(device: &ID3D11Device, path: &Path) -> Result<Self> {
+    pub fn new(device: &ID3D11Device, path: &Path, sound: bool) -> Result<Self> {
         validate_file(Media::Video, path).map_err(|e| Error::new(E_INVALIDARG, e.to_string()))?;
         let foundation = Foundation::new()?;
         unsafe {
@@ -104,11 +103,11 @@ impl VideoPlayer {
                 error,
                 timestamp: None,
                 running: false,
-                muted: true,
                 pending_seek: None,
                 _foundation: foundation,
             };
-            player.engine.SetMuted(true)?;
+            player.engine.SetMuted(!sound)?;
+            player.engine.SetVolume(if sound { 1.0 } else { 0.0 })?;
             player.engine.SetLoop(true)?;
             player.engine.SetAutoPlay(false)?;
             use std::os::windows::ffi::OsStrExt;
@@ -137,15 +136,6 @@ impl VideoPlayer {
                 }
             }
             self.running = running;
-        }
-        Ok(())
-    }
-    pub fn set_muted(&mut self, muted: bool) -> Result<()> {
-        if muted != self.muted {
-            unsafe {
-                self.engine.SetMuted(muted)?;
-            }
-            self.muted = muted;
         }
         Ok(())
     }
@@ -261,7 +251,7 @@ mod tests {
                 .cast::<ID3D11Multithread>()
                 .unwrap()
                 .SetMultithreadProtected(true);
-            let mut video = VideoPlayer::new(&device, Path::new(&path)).unwrap();
+            let mut video = VideoPlayer::new(&device, Path::new(&path), false).unwrap();
             assert!(video.engine.GetMuted().as_bool());
             assert!(video.engine.GetLoop().as_bool());
             let mut texture = None;

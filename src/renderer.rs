@@ -10,7 +10,7 @@ use puwdesk::themes::{
 };
 use puwdesk::{settings::Wallpaper, video::VideoPlayer};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     mem::size_of,
     rc::Rc,
     sync::{
@@ -378,6 +378,7 @@ pub(crate) fn upload(device: &ID3D11Device, texture: &Texture) -> Result<ID3D11S
 struct Gpu {
     wallpaper: RefCell<Option<Wallpaper>>,
     video: RefCell<Option<VideoPlayer>>,
+    video_sound: Cell<bool>,
     factory: IDXGIFactory2,
     device: ID3D11Device,
     context: ID3D11DeviceContext,
@@ -481,6 +482,7 @@ impl Gpu {
             Ok(Self {
                 wallpaper: RefCell::new(None),
                 video: RefCell::new(None),
+                video_sound: Cell::new(false),
                 factory,
                 device,
                 context,
@@ -538,6 +540,7 @@ impl Gpu {
         let had_theme = self.theme.borrow_mut().take().is_some();
         let had_opening = self.opening.borrow_mut().take().is_some();
         self.theme_error.borrow_mut().take();
+        self.video_sound.set(false);
         *self.wallpaper.borrow_mut() = None;
         had_video || had_theme || had_opening
     }
@@ -809,12 +812,6 @@ impl Renderer {
             None => Ok(()),
         }
     }
-    pub fn set_video_sound(&self, sound: bool) -> Result<()> {
-        if let Some(video) = self.gpu.video.borrow_mut().as_mut() {
-            video.set_muted(!sound)?;
-        }
-        Ok(())
-    }
     pub fn video_position(&self) -> Option<f64> {
         self.gpu
             .video
@@ -887,9 +884,11 @@ impl Renderer {
             Ok((self.width, self.height, pixels))
         }
     }
-    pub fn matches_wallpaper(&self, source: &Wallpaper) -> bool {
+    pub fn matches_wallpaper(&self, source: &Wallpaper, video_sound: bool) -> bool {
         self.source.as_ref() == Some(source)
             && self.gpu.wallpaper.borrow().as_ref() == Some(source)
+            && (!matches!(source, Wallpaper::Video { .. })
+                || self.gpu.video_sound.get() == video_sound)
     }
     pub fn release_wallpaper(&mut self) {
         self.release_targets();
@@ -904,8 +903,17 @@ impl Renderer {
         source: &Wallpaper,
         running: bool,
         resume_at: Option<f64>,
+        video_sound: bool,
     ) -> Result<()> {
-        if self.gpu.wallpaper.borrow().as_ref() != Some(source) {
+        let same_source = self.gpu.wallpaper.borrow().as_ref() == Some(source);
+        let sound_changed =
+            matches!(source, Wallpaper::Video { .. }) && self.gpu.video_sound.get() != video_sound;
+        if !same_source || sound_changed {
+            let resume_at = if same_source && sound_changed {
+                self.video_position().or(resume_at)
+            } else {
+                resume_at
+            };
             self.release_targets();
             if self.gpu.release_active() {
                 self.gpu.trim_gpu();
@@ -917,10 +925,11 @@ impl Renderer {
                 }
                 Wallpaper::Image { .. } => None,
                 Wallpaper::Video { path } => {
-                    let mut p = VideoPlayer::new(&self.gpu.device, path)?;
+                    let mut p = VideoPlayer::new(&self.gpu.device, path, video_sound)?;
                     if let Some(t) = resume_at {
                         p.seek_on_ready(t);
                     }
+                    self.gpu.video_sound.set(video_sound);
                     Some(p)
                 }
             };

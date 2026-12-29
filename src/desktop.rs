@@ -1335,9 +1335,12 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                 }
             } else if !live && ready {
                 let mismatch = walls.iter().any(|w| {
-                    w.renderer
-                        .as_ref()
-                        .is_some_and(|r| !r.matches_wallpaper(&current_settings.wallpaper))
+                    w.renderer.as_ref().is_some_and(|r| {
+                        !r.matches_wallpaper(
+                            &current_settings.wallpaper,
+                            current_settings.video_sound,
+                        )
+                    })
                 });
                 if mismatch {
                     for wall in &mut walls {
@@ -1389,10 +1392,19 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                     clear_ram();
                 }
                 if walls.iter().any(|w| {
-                    w.renderer
-                        .as_ref()
-                        .is_some_and(|r| !r.matches_wallpaper(&current_settings.wallpaper))
+                    w.renderer.as_ref().is_some_and(|r| {
+                        !r.matches_wallpaper(
+                            &current_settings.wallpaper,
+                            current_settings.video_sound,
+                        )
+                    })
                 }) {
+                    if matches!(current_settings.wallpaper, Wallpaper::Video { .. }) {
+                        video_resume_time = walls
+                            .iter()
+                            .find_map(|w| w.renderer.as_ref().and_then(Renderer::video_position))
+                            .or(video_resume_time);
+                    }
                     for wall in &mut walls {
                         if let Some(renderer) = &mut wall.renderer {
                             renderer.release_wallpaper();
@@ -1432,16 +1444,11 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                             &current_settings.wallpaper,
                             true,
                             video_resume_time,
+                            current_settings.video_sound,
                         ) {
                             Ok(()) => {
                                 if matches!(current_settings.wallpaper, Wallpaper::Video { .. }) {
                                     sent_resume = true;
-                                    if let Err(error) =
-                                        renderer.set_video_sound(current_settings.video_sound)
-                                    {
-                                        file_error = Some(error.to_string());
-                                        break;
-                                    }
                                 }
                             }
                             Err(error) => {
@@ -1570,7 +1577,7 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                     wall.shown_image = None;
                     if let Some(renderer) = &mut wall.renderer {
                         renderer
-                            .set_wallpaper(&Wallpaper::default(), false, None)
+                            .set_wallpaper(&Wallpaper::default(), false, None, false)
                             .map_err(|e| e.to_string())?;
                     }
                 }
