@@ -212,6 +212,7 @@ pub struct Settings {
     /// The same for still pictures.
     pub images: Vec<PathBuf>,
     pub picture_fit: PictureFit,
+    pub video_sound: bool,
 }
 impl Settings {
     /// What a new user starts with: the picture shipped in `app_folder` is already in the list.
@@ -296,6 +297,7 @@ impl Default for Settings {
             videos: Vec::new(),
             images: Vec::new(),
             picture_fit: PictureFit::Fill,
+            video_sound: false,
         }
     }
 }

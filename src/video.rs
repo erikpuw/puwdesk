@@ -66,6 +66,7 @@ pub struct VideoPlayer {
     error: Arc<AtomicI32>,
     timestamp: Option<i64>,
     running: bool,
+    muted: bool,
     pending_seek: Option<f64>,
     _foundation: Foundation,
 }
@@ -103,6 +104,7 @@ impl VideoPlayer {
                 error,
                 timestamp: None,
                 running: false,
+                muted: true,
                 pending_seek: None,
                 _foundation: foundation,
             };
@@ -135,6 +137,15 @@ impl VideoPlayer {
                 }
             }
             self.running = running;
+        }
+        Ok(())
+    }
+    pub fn set_muted(&mut self, muted: bool) -> Result<()> {
+        if muted != self.muted {
+            unsafe {
+                self.engine.SetMuted(muted)?;
+            }
+            self.muted = muted;
         }
         Ok(())
     }

@@ -93,6 +93,7 @@ const FIT: i32 = 117;
 const ADD_FOLDER: i32 = 118;
 const VERSION: i32 = 119;
 const WIN_WALLPAPER: i32 = 124;
+const VIDEO_SOUND: i32 = 125;
 const THEME_SCROLL: i32 = 141;
 /// One navigation button per page, in page order.
 const NAV: [(i32, TextKey); 4] = [
@@ -875,6 +876,7 @@ impl UiState {
                 (REMOVE, TextKey::RemoveFile),
                 (LANG_LABEL, TextKey::Language),
                 (FIT_LABEL, TextKey::PictureFit),
+                (VIDEO_SOUND, TextKey::VideoSound),
                 (STARTUP, TextKey::StartWithWindows),
                 (HINT, TextKey::Hint),
                 (EXIT, TextKey::Exit),
@@ -970,6 +972,7 @@ impl UiState {
             );
             for (id, on) in [
                 (STARTUP, self.startup.get()),
+                (VIDEO_SOUND, s.video_sound),
                 (NAV[0].0, page == 0),
                 (NAV[1].0, page == 1),
                 (NAV[2].0, page == 2),
@@ -1006,6 +1009,7 @@ impl UiState {
                 (REMOVE, files),
                 (FIT_LABEL, page == IMAGE_PAGE),
                 (FIT, page == IMAGE_PAGE),
+                (VIDEO_SOUND, page == VIDEO_PAGE),
                 (LANG_LABEL, page == GENERAL_PAGE),
                 (LANG, page == GENERAL_PAGE),
                 (STARTUP, page == GENERAL_PAGE),
@@ -1189,6 +1193,7 @@ impl UiState {
                 (NAV[3].0, 8, 132, NAV_WIDTH - 16, 36),
                 (FIT_LABEL, left + width - 290, 12, 120, 24),
                 (FIT, left + width - 160, 10, 160, 160),
+                (VIDEO_SOUND, left + width - 160, 12, 160, 26),
                 // The list is wide enough to push its own scroll bar out of the window; SCROLL replaces it.
                 (FILES, left - 8, 46, CLIENT.0 - left + 8, 338),
                 (SCROLL, CLIENT.0 - 14, 46, 10, 338),
@@ -1457,10 +1462,13 @@ impl UiState {
                     ..r
                 };
                 d2d.draw_text(&words, inner, &d2d.body, DWRITE_TEXT_ALIGNMENT_LEADING, ink);
-            } else if id == STARTUP || CARDS.iter().any(|card| card.has_checkbox(id)) {
+            } else if id == STARTUP
+                || id == VIDEO_SOUND
+                || CARDS.iter().any(|card| card.has_checkbox(id))
+            {
                 d2d.fill_rect(r, BACKGROUND);
                 let side = 18.0 * scale;
-                let right = id == STARTUP;
+                let right = id == STARTUP || id == VIDEO_SOUND;
                 let left = if right {
                     r.right - side - 2.0 * scale
                 } else {
@@ -1501,7 +1509,12 @@ impl UiState {
                     }
                 };
                 let ink = if is(CDIS_DISABLED) { MUTED } else { TEXT };
-                d2d.draw_text(&words, inner, &d2d.body, DWRITE_TEXT_ALIGNMENT_LEADING, ink);
+                let align = if id == VIDEO_SOUND {
+                    DWRITE_TEXT_ALIGNMENT_TRAILING
+                } else {
+                    DWRITE_TEXT_ALIGNMENT_LEADING
+                };
+                d2d.draw_text(&words, inner, &d2d.body, align, ink);
             } else {
                 let disabled = is(CDIS_DISABLED);
                 let (back, ink, edge) = match (id == ADD && !disabled, hot) {
@@ -1888,6 +1901,7 @@ impl UiState {
                     };
                     settings.picture_fit = *fit;
                 }
+                VIDEO_SOUND => settings.video_sound = checked,
                 _ => {
                     let Some(card) = CARDS.iter().find(|card| card.owns(id)) else {
                         return;
@@ -2655,6 +2669,7 @@ impl SettingsWindow {
                 (HEADING, "STATIC", WS_GROUP | SS_OWNERDRAW),
                 (FIT_LABEL, "STATIC", SS_OWNERDRAW),
                 (FIT, "COMBOBOX", list),
+                (VIDEO_SOUND, "BUTTON", check),
                 (
                     FILES,
                     "SysListView32",

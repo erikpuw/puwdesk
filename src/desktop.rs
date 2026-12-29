@@ -1436,6 +1436,12 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                             Ok(()) => {
                                 if matches!(current_settings.wallpaper, Wallpaper::Video { .. }) {
                                     sent_resume = true;
+                                    if let Err(error) =
+                                        renderer.set_video_sound(current_settings.video_sound)
+                                    {
+                                        file_error = Some(error.to_string());
+                                        break;
+                                    }
                                 }
                             }
                             Err(error) => {

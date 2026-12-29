@@ -66,6 +66,7 @@ fn first_run_defaults_to_vietnamese_and_roundtrips_english_and_options() {
         videos: vec!["C:/clips/one.mp4".into()],
         images: vec!["C:/pictures/one.png".into()],
         picture_fit: PictureFit::Center,
+        video_sound: true,
     };
     save_settings(&f.file(), &s).unwrap();
     assert_eq!(load_settings(&f.file()).unwrap(), s);

@@ -39,6 +39,7 @@ pub enum TextKey {
     LoadFailed,
     Theme,
     Video,
+    VideoSound,
     Image,
     AddVideo,
     AddImage,
@@ -73,6 +74,7 @@ pub fn text(key: TextKey, language: Language) -> &'static str {
         TextKey::General => ["Chung", "General", "常规", "일반", "全般", "ทั่วไป"],
         TextKey::Theme => ["Theme", "Theme", "主题", "테마", "テーマ", "ธีม"],
         TextKey::Video => ["Video", "Video", "视频", "동영상", "動画", "วิดีโอ"],
+        TextKey::VideoSound => ["Âm thanh", "Sound", "声音", "소리", "音声", "เสียง"],
         TextKey::Image => ["Hình nền", "Pictures", "图片", "사진", "画像", "รูปภาพ"],
         TextKey::AddVideo => [
             "Thêm video...",

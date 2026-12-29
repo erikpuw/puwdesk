@@ -809,6 +809,12 @@ impl Renderer {
             None => Ok(()),
         }
     }
+    pub fn set_video_sound(&self, sound: bool) -> Result<()> {
+        if let Some(video) = self.gpu.video.borrow_mut().as_mut() {
+            video.set_muted(!sound)?;
+        }
+        Ok(())
+    }
     pub fn video_position(&self) -> Option<f64> {
         self.gpu
             .video
