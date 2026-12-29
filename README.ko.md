@@ -114,6 +114,14 @@ cargo build --release --locked
 
 [hamim7xa-eng](https://github.com/hamim7xa-eng) 님이 [GitHub에 올리는 내용](docs/github-content.en.md)을 영어로 번역해 주셨습니다.
 
+## 기여자
+
+puwdesk를 개선하는 데 도움을 주신 모든 분께 감사드립니다.
+
+<a href="https://github.com/erikpuw/puwdesk/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=erikpuw/puwdesk" alt="Contributors" />
+</a>
+
 ## 라이선스
 
 소스 코드는 [MIT](LICENSE) 라이선스를 따릅니다. 함께 제공되는 라이브러리의 라이선스는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 있습니다.

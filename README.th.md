@@ -114,6 +114,14 @@ cargo build --release --locked
 
 ขอขอบคุณ [hamim7xa-eng](https://github.com/hamim7xa-eng) ที่แปล[เนื้อหาที่นำขึ้น GitHub](docs/github-content.en.md)เป็นภาษาอังกฤษ
 
+## ผู้ร่วมพัฒนา
+
+ขอบคุณทุกคนที่ช่วยพัฒนา puwdesk
+
+<a href="https://github.com/erikpuw/puwdesk/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=erikpuw/puwdesk" alt="Contributors" />
+</a>
+
 ## สัญญาอนุญาต
 
 ซอร์สโค้ดใช้สัญญาอนุญาต [MIT](LICENSE) ส่วนสัญญาอนุญาตของไลบรารีที่ใช้ร่วมอยู่ใน [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)

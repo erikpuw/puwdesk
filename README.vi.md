@@ -114,6 +114,14 @@ Tranh của các theme không có trong repo, nên bản tự build chỉ dùng 
 
 Cảm ơn [hamim7xa-eng](https://github.com/hamim7xa-eng) đã dịch trang [nội dung đưa lên GitHub](docs/github-content.en.md) sang tiếng Anh.
 
+## Đóng góp
+
+Cảm ơn tất cả mọi người đã góp sức cho puwdesk.
+
+<a href="https://github.com/erikpuw/puwdesk/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=erikpuw/puwdesk" alt="Contributors" />
+</a>
+
 ## Giấy phép
 
 Mã nguồn theo giấy phép [MIT](LICENSE). Giấy phép của các thư viện dùng kèm nằm trong [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

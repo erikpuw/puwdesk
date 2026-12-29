@@ -114,6 +114,14 @@ cargo build --release --locked
 
 感谢 [hamim7xa-eng](https://github.com/hamim7xa-eng) 将[哪些内容会放到 GitHub](docs/github-content.en.md)翻译成英文。
 
+## 贡献者
+
+感谢所有为 puwdesk 做出贡献的朋友。
+
+<a href="https://github.com/erikpuw/puwdesk/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=erikpuw/puwdesk" alt="Contributors" />
+</a>
+
 ## 许可证
 
 源代码采用 [MIT](LICENSE) 许可证。随附库的许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

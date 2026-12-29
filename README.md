@@ -114,6 +114,14 @@ The theme artwork is not in this repository, so your own build can only show vid
 
 [hamim7xa-eng](https://github.com/hamim7xa-eng) translated [what goes on GitHub](docs/github-content.en.md) into English.
 
+## Contributors
+
+Thanks to everyone who has helped improve puwdesk.
+
+<a href="https://github.com/erikpuw/puwdesk/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=erikpuw/puwdesk" alt="Contributors" />
+</a>
+
 ## License
 
 The source code is under the [MIT](LICENSE) license. Licenses for bundled libraries are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
