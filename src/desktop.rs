@@ -76,6 +76,19 @@ pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
 
+fn arm_exit_watchdog(timeout: Duration) {
+    let _ = std::thread::Builder::new()
+        .name("puwdesk.exit".into())
+        .stack_size(64 * 1024)
+        .spawn(move || {
+            std::thread::sleep(timeout);
+            unsafe {
+                use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+                TerminateProcess(GetCurrentProcess(), 0);
+            }
+        });
+}
+
 pub(crate) fn clear_ram() {
     unsafe {
         use windows_sys::Win32::System::{
@@ -186,6 +199,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             // Shell callbacks can be sent synchronously and never appear in PeekMessage.
             unsafe {
                 PostMessageW(hwnd, TRAY_DISPATCH, (l as u32 & 0xffff) as usize, 0);
+            }
+            0
+        }
+        crate::tray::MENU_COMMAND if matches!(Action::from_command(w), Some(Action::Exit)) => {
+            unsafe {
+                PostQuitMessage(0);
             }
             0
         }
@@ -1048,8 +1067,7 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
             let mut msg: MSG = std::mem::zeroed();
             while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
                 if msg.message == WM_QUIT {
-                    eprintln!("Exit: {total_frames} frames");
-                    return Ok(());
+                    break;
                 }
                 if msg.hwnd == controller.hwnd && msg.message == SHOW_SETTINGS {
                     open_settings = true;
@@ -1586,11 +1604,20 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
             }
             frame_timer.wait(wait)?;
         }
+        arm_exit_watchdog(Duration::from_secs(2));
         for wall in &mut walls {
             if let Some(scene) = wall.scene.as_mut() {
                 scene.pause();
             }
         }
+        drop(ui);
+        drop(tray);
+        drop(speaker);
+        drop(walls);
+        drop(input);
+        drop(controller);
+        drop(frame_timer);
+        drop(_single);
         eprintln!("Exit: {total_frames} frames; paused state submits no frames");
         Ok(())
     }
@@ -1677,6 +1704,58 @@ mod tests {
                 "Win32 sends tray callbacks directly to WndProc; they must be forwarded to the state-owning event loop"
             );
             assert_eq!(msg.wParam, WM_CONTEXTMENU as usize);
+        }
+    }
+    #[test]
+    fn tray_exit_command_posts_quit_even_when_dispatched_directly() {
+        unsafe {
+            let instance = GetModuleHandleW(null());
+            let class = wide(&format!("puwdesk.exit.test.{}", std::process::id()));
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(wndproc),
+                hInstance: instance,
+                lpszClassName: class.as_ptr(),
+                ..std::mem::zeroed()
+            };
+            assert_ne!(RegisterClassW(&wc), 0);
+            let hwnd = CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                class.as_ptr(),
+                wide("").as_ptr(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                null_mut(),
+                null_mut(),
+                instance,
+                null(),
+            );
+            assert!(!hwnd.is_null());
+            struct Guard(HWND, HINSTANCE, Vec<u16>);
+            impl Drop for Guard {
+                fn drop(&mut self) {
+                    unsafe {
+                        DestroyWindow(self.0);
+                        UnregisterClassW(self.2.as_ptr(), self.1);
+                    }
+                }
+            }
+            let _guard = Guard(hwnd, instance, class);
+            SendMessageW(hwnd, crate::tray::MENU_COMMAND, 2, 0);
+            let mut msg: MSG = std::mem::zeroed();
+            let mut saw_quit = false;
+            while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                if msg.message == WM_QUIT {
+                    saw_quit = true;
+                    break;
+                }
+            }
+            assert!(
+                saw_quit,
+                "Tray Exit must post WM_QUIT even when dispatched directly by a modal loop"
+            );
         }
     }
 }
