@@ -589,6 +589,29 @@ impl Renderer {
         }
     }
 
+    /// Shows a still picture through DirectComposition. `bgra` must match the renderer's size.
+    pub fn show_pixels(&mut self, bgra: &[u8]) -> Result<()> {
+        if bgra.len() != self.width as usize * self.height as usize * 4 {
+            return Err(Error::new(
+                E_INVALIDARG,
+                "Picture size does not match the screen",
+            ));
+        }
+        unsafe {
+            self.gpu.context.OMSetRenderTargets(None, None);
+            let buffer: ID3D11Texture2D = self.swapchain.GetBuffer(0)?;
+            self.gpu.context.UpdateSubresource(
+                &buffer,
+                0,
+                None,
+                bgra.as_ptr().cast(),
+                self.width * 4,
+                0,
+            );
+            self.swapchain.Present(1, DXGI_PRESENT(0)).ok()
+        }
+    }
+
     /// What a theme keeps for this screen besides the screen itself.
     fn release_targets(&mut self) {
         self.bridge = None;

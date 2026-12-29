@@ -578,6 +578,8 @@ pub fn diagnose() -> Result<(), String> {
 
 struct Wall {
     renderer: Option<Renderer>,
+    /// Draws a picture wallpaper. A window has one composition target, so never beside `renderer`.
+    picture: Option<Renderer>,
     still: Option<StillBitmap>,
     /// The theme `still` was taken from when the wallpaper last paused.
     still_of: Option<ThemeId>,
@@ -643,6 +645,7 @@ impl Drop for Wall {
             }
         }
         self.renderer.take();
+        self.picture.take();
         self.still.take();
         if unsafe { IsWindow(self.hwnd) } != 0 {
             unsafe {
@@ -826,6 +829,7 @@ fn create_walls(
             }
             let wall = Wall {
                 renderer: None,
+                picture: None,
                 still: None,
                 still_of: None,
                 shown_image: None,
@@ -1176,6 +1180,13 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
             }
             let still = matches!(current_settings.wallpaper, Wallpaper::Image { .. });
             let live = needs_live_renderer(running, still);
+            if !still {
+                for wall in &mut walls {
+                    if wall.picture.take().is_some() {
+                        wall.shown_image = None;
+                    }
+                }
+            }
             if still {
                 let mut cleared = false;
                 if walls.iter().any(|w| w.renderer.is_some()) {
@@ -1193,10 +1204,18 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                         let desired = Some((path.clone(), current_settings.picture_fit, w, h));
                         if wall.shown_image != desired {
                             match crate::picture::load(path, w, h, current_settings.picture_fit) {
-                                Ok(pixels) => {
-                                    let bmp = StillBitmap::from_bgra(w, h, &pixels)?;
+                                Ok(mut pixels) => {
+                                    // The picture is opaque, whatever its alpha channel says.
+                                    for pixel in pixels.as_chunks_mut::<4>().0 {
+                                        pixel[3] = 255;
+                                    }
+                                    wall.picture = None;
+                                    let mut picture = Renderer::new(wall.hwnd as isize, w, h, None)
+                                        .map_err(|e| e.to_string())?;
+                                    picture.show_pixels(&pixels).map_err(|e| e.to_string())?;
                                     drop(pixels);
-                                    wall.set_still(Some(bmp));
+                                    wall.set_still(None);
+                                    wall.picture = Some(picture);
                                     wall.still_of = None;
                                     wall.shown_image = desired;
                                     cleared = true;
