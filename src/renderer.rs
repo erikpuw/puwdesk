@@ -376,7 +376,7 @@ pub(crate) fn upload(device: &ID3D11Device, texture: &Texture) -> Result<ID3D11S
 }
 
 struct Gpu {
-    wallpaper: RefCell<Wallpaper>,
+    wallpaper: RefCell<Option<Wallpaper>>,
     video: RefCell<Option<VideoPlayer>>,
     factory: IDXGIFactory2,
     device: ID3D11Device,
@@ -479,7 +479,7 @@ impl Gpu {
                 Some(&mut raster),
             )?;
             Ok(Self {
-                wallpaper: RefCell::new(Wallpaper::default()),
+                wallpaper: RefCell::new(None),
                 video: RefCell::new(None),
                 factory,
                 device,
@@ -523,9 +523,23 @@ impl Gpu {
             Err(error) => *self.theme_error.borrow_mut() = Some((theme, error)),
         }
     }
-    fn unload_theme(&self) {
-        *self.theme.borrow_mut() = None;
-        *self.opening.borrow_mut() = None;
+    fn trim_gpu(&self) {
+        unsafe {
+            self.context.OMSetRenderTargets(None, None);
+            self.context.Flush();
+            if let Ok(dxgi3) = self.device.cast::<IDXGIDevice3>() {
+                dxgi3.Trim();
+            }
+        }
+        crate::desktop::clear_ram();
+    }
+    fn release_active(&self) -> bool {
+        let had_video = self.video.borrow_mut().take().is_some();
+        let had_theme = self.theme.borrow_mut().take().is_some();
+        let had_opening = self.opening.borrow_mut().take().is_some();
+        self.theme_error.borrow_mut().take();
+        *self.wallpaper.borrow_mut() = None;
+        had_video || had_theme || had_opening
     }
 }
 
@@ -549,7 +563,7 @@ fn render_target(
 }
 
 pub struct Renderer {
-    source: Wallpaper,
+    source: Option<Wallpaper>,
     video_timestamp: Option<i64>,
     gpu: Rc<Gpu>,
     swapchain: IDXGISwapChain1,
@@ -610,7 +624,7 @@ impl Renderer {
             )?;
             let adapter_name = gpu.name.clone();
             Ok(Self {
-                source: Wallpaper::default(),
+                source: None,
                 video_timestamp: None,
                 gpu,
                 swapchain,
@@ -656,7 +670,7 @@ impl Renderer {
 
     /// Paints the scene. While its theme is still being opened the screen shows that, unless it
     /// `resumes`: then the picture the theme left behind stays.
-    pub fn draw(&mut self, scene: &Scene, resumes: bool) -> Result<()> {
+    pub fn draw(&mut self, scene: Option<&Scene>, resumes: bool) -> Result<()> {
         unsafe {
             if let Some(video) = self.gpu.video.borrow_mut().as_mut() {
                 let timestamp = video.frame()?;
@@ -674,6 +688,9 @@ impl Renderer {
                 }
                 return Ok(());
             }
+            let Some(scene) = scene else {
+                return Ok(());
+            };
             let ctx = &self.gpu.context;
             self.gpu.ensure_theme(scene.theme());
             if let Some(opening) = self.gpu.opening.borrow_mut().as_mut() {
@@ -799,10 +816,10 @@ impl Renderer {
             .as_ref()
             .and_then(VideoPlayer::position)
     }
-    pub fn capture_still(&mut self, scene: &Scene) -> Result<Option<(u32, u32, Vec<u8>)>> {
+    pub fn capture_still(&mut self, scene: Option<&Scene>) -> Result<Option<(u32, u32, Vec<u8>)>> {
         unsafe {
-            match &self.source {
-                Wallpaper::Video { .. } => {
+            match self.source.as_ref() {
+                Some(Wallpaper::Video { .. }) => {
                     if self.video_timestamp.is_none() {
                         return Ok(None);
                     }
@@ -812,15 +829,15 @@ impl Renderer {
                         video.transfer(&surface, self.width, self.height)?;
                     }
                 }
-                Wallpaper::Theme { .. } => {
-                    if self.gpu.theme.borrow().is_none() {
+                Some(Wallpaper::Theme { .. }) => {
+                    if scene.is_none() || self.gpu.theme.borrow().is_none() {
                         return Ok(None);
                     }
                     if self.frames < 2 {
                         self.draw(scene, true)?;
                     }
                 }
-                Wallpaper::Image { .. } => return Ok(None),
+                Some(Wallpaper::Image { .. }) | None => return Ok(None),
             }
         }
         self.read_back().map(Some)
@@ -864,26 +881,28 @@ impl Renderer {
             Ok((self.width, self.height, pixels))
         }
     }
+    pub fn matches_wallpaper(&self, source: &Wallpaper) -> bool {
+        self.source.as_ref() == Some(source)
+            && self.gpu.wallpaper.borrow().as_ref() == Some(source)
+    }
+    pub fn release_wallpaper(&mut self) {
+        self.release_targets();
+        self.source = None;
+        self.video_timestamp = None;
+        if self.gpu.release_active() {
+            self.gpu.trim_gpu();
+        }
+    }
     pub fn set_wallpaper(
         &mut self,
         source: &Wallpaper,
         running: bool,
         resume_at: Option<f64>,
     ) -> Result<()> {
-        if &*self.gpu.wallpaper.borrow() != source {
-            // Drop the previous video decoder before allocating the next one to avoid memory spikes.
-            let had_old = self.gpu.video.borrow_mut().take().is_some();
-            if !matches!(source, Wallpaper::Theme { .. }) {
-                self.gpu.unload_theme();
-            }
-            if had_old {
-                unsafe {
-                    self.gpu.context.Flush();
-                    if let Ok(dxgi3) = self.gpu.device.cast::<IDXGIDevice3>() {
-                        dxgi3.Trim();
-                    }
-                }
-                crate::desktop::clear_ram();
+        if self.gpu.wallpaper.borrow().as_ref() != Some(source) {
+            self.release_targets();
+            if self.gpu.release_active() {
+                self.gpu.trim_gpu();
             }
             let player = match source {
                 Wallpaper::Theme { id } => {
@@ -900,10 +919,10 @@ impl Renderer {
                 }
             };
             *self.gpu.video.borrow_mut() = player;
-            *self.gpu.wallpaper.borrow_mut() = source.clone();
+            *self.gpu.wallpaper.borrow_mut() = Some(source.clone());
         }
-        if &self.source != source {
-            self.source = source.clone();
+        if self.source.as_ref() != Some(source) {
+            self.source = Some(source.clone());
             self.video_timestamp = None;
             self.release_targets();
         }

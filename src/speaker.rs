@@ -180,6 +180,7 @@ fn run(link: &Link) {
                 };
                 let quiet = synth.as_ref().is_none_or(Synth::is_silent);
                 if quiet && !mood.music && !mood.sound {
+                    synth = None;
                     break;
                 }
                 if synth.as_ref().is_none_or(|s| s.theme() != theme) {

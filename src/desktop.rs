@@ -460,10 +460,15 @@ fn heard(walls: &mut [Wall]) -> Heard {
     let Some(wall) = walls.get_mut(main) else {
         return Heard::default();
     };
-    let mut all = wall.scene.take_sounds();
+    let Some(scene) = wall.scene.as_mut() else {
+        return Heard::default();
+    };
+    let mut all = scene.take_sounds();
     for (index, wall) in walls.iter_mut().enumerate() {
-        if index != main {
-            let mut heard = wall.scene.take_sounds();
+        if index != main
+            && let Some(scene) = wall.scene.as_mut()
+        {
+            let mut heard = scene.take_sounds();
             heard.cues.retain(|cue| *cue != Cue::Thunder);
             all.cues.append(&mut heard.cues);
         }
@@ -607,7 +612,7 @@ struct Wall {
     shown_image: Option<(PathBuf, PictureFit, u32, u32)>,
     hwnd: HWND,
     rect: RECT,
-    scene: Scene,
+    scene: Option<Scene>,
 }
 impl Wall {
     /// Where the screen point `at` is on this wall.
@@ -788,7 +793,8 @@ fn create_walls(
     instance: HINSTANCE,
     preview: bool,
     screens: &[Screen],
-    scene: &Scene,
+    theme: Option<ThemeId>,
+    progress: &Path,
 ) -> Result<Vec<Wall>, String> {
     unsafe {
         let (parent, after) = if preview {
@@ -808,6 +814,7 @@ fn create_walls(
             screens.to_vec()
         };
         let mut walls: Vec<Wall> = Vec::new();
+        let mut base_scene: Option<Scene> = None;
         for screen in bounds {
             let r = screen.rect;
             let mut point = POINT {
@@ -847,6 +854,14 @@ fn create_walls(
             if hwnd.is_null() {
                 return Err(format!("Wallpaper window: {}", GetLastError()));
             }
+            let scene = theme.map(|id| match &base_scene {
+                Some(first) => first.beside(),
+                None => {
+                    let first = Scene::new(id, progress);
+                    base_scene = Some(first.clone());
+                    first
+                }
+            });
             let wall = Wall {
                 renderer: None,
                 still: None,
@@ -854,7 +869,7 @@ fn create_walls(
                 shown_image: None,
                 hwnd,
                 rect: r,
-                scene: scene.beside(),
+                scene,
             };
             if !preview {
                 SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
@@ -1011,10 +1026,9 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
         let mut open_settings = show_settings || (!preview && seconds.is_none() && first_run);
         let mut displays = screens()?;
         let progress = config_path.parent().unwrap_or(Path::new("")).to_owned();
-        let theme = settings.borrow().wallpaper.theme_id().unwrap_or_default();
-        // Every wall shows this scene, or a garden of its own.
-        let mut scene = Scene::new(theme, &progress);
-        let mut walls = create_walls(instance, preview, &displays, &scene)?;
+        let theme = settings.borrow().wallpaper.theme_id();
+        // Only construct a theme scene when a theme wallpaper is selected.
+        let mut walls = create_walls(instance, preview, &displays, theme, &progress)?;
         let mut speaker = Speaker::default();
         let start = Instant::now();
         let mut clock = FrameClock::new(start);
@@ -1125,20 +1139,26 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
             if rebuilt {
                 let retained: Vec<_> = walls
                     .iter()
-                    .map(|w| ((w.rect.left, w.rect.top), w.scene.clone()))
+                    .filter_map(|w| {
+                        w.scene
+                            .as_ref()
+                            .map(|scene| ((w.rect.left, w.rect.top), scene.clone()))
+                    })
                     .collect();
                 walls.clear();
                 if let Ok(current) = screens() {
                     displays = current;
                 }
-                match create_walls(instance, preview, &displays, &scene) {
+                let active_theme = settings.borrow().wallpaper.theme_id();
+                match create_walls(instance, preview, &displays, active_theme, &progress) {
                     Ok(mut created) => {
                         for wall in &mut created {
                             if let Some((_, scene)) = retained
                                 .iter()
                                 .find(|(origin, _)| *origin == (wall.rect.left, wall.rect.top))
+                                && Some(scene.theme()) == active_theme
                             {
-                                wall.scene = scene.clone();
+                                wall.scene = Some(scene.clone());
                             }
                         }
                         walls = created;
@@ -1195,12 +1215,36 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
             }
             let current_settings = settings.borrow().clone();
             let theme = current_settings.wallpaper.theme_id();
-            if let Some(theme) = theme.filter(|theme| *theme != scene.theme()) {
-                scene.pause();
-                scene = Scene::new(theme, &progress);
+            let current_theme = walls
+                .iter()
+                .find_map(|w| w.scene.as_ref().map(Scene::theme));
+            let needs_scene_sync =
+                current_theme != theme || (theme.is_some() && walls.iter().any(|w| w.scene.is_none()));
+            if needs_scene_sync {
                 for wall in &mut walls {
-                    wall.scene.cancel_drag();
-                    wall.scene = scene.beside();
+                    if let Some(scene) = wall.scene.as_mut() {
+                        scene.pause();
+                        scene.cancel_drag();
+                    }
+                    if GetCapture() == wall.hwnd {
+                        ReleaseCapture();
+                    }
+                    wall.scene = None;
+                }
+                if let Some(new_theme) = theme {
+                    let mut base_scene: Option<Scene> = None;
+                    for wall in &mut walls {
+                        wall.scene = Some(match &base_scene {
+                            Some(first) => first.beside(),
+                            None => {
+                                let first = Scene::new(new_theme, &progress);
+                                base_scene = Some(first.clone());
+                                first
+                            }
+                        });
+                    }
+                } else if current_theme.is_some() {
+                    clear_ram();
                 }
             }
             clock.set_rate(theme.map_or(60, |_| FRAME_RATE));
@@ -1216,6 +1260,21 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
             }
             let still = matches!(current_settings.wallpaper, Wallpaper::Image { .. });
             let live = needs_live_renderer(running, still);
+            if !still {
+                let mut cleared = false;
+                for wall in &mut walls {
+                    if wall.shown_image.is_some() || (wall.still_of.is_some() && wall.still_of != theme)
+                    {
+                        wall.set_still(None);
+                        wall.still_of = None;
+                        wall.shown_image = None;
+                        cleared = true;
+                    }
+                }
+                if cleared {
+                    clear_ram();
+                }
+            }
             if still {
                 let mut cleared = false;
                 if walls.iter().any(|w| w.renderer.is_some()) {
@@ -1232,6 +1291,10 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                         let h = client.bottom.max(1) as u32;
                         let desired = Some((path.clone(), current_settings.picture_fit, w, h));
                         if wall.shown_image != desired {
+                            // Release the previous bitmap before decoding the next picture.
+                            wall.set_still(None);
+                            wall.still_of = None;
+                            wall.shown_image = None;
                             match crate::picture::load(path, w, h, current_settings.picture_fit) {
                                 Ok(pixels) => {
                                     let bmp = StillBitmap::from_bgra(w, h, &pixels)?;
@@ -1253,9 +1316,22 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                     clear_ram();
                 }
             } else if !live && ready {
-                for wall in &walls {
-                    if let Some(renderer) = &wall.renderer {
-                        renderer.pause().map_err(|e| e.to_string())?;
+                let mismatch = walls.iter().any(|w| {
+                    w.renderer
+                        .as_ref()
+                        .is_some_and(|r| !r.matches_wallpaper(&current_settings.wallpaper))
+                });
+                if mismatch {
+                    for wall in &mut walls {
+                        if let Some(renderer) = &mut wall.renderer {
+                            renderer.release_wallpaper();
+                        }
+                    }
+                } else {
+                    for wall in &walls {
+                        if let Some(renderer) = &wall.renderer {
+                            renderer.pause().map_err(|e| e.to_string())?;
+                        }
                     }
                 }
             } else if !live {
@@ -1268,7 +1344,8 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                     }
                     for wall in &mut walls {
                         if let Some(renderer) = &mut wall.renderer
-                            && let Ok(Some((w, h, pixels))) = renderer.capture_still(&wall.scene)
+                            && let Ok(Some((w, h, pixels))) =
+                                renderer.capture_still(wall.scene.as_ref())
                             && let Ok(bmp) = StillBitmap::from_bgra(w, h, &pixels)
                         {
                             wall.set_still(Some(bmp));
@@ -1292,6 +1369,17 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                         wall.renderer = None;
                     }
                     clear_ram();
+                }
+                if walls.iter().any(|w| {
+                    w.renderer
+                        .as_ref()
+                        .is_some_and(|r| !r.matches_wallpaper(&current_settings.wallpaper))
+                }) {
+                    for wall in &mut walls {
+                        if let Some(renderer) = &mut wall.renderer {
+                            renderer.release_wallpaper();
+                        }
+                    }
                 }
                 if walls.iter().any(|w| w.renderer.is_none()) {
                     for i in 0..walls.len() {
@@ -1375,7 +1463,9 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
             };
             if !running || !interaction {
                 for wall in &mut walls {
-                    wall.scene.cancel_drag();
+                    if let Some(scene) = wall.scene.as_mut() {
+                        scene.cancel_drag();
+                    }
                     if GetCapture() == wall.hwnd {
                         ReleaseCapture();
                     }
@@ -1384,15 +1474,18 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
             while let Some(event) = input.take_event(preview_window, running && interaction) {
                 for wall in &mut walls {
                     let touch = wall.touch(event.point);
+                    let Some(scene) = wall.scene.as_mut() else {
+                        continue;
+                    };
                     if event.down {
-                        if touch.inside() && wall.scene.click(touch) {
+                        if touch.inside() && scene.click(touch) {
                             SetCapture(wall.hwnd);
                             if GetCapture() != wall.hwnd {
-                                wall.scene.release(touch);
+                                scene.release(touch);
                             }
                         }
-                    } else if wall.scene.dragging() {
-                        wall.scene.release(touch);
+                    } else if scene.dragging() {
+                        scene.release(touch);
                         if GetCapture() == wall.hwnd {
                             ReleaseCapture();
                         }
@@ -1402,22 +1495,26 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
             if let Some(dt) = clock.tick(Instant::now(), animated) {
                 let pointer = input.position().filter(|_| interaction);
                 for wall in &mut walls {
-                    if wall.scene.dragging() && GetCapture() != wall.hwnd {
-                        wall.scene.cancel_drag();
+                    let dragging = wall.scene.as_ref().is_some_and(Scene::dragging);
+                    if dragging && GetCapture() != wall.hwnd && let Some(scene) = wall.scene.as_mut()
+                    {
+                        scene.cancel_drag();
                     }
                     wall.fit()?;
                     if let Some(options) = options {
                         let touch = pointer.map(|p| wall.touch(p));
-                        wall.scene
-                            .update(dt, touch, options, current_settings.language);
+                        if let Some(scene) = wall.scene.as_mut() {
+                            scene.update(dt, touch, options, current_settings.language);
+                        }
                     }
-                    if !wall.scene.dragging() && GetCapture() == wall.hwnd {
+                    if !wall.scene.as_ref().is_some_and(Scene::dragging) && GetCapture() == wall.hwnd
+                    {
                         ReleaseCapture();
                     }
                     let renderer = wall.renderer.as_mut().unwrap();
                     let before = renderer.frames;
                     let resumes = wall.still.is_some() && wall.still_of == theme;
-                    if let Err(error) = renderer.draw(&wall.scene, resumes) {
+                    if let Err(error) = renderer.draw(wall.scene.as_ref(), resumes) {
                         if current_settings.wallpaper.file().is_some() {
                             file_error = Some(error.to_string());
                             break;
@@ -1435,7 +1532,9 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                 }
             } else if !running {
                 for wall in &mut walls {
-                    wall.scene.pause();
+                    if let Some(scene) = wall.scene.as_mut() {
+                        scene.pause();
+                    }
                 }
             }
             if !running || theme.is_none() {
@@ -1487,7 +1586,11 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
             }
             frame_timer.wait(wait)?;
         }
-        scene.pause();
+        for wall in &mut walls {
+            if let Some(scene) = wall.scene.as_mut() {
+                scene.pause();
+            }
+        }
         eprintln!("Exit: {total_frames} frames; paused state submits no frames");
         Ok(())
     }
