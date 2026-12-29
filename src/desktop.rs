@@ -1063,11 +1063,11 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
         let mut recheck_at: Option<Instant> = None;
         let mut last_state_scan: Option<Instant> = None;
         let mut deferred_scan_at: Option<Instant> = None;
-        loop {
+        'main: loop {
             let mut msg: MSG = std::mem::zeroed();
             while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
                 if msg.message == WM_QUIT {
-                    break;
+                    break 'main;
                 }
                 if msg.hwnd == controller.hwnd && msg.message == SHOW_SETTINGS {
                     open_settings = true;
@@ -1120,7 +1120,7 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                 DIRTY.store(true, Ordering::Relaxed);
             }
             if seconds.is_some_and(|s| start.elapsed() >= Duration::from_secs(s)) {
-                break;
+                break 'main;
             }
             if DESKTOP_RECHECK.swap(false, Ordering::Relaxed) {
                 recheck_at = Some(Instant::now() + Duration::from_millis(350));
