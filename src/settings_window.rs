@@ -93,7 +93,7 @@ const FIT: i32 = 117;
 const ADD_FOLDER: i32 = 118;
 const VERSION: i32 = 119;
 const WIN_WALLPAPER: i32 = 124;
-const VIDEO_SOUND: i32 = 125;
+const VIDEO_SOUND: i32 = 151;
 const THEME_SCROLL: i32 = 141;
 /// One navigation button per page, in page order.
 const NAV: [(i32, TextKey); 4] = [
@@ -2926,5 +2926,16 @@ mod tests {
         state.picked(null_mut(), 3);
         assert_eq!(state.settings.borrow().wallpaper, Wallpaper::default());
         assert!(state.picker.borrow().is_none());
+    }
+
+    #[test]
+    fn video_sound_control_id_is_unique() {
+        assert!(!CARDS.iter().any(|card| card.owns(VIDEO_SOUND)));
+        assert!(!NAV.iter().any(|(id, _)| *id == VIDEO_SOUND));
+        assert!(![
+            HEADING, LANG_LABEL, LANG, EXIT, HINT, STARTUP, ADD, REMOVE, FILES, EMPTY, SCROLL,
+            FIT_LABEL, FIT, ADD_FOLDER, VERSION, WIN_WALLPAPER, THEME_SCROLL,
+        ]
+        .contains(&VIDEO_SOUND));
     }
 }
