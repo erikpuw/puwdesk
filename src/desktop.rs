@@ -1412,6 +1412,18 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                             .or(video_resume_time),
                         _ => None,
                     };
+                    if matches!(current_settings.wallpaper, Wallpaper::Video { .. }) {
+                        for wall in &mut walls {
+                            if let Some(renderer) = &mut wall.renderer
+                                && let Ok(Some((w, h, pixels))) =
+                                    renderer.capture_still(wall.scene.as_ref())
+                                && let Ok(bmp) = StillBitmap::from_bgra(w, h, &pixels)
+                            {
+                                wall.set_still(Some(bmp));
+                                wall.still_of = None;
+                            }
+                        }
+                    }
                     for wall in &mut walls {
                         wall.renderer = None;
                     }
@@ -1561,7 +1573,9 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                     total_frames += renderer.frames - before;
                     if renderer.frames > 0 && wall.still.is_some() {
                         wall.set_still(None);
+                        wall.still_of = None;
                         wall.shown_image = None;
+                        clear_ram();
                     }
                 }
                 if let Some((theme, options)) = theme.zip(options) {

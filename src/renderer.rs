@@ -689,18 +689,7 @@ impl Renderer {
         unsafe {
             if let Some(video) = self.gpu.video.borrow_mut().as_mut() {
                 let timestamp = video.frame()?;
-                if timestamp.is_none() {
-                    if self.frames == 0
-                        && let Some(target) = &self.target
-                    {
-                        self.gpu
-                            .context
-                            .ClearRenderTargetView(target, &[0.043, 0.075, 0.098, 1.0]);
-                        self.swapchain.Present(1, DXGI_PRESENT(0)).ok()?;
-                    }
-                    return Ok(());
-                }
-                if timestamp == self.video_timestamp {
+                if timestamp.is_none() || timestamp == self.video_timestamp {
                     return Ok(());
                 }
                 self.gpu.context.OMSetRenderTargets(None, None);
