@@ -1399,12 +1399,19 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                         )
                     })
                 }) {
-                    if matches!(current_settings.wallpaper, Wallpaper::Video { .. }) {
-                        video_resume_time = walls
+                    video_resume_time = match &current_settings.wallpaper {
+                        Wallpaper::Video { path } => walls
                             .iter()
-                            .find_map(|w| w.renderer.as_ref().and_then(Renderer::video_position))
-                            .or(video_resume_time);
-                    }
+                            .find_map(|w| {
+                                w.renderer.as_ref().and_then(|r| {
+                                    (r.video_path() == Some(path.as_path()))
+                                        .then(|| r.video_position())
+                                        .flatten()
+                                })
+                            })
+                            .or(video_resume_time),
+                        _ => None,
+                    };
                     for wall in &mut walls {
                         wall.renderer = None;
                     }
