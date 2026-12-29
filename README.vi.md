@@ -35,7 +35,7 @@
 | **Đảo nổi** | Khu vườn trên mây có ngày và đêm theo giờ máy, thời tiết tự đổi. Bấm vào chim, chọc ong hay rung cây đều có phản ứng. |
 | **Bà Nà Hills – Cầu Vàng** | Cây cầu nằm trên đôi bàn tay đá, giữa núi rừng Đà Nẵng. Ánh sáng và thời tiết đổi theo từng buổi, chập tối thì đèn dọc cầu bật lên. |
 | **Câu cá** | Ông lão câu cá, làm vườn và nuôi cá trong ao bên bờ biển. Bấm vào thứ gì trên đảo thì ông đi tới làm việc đó. Bên trái là mặt biển trống để chừa chỗ cho icon desktop. |
-| **Video** | Phát lặp file MP4 hoặc MKV, không tiếng. |
+| **Video** | Phát lặp file MP4 hoặc MKV. Mặc định tắt tiếng, có thể bật ở mục Video. |
 | **Hình nền** | Dùng file JPG hoặc PNG. Có bốn kiểu hiển thị: Fill, Fit, Stretch và Center. Lần đầu mở puwdesk đã có sẵn một bức tranh Sài Gòn trong danh sách. |
 | **Danh sách** | Thêm từng file hoặc cả thư mục, có ảnh xem trước. File trùng nội dung tự được bỏ qua. |
 | **Tự tạm dừng** | Hình nền động dừng khi có cửa sổ phóng to, toàn màn hình hay game, và chạy tiếp ngay khi bạn quay lại. Khi khóa máy hay tắt màn hình thì hình nền giải phóng luôn bộ nhớ. |
@@ -61,6 +61,7 @@ Vài điều nên biết:
 - "Thêm thư mục..." không tìm trong thư mục con.
 - "Bỏ khỏi danh sách" không xóa file gốc.
 - Nếu video không phát được, hãy thử bản H.264. Windows N cần cài thêm Media Feature Pack.
+- Hình nền video dùng nhiều hay ít RAM tùy vào chất lượng video bạn chọn.
 
 ## Đảo nổi
 

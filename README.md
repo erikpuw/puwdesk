@@ -35,7 +35,7 @@
 | **Floating Garden** | A garden above the clouds that follows your clock for day and night, with changing weather. Click a bird, poke a bee or shake the tree and it reacts. |
 | **Ba Na Hills – Golden Bridge** | The bridge held up by two stone hands, high above a valley in Da Nang. Light and weather change through the day, and lamps come on along the bridge in the evening. |
 | **Fishing Island** | An old man fishes, gardens and keeps a fish pond by the sea. Click something on the island and he walks over to do it. The left side is open water, which leaves room for desktop icons. |
-| **Video** | Loops MP4 or MKV files without sound. |
+| **Video** | Loops MP4 or MKV files. Sound is off by default and can be turned on under Video. |
 | **Pictures** | Uses JPG or PNG files, with four display modes: Fill, Fit, Stretch and Center. A painting of Saigon is in the list the first time you open puwdesk. |
 | **Lists** | Add single files or a whole folder, with previews. Files with the same content are skipped. |
 | **Auto pause** | Live wallpapers pause for maximized or fullscreen windows and games, then carry on the moment you are back. On the lock screen or with the display off they also free up memory. |
@@ -61,6 +61,7 @@ Good to know:
 - "Add folder..." does not look inside subfolders.
 - "Remove from list" does not delete the original file.
 - If a video won't play, try an H.264 version. Windows N also needs the Media Feature Pack.
+- How much RAM a video wallpaper uses depends on the quality of the video you pick.
 
 ## Floating Garden
 
