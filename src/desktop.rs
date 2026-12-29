@@ -1192,8 +1192,9 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                 let now = Instant::now();
                 let due = rebuilt
                     || walls.is_empty()
-                    || last_state_scan
-                        .is_none_or(|last| now.saturating_duration_since(last) >= DIRTY_SCAN_INTERVAL);
+                    || last_state_scan.is_none_or(|last| {
+                        now.saturating_duration_since(last) >= DIRTY_SCAN_INTERVAL
+                    });
                 if due {
                     last_state_scan = Some(now);
                     deferred_scan_at = None;
@@ -1236,8 +1237,8 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
             let current_theme = walls
                 .iter()
                 .find_map(|w| w.scene.as_ref().map(Scene::theme));
-            let needs_scene_sync =
-                current_theme != theme || (theme.is_some() && walls.iter().any(|w| w.scene.is_none()));
+            let needs_scene_sync = current_theme != theme
+                || (theme.is_some() && walls.iter().any(|w| w.scene.is_none()));
             if needs_scene_sync {
                 for wall in &mut walls {
                     if let Some(scene) = wall.scene.as_mut() {
@@ -1281,7 +1282,8 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
             if !still {
                 let mut cleared = false;
                 for wall in &mut walls {
-                    if wall.shown_image.is_some() || (wall.still_of.is_some() && wall.still_of != theme)
+                    if wall.shown_image.is_some()
+                        || (wall.still_of.is_some() && wall.still_of != theme)
                     {
                         wall.set_still(None);
                         wall.still_of = None;
@@ -1545,7 +1547,9 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                 let pointer = input.position().filter(|_| interaction);
                 for wall in &mut walls {
                     let dragging = wall.scene.as_ref().is_some_and(Scene::dragging);
-                    if dragging && GetCapture() != wall.hwnd && let Some(scene) = wall.scene.as_mut()
+                    if dragging
+                        && GetCapture() != wall.hwnd
+                        && let Some(scene) = wall.scene.as_mut()
                     {
                         scene.cancel_drag();
                     }
@@ -1556,7 +1560,8 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                             scene.update(dt, touch, options, current_settings.language);
                         }
                     }
-                    if !wall.scene.as_ref().is_some_and(Scene::dragging) && GetCapture() == wall.hwnd
+                    if !wall.scene.as_ref().is_some_and(Scene::dragging)
+                        && GetCapture() == wall.hwnd
                     {
                         ReleaseCapture();
                     }

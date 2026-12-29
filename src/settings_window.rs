@@ -2932,10 +2932,27 @@ mod tests {
     fn video_sound_control_id_is_unique() {
         assert!(!CARDS.iter().any(|card| card.owns(VIDEO_SOUND)));
         assert!(!NAV.iter().any(|(id, _)| *id == VIDEO_SOUND));
-        assert!(![
-            HEADING, LANG_LABEL, LANG, EXIT, HINT, STARTUP, ADD, REMOVE, FILES, EMPTY, SCROLL,
-            FIT_LABEL, FIT, ADD_FOLDER, VERSION, WIN_WALLPAPER, THEME_SCROLL,
-        ]
-        .contains(&VIDEO_SOUND));
+        assert!(
+            ![
+                HEADING,
+                LANG_LABEL,
+                LANG,
+                EXIT,
+                HINT,
+                STARTUP,
+                ADD,
+                REMOVE,
+                FILES,
+                EMPTY,
+                SCROLL,
+                FIT_LABEL,
+                FIT,
+                ADD_FOLDER,
+                VERSION,
+                WIN_WALLPAPER,
+                THEME_SCROLL,
+            ]
+            .contains(&VIDEO_SOUND)
+        );
     }
 }

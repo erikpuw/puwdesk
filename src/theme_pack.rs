@@ -300,8 +300,7 @@ impl<R: Read> StreamReader<R> {
         if len == 0 || len > MAX_NAME {
             return Err("Theme file has an invalid name".into());
         }
-        String::from_utf8(self.bytes(len)?)
-            .map_err(|_| "Theme file has an invalid name".into())
+        String::from_utf8(self.bytes(len)?).map_err(|_| "Theme file has an invalid name".into())
     }
     fn finish(&mut self) -> Result<(), String> {
         let mut extra = [0u8; 1];
