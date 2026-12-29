@@ -1344,10 +1344,10 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                 });
                 if mismatch {
                     for wall in &mut walls {
-                        if let Some(renderer) = &mut wall.renderer {
-                            renderer.release_wallpaper();
-                        }
+                        wall.renderer = None;
                     }
+                    input.release_uia();
+                    clear_ram();
                 } else {
                     for wall in &walls {
                         if let Some(renderer) = &wall.renderer {
@@ -1406,10 +1406,9 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                             .or(video_resume_time);
                     }
                     for wall in &mut walls {
-                        if let Some(renderer) = &mut wall.renderer {
-                            renderer.release_wallpaper();
-                        }
+                        wall.renderer = None;
                     }
+                    clear_ram();
                 }
                 if walls.iter().any(|w| w.renderer.is_none()) {
                     for i in 0..walls.len() {

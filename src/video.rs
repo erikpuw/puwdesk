@@ -197,6 +197,7 @@ impl VideoPlayer {
 impl Drop for VideoPlayer {
     fn drop(&mut self) {
         unsafe {
+            let _ = self.engine.Pause();
             let _ = self.engine.Shutdown();
         }
     }

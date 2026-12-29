@@ -545,6 +545,18 @@ impl Gpu {
         had_video || had_theme || had_opening
     }
 }
+impl Drop for Gpu {
+    fn drop(&mut self) {
+        self.release_active();
+        unsafe {
+            self.context.ClearState();
+            self.context.Flush();
+            if let Ok(dxgi3) = self.device.cast::<IDXGIDevice3>() {
+                dxgi3.Trim();
+            }
+        }
+    }
+}
 
 fn render_target(
     device: &ID3D11Device,
@@ -889,14 +901,6 @@ impl Renderer {
             && self.gpu.wallpaper.borrow().as_ref() == Some(source)
             && (!matches!(source, Wallpaper::Video { .. })
                 || self.gpu.video_sound.get() == video_sound)
-    }
-    pub fn release_wallpaper(&mut self) {
-        self.release_targets();
-        self.source = None;
-        self.video_timestamp = None;
-        if self.gpu.release_active() {
-            self.gpu.trim_gpu();
-        }
     }
     pub fn set_wallpaper(
         &mut self,
