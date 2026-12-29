@@ -97,7 +97,7 @@ pub const CHANGES: Words = [
     "权限与系统更改",
     "권한 및 시스템 변경 사항",
     "権限とシステムへの変更",
-    "สิทธิ์และการเปลี่ยนแปลงในเครื่อง",
+    "สิทธิ์และการเปลี่ยนแปลงระบบ",
 ];
 pub const UAC_GRANTED: Words = [
     "• Quyền quản trị (UAC): Đã cấp",
@@ -105,7 +105,7 @@ pub const UAC_GRANTED: Words = [
     "• 管理员权限 (UAC)：已授予",
     "• 관리자 권한(UAC): 허용됨",
     "• 管理者権限 (UAC): 許可済み",
-    "• สิทธิ์ผู้ดูแล (UAC): ได้รับแล้ว",
+    "• สิทธิ์ผู้ดูแลระบบ (UAC): ได้รับแล้ว",
 ];
 pub const UAC_ASKS: Words = [
     "• Quyền quản trị (UAC): Sẽ hỏi khi ghi vào thư mục hệ thống",
@@ -113,7 +113,7 @@ pub const UAC_ASKS: Words = [
     "• 管理员权限 (UAC)：写入系统文件夹时会询问",
     "• 관리자 권한(UAC): 시스템 폴더에 쓸 때 확인합니다",
     "• 管理者権限 (UAC): システムフォルダーに書き込むときに確認します",
-    "• สิทธิ์ผู้ดูแล (UAC): จะถามเมื่อต้องเขียนลงโฟลเดอร์ระบบ",
+    "• สิทธิ์ผู้ดูแลระบบ (UAC): ระบบจะขออนุญาตเมื่อเขียนไฟล์ลงโฟลเดอร์ระบบ",
 ];
 pub const UAC_NOT_NEEDED: Words = [
     "• Quyền quản trị (UAC): Không cần (cài trong thư mục người dùng)",
@@ -121,7 +121,7 @@ pub const UAC_NOT_NEEDED: Words = [
     "• 管理员权限 (UAC)：不需要（安装在用户文件夹）",
     "• 관리자 권한(UAC): 필요 없음(사용자 폴더에 설치)",
     "• 管理者権限 (UAC): 不要 (ユーザーフォルダーにインストール)",
-    "• สิทธิ์ผู้ดูแล (UAC): ไม่ต้องใช้ (ติดตั้งในโฟลเดอร์ผู้ใช้)",
+    "• สิทธิ์ผู้ดูแลระบบ (UAC): ไม่จำเป็น (ติดตั้งในโฟลเดอร์ผู้ใช้)",
 ];
 pub const ADDS_STARTUP: Words = [
     "• Thêm puwdesk vào danh sách khởi động của Windows (không cần UAC)",
@@ -137,7 +137,7 @@ pub const NO_STARTUP: Words = [
     "• 不随 Windows 启动",
     "• Windows 시작 시 실행하지 않습니다",
     "• Windows と同時には起動しません",
-    "• ไม่เริ่มพร้อม Windows",
+    "• puwdesk จะไม่เริ่มพร้อม Windows",
 ];
 pub const REGISTERS: Words = [
     "• Đăng ký gỡ cài đặt trong Windows Settings -> Apps",
@@ -145,7 +145,7 @@ pub const REGISTERS: Words = [
     "• 在 Windows 设置 -> 应用中登记卸载项",
     "• Windows 설정 -> 앱에 제거 항목을 등록합니다",
     "• Windows の設定 -> アプリにアンインストール項目を登録します",
-    "• ลงทะเบียนรายการถอนการติดตั้งใน Windows Settings -> Apps",
+    "• เพิ่มรายการสำหรับถอนการติดตั้งใน Windows Settings -> Apps",
 ];
 pub const REMOVES: Words = [
     "• Tắt puwdesk, xoá mục khởi động, lối tắt và mục Settings -> Apps",
@@ -153,7 +153,7 @@ pub const REMOVES: Words = [
     "• 关闭 puwdesk，删除启动项、快捷方式和设置 -> 应用中的条目",
     "• puwdesk를 종료하고 시작 항목, 바로 가기, 설정 -> 앱 항목을 삭제합니다",
     "• puwdesk を終了し、スタートアップ、ショートカット、アプリ一覧の項目を削除します",
-    "• ปิด puwdesk ลบรายการเริ่มต้น ทางลัด และรายการใน Settings -> Apps",
+    "• ปิด puwdesk ลบรายการเริ่มพร้อม Windows ทางลัด และรายการใน Settings -> Apps",
 ];
 pub const KEEPS: Words = [
     "• Giữ nguyên cài đặt người dùng tại %LOCALAPPDATA%\\PuwDesk",
@@ -242,7 +242,7 @@ pub const INSTALLED: Words = [
     "{app} 已安装到 {}",
     "{app} 설치 완료: {}",
     "{app} を {} にインストールしました",
-    "ติดตั้ง {app} ที่ {} แล้ว",
+    "ติดตั้ง {app} ใน {} แล้ว",
 ];
 pub const UNINSTALLED: Words = [
     "Đã gỡ cài đặt puwdesk khỏi máy.",
@@ -259,5 +259,5 @@ pub const UAC_REFUSED: Words = [
     "已取消管理员权限请求 (UAC)：{}",
     "관리자 권한 요청이 취소되었습니다(UAC): {}",
     "管理者権限の要求がキャンセルされました (UAC): {}",
-    "ยกเลิกการขอสิทธิ์ผู้ดูแล (UAC): {}",
+    "การขอสิทธิ์ผู้ดูแลระบบ (UAC) ถูกยกเลิก: {}",
 ];

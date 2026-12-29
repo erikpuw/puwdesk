@@ -106,7 +106,7 @@ pub fn text(key: TextKey, language: Language) -> &'static str {
             "此文件夹中没有可用的文件。puwdesk 不会搜索子文件夹。",
             "이 폴더에는 사용할 수 있는 파일이 없습니다. 하위 폴더는 검색하지 않습니다.",
             "このフォルダーには使えるファイルがありません。サブフォルダーは検索しません。",
-            "ไม่มีไฟล์ที่ใช้ได้ในโฟลเดอร์นี้ puwdesk ไม่ค้นหาในโฟลเดอร์ย่อย",
+            "โฟลเดอร์นี้ไม่มีไฟล์ที่ puwdesk รองรับ โดยจะไม่ค้นหาในโฟลเดอร์ย่อย",
         ],
         TextKey::NothingNew => [
             "Mọi file dùng được trong thư mục này đã có trong danh sách.",
@@ -203,7 +203,7 @@ pub fn text(key: TextKey, language: Language) -> &'static str {
             "无法加载主题。请重新安装 puwdesk，或将 themes 文件夹保留在 puwdesk.exe 旁边。视频和图片壁纸仍可使用。",
             "테마를 불러올 수 없습니다. puwdesk를 다시 설치하거나 themes 폴더를 puwdesk.exe 옆에 두세요. 동영상과 사진 배경 화면은 계속 사용할 수 있습니다.",
             "テーマを読み込めませんでした。puwdesk を再インストールするか、themes フォルダーを puwdesk.exe と同じ場所に置いてください。動画と画像の壁紙は引き続き使えます。",
-            "โหลดธีมไม่ได้ ติดตั้ง puwdesk ใหม่ หรือเก็บโฟลเดอร์ themes ไว้ข้าง puwdesk.exe วอลเปเปอร์วิดีโอและรูปภาพยังใช้ได้",
+            "โหลดธีมไม่ได้ ให้ติดตั้ง puwdesk ใหม่ หรือวางโฟลเดอร์ themes ไว้ในโฟลเดอร์เดียวกับ puwdesk.exe วอลเปเปอร์วิดีโอและรูปภาพยังใช้งานได้",
         ],
         TextKey::VideoFailed => [
             "Không mở được video. Dùng file MP4 hoặc MKV (H.264) mà Windows hỗ trợ; kiểm tra file và codec hệ thống.",
@@ -211,7 +211,7 @@ pub fn text(key: TextKey, language: Language) -> &'static str {
             "无法打开视频。请使用 Windows 支持的 MP4 或 MKV (H.264) 文件，并检查文件和系统编解码器。",
             "동영상을 열 수 없습니다. Windows에서 지원하는 MP4 또는 MKV(H.264) 파일을 사용하고, 파일과 시스템 코덱을 확인하세요.",
             "動画を開けませんでした。Windows が対応する MP4 または MKV (H.264) ファイルを使い、ファイルとシステムのコーデックを確認してください。",
-            "เปิดวิดีโอไม่ได้ ใช้ไฟล์ MP4 หรือ MKV (H.264) ที่ Windows รองรับ แล้วตรวจสอบไฟล์และตัวแปลงสัญญาณของระบบ",
+            "เปิดวิดีโอไม่ได้ ให้ใช้ไฟล์ MP4 หรือ MKV (H.264) ที่ Windows รองรับ และตรวจสอบไฟล์กับโคเดกของระบบ",
         ],
         TextKey::ImageFailed => [
             "Không mở được ảnh. Dùng file JPG hoặc PNG và kiểm tra file còn ở chỗ cũ.",
@@ -251,7 +251,7 @@ pub fn text(key: TextKey, language: Language) -> &'static str {
             "远景随鼠标移动",
             "마우스를 따라 풍경 이동",
             "景色がマウスに合わせて動く",
-            "ทิวทัศน์ขยับตามเมาส์",
+            "มุมมองขยับตามเมาส์",
         ],
         TextKey::FishingIsland => [
             "Câu cá",
@@ -302,9 +302,9 @@ pub fn text(key: TextKey, language: Language) -> &'static str {
         ],
         TextKey::SkyClear => ["Trời quang", "Clear", "晴朗", "맑음", "晴れ", "แจ่มใส"],
         TextKey::SkyWindy => ["Có gió", "Windy", "有风", "바람", "風", "มีลม"],
-        TextKey::SkyFog => ["Sương mù", "Foggy", "有雾", "안개", "霧", "หมอก"],
+        TextKey::SkyFog => ["Sương mù", "Foggy", "有雾", "안개", "霧", "มีหมอก"],
         TextKey::SkyRain => ["Mưa", "Rainy", "下雨", "비", "雨", "ฝนตก"],
-        TextKey::SkyStorm => ["Bão", "Stormy", "暴风雨", "폭풍", "嵐", "พายุ"],
+        TextKey::SkyStorm => ["Bão", "Stormy", "暴风雨", "폭풍", "嵐", "มีพายุ"],
         TextKey::Music => ["Nhạc nền", "Music", "音乐", "음악", "音楽", "เพลง"],
         TextKey::Sound => ["Âm thanh", "Sounds", "音效", "효과음", "効果音", "เสียง"],
         TextKey::ReducedMotion => [
@@ -364,7 +364,7 @@ pub fn text(key: TextKey, language: Language) -> &'static str {
             "无法保存设置。原文件已保留，更改仅在本次运行中有效。",
             "설정을 저장할 수 없습니다. 이전 파일은 그대로 두며, 변경 사항은 이번 실행에만 적용됩니다.",
             "設定を保存できませんでした。元のファイルはそのまま残り、変更は今回の起動中だけ有効です。",
-            "บันทึกการตั้งค่าไม่ได้ ไฟล์เดิมยังอยู่ การเปลี่ยนแปลงมีผลเฉพาะครั้งนี้",
+            "บันทึกการตั้งค่าไม่ได้ ไฟล์เดิมยังคงอยู่ การเปลี่ยนแปลงมีผลเฉพาะการใช้งานครั้งนี้",
         ],
         TextKey::LoadFailed => [
             "Không đọc được cài đặt. Tệp cũ được giữ nguyên; ứng dụng dùng cài đặt mặc định.",
@@ -372,7 +372,7 @@ pub fn text(key: TextKey, language: Language) -> &'static str {
             "无法读取设置。原文件已保留，本次运行使用默认设置。",
             "설정을 읽을 수 없습니다. 이전 파일은 그대로 두며, 이번 실행에는 기본 설정을 사용합니다.",
             "設定を読み込めませんでした。元のファイルはそのまま残り、今回は既定の設定を使います。",
-            "อ่านการตั้งค่าไม่ได้ ไฟล์เดิมยังอยู่ ครั้งนี้จะใช้ค่าเริ่มต้น",
+            "โหลดการตั้งค่าไม่ได้ ไฟล์เดิมยังคงอยู่ จะใช้ค่าเริ่มต้นสำหรับการใช้งานครั้งนี้",
         ],
         TextKey::Version => [
             "Phiên bản",
