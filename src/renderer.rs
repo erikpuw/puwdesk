@@ -13,7 +13,11 @@ use std::{
     cell::RefCell,
     mem::size_of,
     rc::Rc,
-    sync::mpsc::{Receiver, TryRecvError, channel},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, TryRecvError, channel},
+    },
 };
 use windows::{
     Win32::{
@@ -24,6 +28,7 @@ use windows::{
 };
 
 const WALLPAPER_GPU_PRIORITY: i32 = -7;
+static THEME_LOAD_GATE: Mutex<()> = Mutex::new(());
 
 pub(crate) fn required<T>(value: Option<T>, name: &str) -> Result<T> {
     value.ok_or_else(|| Error::new(E_FAIL, format!("Direct3D did not return {name}")))
@@ -188,22 +193,34 @@ impl ThemeArt {
             Self::Island(_) => ThemeId::FishingIsland,
         }
     }
-    fn load(device: &ID3D11Device, theme: ThemeId) -> std::result::Result<Self, String> {
+    fn load(
+        device: &ID3D11Device,
+        theme: ThemeId,
+        cancel: &AtomicBool,
+    ) -> std::result::Result<Self, String> {
         let path = theme.file(theme_pack::EXTENSION)?;
-        let bytes = std::fs::read(&path).map_err(|e| {
-            format!(
-                "{}
+        let pack = {
+            let bytes = std::fs::read(&path).map_err(|e| {
+                format!(
+                    "{}
 {e}",
-                path.display()
-            )
-        })?;
-        let pack = Pack::decode(&bytes).map_err(|e| {
-            format!(
-                "{}
+                    path.display()
+                )
+            })?;
+            if cancel.load(Ordering::Acquire) {
+                return Err("Cancelled".into());
+            }
+            Pack::decode(&bytes).map_err(|e| {
+                format!(
+                    "{}
 {e}",
-                path.display()
-            )
-        })?;
+                    path.display()
+                )
+            })?
+        };
+        if cancel.load(Ordering::Acquire) {
+            return Err("Cancelled".into());
+        }
         if pack.theme != theme.pack() {
             return Err(format!(
                 "{}
@@ -234,22 +251,43 @@ This file holds the {} theme",
 struct Opening {
     theme: ThemeId,
     art: Receiver<std::result::Result<ThemeArt, String>>,
+    cancel: Arc<AtomicBool>,
     /// Made when a screen first has nothing else to show.
     loading: Option<Loading>,
 }
 impl Opening {
     fn start(device: &ID3D11Device, theme: ThemeId) -> Self {
         let (sender, art) = channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = cancel.clone();
         let device = device.clone();
         std::thread::spawn(move || {
-            // Nobody listens any more once another wallpaper has been chosen.
-            let _ = sender.send(ThemeArt::load(&device, theme));
+            if worker_cancel.load(Ordering::Acquire) {
+                return;
+            }
+            let _gate = THEME_LOAD_GATE
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if worker_cancel.load(Ordering::Acquire) {
+                return;
+            }
+            let loaded = ThemeArt::load(&device, theme, &worker_cancel);
+            if !worker_cancel.load(Ordering::Acquire) {
+                // Nobody listens any more once another wallpaper has been chosen.
+                let _ = sender.send(loaded);
+            }
         });
         Self {
             theme,
             art,
+            cancel,
             loading: None,
         }
+    }
+}
+impl Drop for Opening {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Release);
     }
 }
 
@@ -480,6 +518,7 @@ impl Gpu {
             Ok(art) => {
                 *self.theme.borrow_mut() = Some(art);
                 *self.theme_error.borrow_mut() = None;
+                crate::desktop::clear_ram();
             }
             Err(error) => *self.theme_error.borrow_mut() = Some((theme, error)),
         }

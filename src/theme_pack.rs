@@ -166,16 +166,8 @@ impl Pack {
         cipher::open(&mut packed, nonce, header, tag).map_err(|e| {
             format!("Theme file is damaged or made for another build of puwdesk ({e})")
         })?;
-        let mut body = Vec::new();
-        GzDecoder::new(&packed[..])
-            .take(MAX_BODY + 1)
-            .read_to_end(&mut body)
-            .map_err(|e| format!("Theme file is damaged: {e}"))?;
-        if body.len() as u64 > MAX_BODY {
-            return Err("Theme file is too large".into());
-        }
-        drop(packed);
-        let mut r = Reader(&body);
+        let decoder = GzDecoder::new(&packed[..]).take(MAX_BODY + 1);
+        let mut r = StreamReader::new(decoder);
         let theme = r.name()?;
         let mut textures = Vec::new();
         for _ in 0..r.count()? {
@@ -192,7 +184,7 @@ impl Pack {
                     level_extent(width.min(MAX_SIDE), level),
                     level_extent(height.min(MAX_SIDE), level),
                 );
-                mips.push(r.bytes(size)?.to_vec());
+                mips.push(r.bytes(size)?);
             }
             let texture = Texture {
                 name,
@@ -210,12 +202,11 @@ impl Pack {
             let size = r.u32()? as usize;
             shaders.push(Shader {
                 name,
-                bytecode: r.bytes(size)?.to_vec(),
+                bytecode: r.bytes(size)?,
             });
         }
-        if !r.0.is_empty() {
-            return Err("Theme file has trailing data".into());
-        }
+        r.finish()?;
+        drop(packed);
         Ok(Self {
             theme,
             textures,
@@ -256,18 +247,46 @@ fn put_name(out: &mut Vec<u8>, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-struct Reader<'a>(&'a [u8]);
-impl<'a> Reader<'a> {
-    fn bytes(&mut self, len: usize) -> Result<&'a [u8], String> {
-        if len > self.0.len() {
-            return Err("Theme file is truncated".into());
+struct StreamReader<R> {
+    inner: R,
+    read: u64,
+}
+impl<R: Read> StreamReader<R> {
+    fn new(inner: R) -> Self {
+        Self { inner, read: 0 }
+    }
+    fn read_into(&mut self, buf: &mut [u8]) -> Result<(), String> {
+        let len = buf.len() as u64;
+        if len > MAX_BODY.saturating_sub(self.read) {
+            return Err("Theme file is too large".into());
         }
-        let (head, tail) = self.0.split_at(len);
-        self.0 = tail;
-        Ok(head)
+        self.inner.read_exact(buf).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::UnexpectedEof {
+                "Theme file is truncated".into()
+            } else {
+                format!("Theme file is damaged: {e}")
+            }
+        })?;
+        self.read += len;
+        Ok(())
+    }
+    fn bytes(&mut self, len: usize) -> Result<Vec<u8>, String> {
+        if len as u64 > MAX_BODY.saturating_sub(self.read) {
+            return Err("Theme file is too large".into());
+        }
+        let mut buf = vec![0u8; len];
+        self.read_into(&mut buf)?;
+        Ok(buf)
+    }
+    fn u16(&mut self) -> Result<u16, String> {
+        let mut buf = [0u8; 2];
+        self.read_into(&mut buf)?;
+        Ok(u16::from_le_bytes(buf))
     }
     fn u32(&mut self) -> Result<u32, String> {
-        Ok(u32::from_le_bytes(self.bytes(4)?.try_into().unwrap()))
+        let mut buf = [0u8; 4];
+        self.read_into(&mut buf)?;
+        Ok(u32::from_le_bytes(buf))
     }
     fn count(&mut self) -> Result<u32, String> {
         let count = self.u32()?;
@@ -277,11 +296,20 @@ impl<'a> Reader<'a> {
         Ok(count)
     }
     fn name(&mut self) -> Result<String, String> {
-        let len = u16::from_le_bytes(self.bytes(2)?.try_into().unwrap()) as usize;
+        let len = self.u16()? as usize;
         if len == 0 || len > MAX_NAME {
             return Err("Theme file has an invalid name".into());
         }
-        String::from_utf8(self.bytes(len)?.to_vec())
+        String::from_utf8(self.bytes(len)?)
             .map_err(|_| "Theme file has an invalid name".into())
+    }
+    fn finish(&mut self) -> Result<(), String> {
+        let mut extra = [0u8; 1];
+        match self.inner.read(&mut extra) {
+            Ok(0) => Ok(()),
+            Ok(_) if self.read >= MAX_BODY => Err("Theme file is too large".into()),
+            Ok(_) => Err("Theme file has trailing data".into()),
+            Err(e) => Err(format!("Theme file is damaged: {e}")),
+        }
     }
 }

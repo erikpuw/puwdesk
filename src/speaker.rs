@@ -14,7 +14,7 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0},
     Media::Audio::*,
-    System::Threading::{CreateEventW, WaitForSingleObject},
+    System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects, WaitForSingleObject},
 };
 
 /// About 40 ms of sound each: a click is heard at once, and a busy PC does not cause gaps.
@@ -22,6 +22,32 @@ const BLOCK: usize = 2048 * 2;
 const BLOCKS: usize = 3;
 /// Wait before looking for a sound device again.
 const RETRY: Duration = Duration::from_secs(3);
+const STOP_TIMEOUT: Duration = Duration::from_millis(500);
+
+struct StopEvent(HANDLE);
+unsafe impl Send for StopEvent {}
+unsafe impl Sync for StopEvent {}
+impl StopEvent {
+    fn new() -> Option<Self> {
+        let handle = unsafe { CreateEventW(null(), 1, 0, null()) };
+        (!handle.is_null()).then_some(Self(handle))
+    }
+    fn signal(&self) {
+        unsafe {
+            SetEvent(self.0);
+        }
+    }
+    fn handle(&self) -> HANDLE {
+        self.0
+    }
+}
+impl Drop for StopEvent {
+    fn drop(&mut self) {
+        unsafe {
+            CloseHandle(self.0);
+        }
+    }
+}
 
 #[derive(Default)]
 struct Wanted {
@@ -29,20 +55,33 @@ struct Wanted {
     mood: Mood,
     heard: Heard,
     quit: bool,
+    exited: bool,
 }
 impl Wanted {
     fn is_on(&self) -> bool {
         self.mood.music || self.mood.sound
     }
 }
-#[derive(Default)]
 struct Link {
     wanted: Mutex<Wanted>,
     changed: Condvar,
+    stop: Option<StopEvent>,
+}
+impl Default for Link {
+    fn default() -> Self {
+        Self {
+            wanted: Mutex::new(Wanted::default()),
+            changed: Condvar::new(),
+            stop: StopEvent::new(),
+        }
+    }
 }
 impl Link {
     fn lock(&self) -> MutexGuard<'_, Wanted> {
         self.wanted.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    fn stop_handle(&self) -> Option<HANDLE> {
+        self.stop.as_ref().map(StopEvent::handle)
     }
 }
 
@@ -85,16 +124,38 @@ impl Speaker {
 }
 impl Drop for Speaker {
     fn drop(&mut self) {
-        self.link.lock().quit = true;
+        let mut wanted = self.link.lock();
+        wanted.quit = true;
+        if let Some(stop) = &self.link.stop {
+            stop.signal();
+        }
         self.link.changed.notify_one();
         if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+            let (wanted, _) = self
+                .link
+                .changed
+                .wait_timeout_while(wanted, STOP_TIMEOUT, |w| !w.exited)
+                .unwrap_or_else(PoisonError::into_inner);
+            if wanted.exited {
+                drop(wanted);
+                let _ = thread.join();
+            }
         }
     }
 }
 
+struct ExitGuard<'a>(&'a Link);
+impl Drop for ExitGuard<'_> {
+    fn drop(&mut self) {
+        self.0.lock().exited = true;
+        self.0.changed.notify_all();
+    }
+}
+
 fn run(link: &Link) {
+    let _exit = ExitGuard(link);
     let mut synth: Option<Synth> = None;
+    let stop = link.stop_handle();
     loop {
         let wanted = link
             .changed
@@ -105,7 +166,7 @@ fn run(link: &Link) {
         }
         drop(wanted);
         if let Some(mut device) = Device::open() {
-            while device.wait() {
+            while device.wait(stop) {
                 let (theme, mut mood, heard) = {
                     let mut wanted = link.lock();
                     if wanted.quit {
@@ -204,10 +265,19 @@ impl Device {
             flags & WHDR_INQUEUE == 0
         })
     }
-    /// Waits for a block to fill; false when the device stopped playing.
-    fn wait(&self) -> bool {
+    /// Waits for a block to fill; false when the device stopped playing or quit was signaled.
+    fn wait(&self, stop: Option<HANDLE>) -> bool {
         while self.free().is_none() {
-            if unsafe { WaitForSingleObject(self.done, 2000) } != WAIT_OBJECT_0 {
+            let result = unsafe {
+                match stop {
+                    Some(stop) => {
+                        let handles = [self.done, stop];
+                        WaitForMultipleObjects(handles.len() as u32, handles.as_ptr(), 0, 2000)
+                    }
+                    None => WaitForSingleObject(self.done, 2000),
+                }
+            };
+            if result != WAIT_OBJECT_0 {
                 return false;
             }
         }
@@ -233,5 +303,28 @@ impl Drop for Device {
             waveOutClose(self.out);
             CloseHandle(self.done);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn speaker_drops_promptly_after_starting() {
+        let mut speaker = Speaker::default();
+        speaker.play(
+            ThemeId::FloatingGarden,
+            Mood {
+                music: true,
+                ..Mood::default()
+            },
+            Heard::default(),
+        );
+        std::thread::sleep(Duration::from_millis(50));
+        let started = Instant::now();
+        drop(speaker);
+        assert!(started.elapsed() < Duration::from_millis(300));
     }
 }

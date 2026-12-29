@@ -55,6 +55,7 @@ const STATE_MESSAGE: u32 = WM_APP + 1;
 const SHOW_SETTINGS: u32 = WM_APP + 5;
 const TRAY_DISPATCH: u32 = WM_APP + 6;
 const DISPLAY_GUID: GUID = GUID::from_u128(0x6fe69556_704a_47a0_8f24_c28d936fda47);
+const DIRTY_SCAN_INTERVAL: Duration = Duration::from_millis(80);
 static CONTROLLER: AtomicIsize = AtomicIsize::new(0);
 static DIRTY: AtomicBool = AtomicBool::new(true);
 static LOCKED: AtomicBool = AtomicBool::new(false);
@@ -198,6 +199,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             }
             0
         }
+        WM_ENDSESSION if w != 0 => {
+            unsafe {
+                PostQuitMessage(0);
+            }
+            0
+        }
         WM_ERASEBKGND => 1,
         WM_PAINT => unsafe {
             let mut ps: PAINTSTRUCT = std::mem::zeroed();
@@ -304,7 +311,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
 
 struct Controller {
     hwnd: HWND,
-    hook: HWINEVENTHOOK,
+    system_hook: HWINEVENTHOOK,
+    object_hook: HWINEVENTHOOK,
     power: HPOWERNOTIFY,
 }
 impl Controller {
@@ -330,7 +338,8 @@ impl Controller {
         }
         let mut controller = Self {
             hwnd,
-            hook: null_mut(),
+            system_hook: null_mut(),
+            object_hook: null_mut(),
             power: 0,
         };
         CONTROLLER.store(hwnd as isize, Ordering::Relaxed);
@@ -338,10 +347,10 @@ impl Controller {
             unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) },
             Ordering::Relaxed,
         );
-        controller.hook = unsafe {
+        controller.system_hook = unsafe {
             SetWinEventHook(
-                EVENT_MIN,
-                EVENT_MAX,
+                EVENT_SYSTEM_FOREGROUND,
+                EVENT_SYSTEM_MINIMIZEEND,
                 null_mut(),
                 Some(event_callback),
                 0,
@@ -349,7 +358,18 @@ impl Controller {
                 WINEVENT_OUTOFCONTEXT,
             )
         };
-        if controller.hook.is_null() {
+        controller.object_hook = unsafe {
+            SetWinEventHook(
+                EVENT_OBJECT_DESTROY,
+                EVENT_OBJECT_UNCLOAKED,
+                null_mut(),
+                Some(event_callback),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            )
+        };
+        if controller.system_hook.is_null() || controller.object_hook.is_null() {
             return Err("Cannot monitor desktop window events".into());
         }
         if unsafe { WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) } == 0 {
@@ -392,8 +412,11 @@ impl Drop for Controller {
     fn drop(&mut self) {
         unsafe {
             CONTROLLER.store(0, Ordering::Relaxed);
-            if !self.hook.is_null() {
-                UnhookWinEvent(self.hook);
+            if !self.system_hook.is_null() {
+                UnhookWinEvent(self.system_hook);
+            }
+            if !self.object_hook.is_null() {
+                UnhookWinEvent(self.object_hook);
             }
             if self.power != 0 {
                 UnregisterPowerSettingNotification(self.power);
@@ -1005,6 +1028,8 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
         let mut video_resume_time: Option<f64> = None;
         let mut last_video_path: Option<PathBuf> = None;
         let mut recheck_at: Option<Instant> = None;
+        let mut last_state_scan: Option<Instant> = None;
+        let mut deferred_scan_at: Option<Instant> = None;
         loop {
             let mut msg: MSG = std::mem::zeroed();
             while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
@@ -1072,6 +1097,10 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                 recheck_at = None;
                 DIRTY.store(true, Ordering::Relaxed);
             }
+            if deferred_scan_at.is_some_and(|at| Instant::now() >= at) {
+                deferred_scan_at = None;
+                DIRTY.store(true, Ordering::Relaxed);
+            }
             let health = if !walls.is_empty() && DIRTY.load(Ordering::Relaxed) {
                 walls_health(&walls, preview)
             } else {
@@ -1090,10 +1119,10 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                     );
                 }
             }
-            if REBUILD.swap(false, Ordering::Relaxed)
+            let rebuilt = REBUILD.swap(false, Ordering::Relaxed)
                 || matches!(health, WallHealth::Detached)
-                || (walls.is_empty() && DIRTY.load(Ordering::Relaxed))
-            {
+                || (walls.is_empty() && DIRTY.load(Ordering::Relaxed));
+            if rebuilt {
                 let retained: Vec<_> = walls
                     .iter()
                     .map(|w| ((w.rect.left, w.rect.top), w.scene.clone()))
@@ -1122,22 +1151,33 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
                 DIRTY.store(true, Ordering::Relaxed);
             }
             if DIRTY.swap(false, Ordering::Relaxed) {
-                let blocker = if preview {
-                    None
-                } else {
-                    visible_app(&displays)
-                };
-                if blocker != previous_blocker {
-                    eprintln!("Desktop blocker: {}", blocker.as_deref().unwrap_or("none"));
-                    previous_blocker = blocker.clone();
+                let now = Instant::now();
+                let due = rebuilt
+                    || walls.is_empty()
+                    || last_state_scan
+                        .is_none_or(|last| now.saturating_duration_since(last) >= DIRTY_SCAN_INTERVAL);
+                if due {
+                    last_state_scan = Some(now);
+                    deferred_scan_at = None;
+                    let blocker = if preview {
+                        None
+                    } else {
+                        visible_app(&displays)
+                    };
+                    if blocker != previous_blocker {
+                        eprintln!("Desktop blocker: {}", blocker.as_deref().unwrap_or("none"));
+                        previous_blocker = blocker.clone();
+                    }
+                    let inputs = RunInputs {
+                        visible_app: blocker.is_some(),
+                        session_locked: LOCKED.load(Ordering::Relaxed),
+                        display_active: DISPLAY_ACTIVE.load(Ordering::Relaxed),
+                    };
+                    running = !walls.is_empty() && should_animate(inputs);
+                    ready = stays_ready(inputs);
+                } else if let Some(last) = last_state_scan {
+                    deferred_scan_at = Some(last + DIRTY_SCAN_INTERVAL);
                 }
-                let inputs = RunInputs {
-                    visible_app: blocker.is_some(),
-                    session_locked: LOCKED.load(Ordering::Relaxed),
-                    display_active: DISPLAY_ACTIVE.load(Ordering::Relaxed),
-                };
-                running = !walls.is_empty() && should_animate(inputs);
-                ready = stays_ready(inputs);
             }
             if previous_running != Some(running) {
                 eprintln!(
@@ -1434,6 +1474,10 @@ pub fn run(preview: bool, seconds: Option<u64>, show_settings: bool) -> Result<(
             }
             let mut wait = clock.wait(Instant::now(), animated);
             if let Some(at) = recheck_at {
+                let delay = at.saturating_duration_since(Instant::now());
+                wait = Some(wait.map_or(delay, |current| current.min(delay)));
+            }
+            if let Some(at) = deferred_scan_at {
                 let delay = at.saturating_duration_since(Instant::now());
                 wait = Some(wait.map_or(delay, |current| current.min(delay)));
             }

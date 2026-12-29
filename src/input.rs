@@ -3,8 +3,9 @@ use std::{
     collections::VecDeque,
     ptr::{null, null_mut},
     sync::atomic::{AtomicIsize, Ordering},
-    sync::{Mutex, mpsc},
+    sync::{Arc, Condvar, Mutex, PoisonError, mpsc},
     thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
 use windows::Win32::{
     System::Com::{
@@ -54,8 +55,11 @@ unsafe extern "system" fn mouse_callback(code: i32, w: WPARAM, l: LPARAM) -> LRE
                 down: w == WM_LBUTTONDOWN as usize,
             });
         }
-        unsafe {
-            PostMessageW(TARGET.load(Ordering::Relaxed) as HWND, WM_APP + 2, 0, 0);
+        let target = TARGET.load(Ordering::Relaxed);
+        if target != 0 {
+            unsafe {
+                PostMessageW(target as HWND, WM_APP + 2, 0, 0);
+            }
         }
     }
     unsafe { CallNextHookEx(null_mut(), code, w, l) }
@@ -64,15 +68,28 @@ unsafe extern "system" fn mouse_callback(code: i32, w: WPARAM, l: LPARAM) -> LRE
 struct MouseObserver {
     thread: Option<JoinHandle<()>>,
     thread_id: u32,
+    exited: Arc<(Mutex<bool>, Condvar)>,
+}
+
+struct ExitSignal(Arc<(Mutex<bool>, Condvar)>);
+impl Drop for ExitSignal {
+    fn drop(&mut self) {
+        let mut exited = self.0.0.lock().unwrap_or_else(PoisonError::into_inner);
+        *exited = true;
+        self.0.1.notify_all();
+    }
 }
 
 impl MouseObserver {
     fn new() -> Result<Self, String> {
         let (ready, receiver) = mpsc::sync_channel(1);
+        let exited = Arc::new((Mutex::new(false), Condvar::new()));
+        let thread_exited = exited.clone();
         let thread = thread::Builder::new()
             .name("puwdesk.mouse".into())
             .stack_size(128 * 1024)
             .spawn(move || unsafe {
+                let _exit = ExitSignal(thread_exited);
                 let mut msg: MSG = std::mem::zeroed();
                 PeekMessageW(&mut msg, null_mut(), 0, 0, PM_NOREMOVE);
                 let hook = SetWindowsHookExW(
@@ -99,6 +116,7 @@ impl MouseObserver {
             Ok(Ok(thread_id)) => Ok(Self {
                 thread: Some(thread),
                 thread_id,
+                exited,
             }),
             result => {
                 let _ = thread.join();
@@ -113,10 +131,33 @@ impl MouseObserver {
 
 impl Drop for MouseObserver {
     fn drop(&mut self) {
-        unsafe {
-            PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0);
+        let deadline = Instant::now() + Duration::from_millis(500);
+        let mut posted = unsafe { PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0) } != 0;
+        let mut guard = self.exited.0.lock().unwrap_or_else(PoisonError::into_inner);
+        while !*guard {
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            let wait = if posted {
+                remaining
+            } else {
+                remaining.min(Duration::from_millis(10))
+            };
+            let (next, _) = self
+                .exited
+                .1
+                .wait_timeout(guard, wait)
+                .unwrap_or_else(PoisonError::into_inner);
+            guard = next;
+            if !*guard && !posted {
+                posted = unsafe { PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0) } != 0;
+            }
         }
-        if let Some(thread) = self.thread.take() {
+        let exited = *guard;
+        drop(guard);
+        if let Some(thread) = self.thread.take()
+            && exited
+        {
             let _ = thread.join();
         }
     }
