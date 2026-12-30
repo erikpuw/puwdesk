@@ -390,6 +390,9 @@ pub fn remove_uninstaller(install_dir: &Path) {
 }
 
 pub fn launch_installed_app(exe_path: &Path) {
+    if is_elevated() && Command::new("explorer.exe").arg(exe_path).spawn().is_ok() {
+        return;
+    }
     let file = HSTRING::from(exe_path.as_os_str());
     let dir = exe_path
         .parent()

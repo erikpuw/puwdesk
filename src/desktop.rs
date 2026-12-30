@@ -355,6 +355,9 @@ impl Controller {
         if hwnd.is_null() {
             return Err(format!("Controller window: {}", unsafe { GetLastError() }));
         }
+        unsafe {
+            ChangeWindowMessageFilterEx(hwnd, SHOW_SETTINGS, MSGFLT_ALLOW, null_mut());
+        }
         let mut controller = Self {
             hwnd,
             system_hook: null_mut(),
@@ -918,6 +921,14 @@ impl Drop for SingleInstance {
         }
     }
 }
+fn signal_existing_instance() {
+    unsafe {
+        let hwnd = FindWindowW(wide("PuwDesk.Controller").as_ptr(), null());
+        if !hwnd.is_null() {
+            PostMessageW(hwnd, SHOW_SETTINGS, 0, 0);
+        }
+    }
+}
 fn singleton() -> Result<Option<SingleInstance>, String> {
     unsafe {
         let handle = windows_sys::Win32::System::Threading::CreateMutexW(
@@ -926,14 +937,17 @@ fn singleton() -> Result<Option<SingleInstance>, String> {
             wide("Local\\PuwDesk.singleton").as_ptr(),
         );
         if handle.is_null() {
-            return Err(format!("Single-instance guard: {}", GetLastError()));
+            let err = GetLastError();
+            if err == ERROR_ACCESS_DENIED {
+                // An elevated instance in the same session owns the mutex.
+                signal_existing_instance();
+                return Ok(None);
+            }
+            return Err(format!("Single-instance guard: {err}"));
         }
         if GetLastError() == ERROR_ALREADY_EXISTS {
             CloseHandle(handle);
-            let hwnd = FindWindowW(wide("PuwDesk.Controller").as_ptr(), null());
-            if !hwnd.is_null() {
-                PostMessageW(hwnd, SHOW_SETTINGS, 0, 0);
-            }
+            signal_existing_instance();
             return Ok(None);
         }
         Ok(Some(SingleInstance(handle)))
