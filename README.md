@@ -99,6 +99,12 @@ Fishing Island has its own Music and Sounds, also off until you turn them on. Yo
 
 It runs at 30 frames per second to stay light. Its own Reduce motion option is next to it under Theme.
 
+## How the themes are drawn
+
+Fishing Island is drawn with puw3D-engine, a 3D engine we develop ourselves. Upcoming themes will be drawn with it too.
+
+The engine is not part of puwdesk or this repository. puwdesk only shows the finished pictures, so there is nothing extra to install or turn on.
+
 ## Build
 
 You need Rust (MSVC) and the Microsoft C++ Build Tools.

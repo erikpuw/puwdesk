@@ -99,6 +99,12 @@ Câu cá có Nhạc nền và Âm thanh riêng, cũng mặc định tắt. Bật
 
 Cảnh chạy 30 hình mỗi giây cho nhẹ máy. Tùy chọn Giảm chuyển động riêng của đảo nằm cạnh nó ở mục Theme.
 
+## Theme được dựng thế nào
+
+Theme Câu cá được dựng bằng puw3D-engine, bộ dựng hình 3D tự phát triển. Các theme sau này cũng sẽ dựng bằng nó.
+
+Bộ dựng này không nằm trong puwdesk hay repo này. puwdesk chỉ hiện hình đã dựng xong nên bạn không phải cài hay bật thêm gì.
+
 ## Build
 
 Cần Rust (MSVC) và Microsoft C++ Build Tools.
