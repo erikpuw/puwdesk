@@ -7,6 +7,7 @@ pub mod game;
 pub mod maps;
 mod route;
 pub mod save;
+pub mod solids;
 pub mod terrain;
 pub mod view;
 mod yard;
@@ -30,7 +31,7 @@ use terrain::{H, Point, W};
 
 pub const PACK: &str = "fishing-island";
 /// Shader entry points and their targets.
-pub const SHADERS: [(&str, &str); 9] = [
+pub const SHADERS: [(&str, &str); 10] = [
     ("vs_full", "vs_5_0"),
     ("fs_ground", "ps_5_0"),
     ("fs_sea", "ps_5_0"),
@@ -40,16 +41,22 @@ pub const SHADERS: [(&str, &str); 9] = [
     ("fs_shade", "ps_5_0"),
     ("fs_glow", "ps_5_0"),
     ("fs_pond", "ps_5_0"),
+    ("vs_solid", "vs_5_0"),
 ];
-/// Pictures of the pack: the ground, its light and its height, then the atlases.
-pub const TEXTURES: [&str; 6] = [
+/// Pictures of the pack: the ground, its light and its height near the water, then the atlases,
+/// and at last how high every point of the ground lies. In a picture of light, red is the sky, blue the lamps, and the other two say which way the surface looks.
+pub const TEXTURES: [&str; 8] = [
     "land",
     "landLight",
     "landHeight",
     "color",
     "light",
     "shadow",
+    "height",
+    "landTop",
 ];
+/// The block of the pack with the shapes that cast shadows.
+pub const SOLIDS: &str = "solids";
 
 struct Shared {
     game: Game,

@@ -28,6 +28,8 @@ pub enum Format {
     Bc5 = 4,
     /// Plain numbers that block formats would spoil.
     Rgba8 = 5,
+    /// One channel of fine numbers.
+    R16 = 6,
 }
 
 impl Format {
@@ -38,17 +40,18 @@ impl Format {
             3 => Some(Self::Bc7),
             4 => Some(Self::Bc5),
             5 => Some(Self::Rgba8),
+            6 => Some(Self::R16),
             _ => None,
         }
     }
     /// Stored pixel by pixel instead of in blocks of 4x4.
     fn is_plain(self) -> bool {
-        matches!(self, Self::Rgba8Srgb | Self::Rgba8)
+        matches!(self, Self::Rgba8Srgb | Self::Rgba8 | Self::R16)
     }
     /// Bytes per row of a level `width` pixels wide (block formats store rows of 4x4 blocks).
     pub fn row_pitch(self, width: u32) -> usize {
         if self.is_plain() {
-            width as usize * 4
+            width as usize * if self == Self::R16 { 2 } else { 4 }
         } else {
             width.div_ceil(4) as usize * 16
         }
@@ -82,6 +85,7 @@ pub struct Texture {
     pub mips: Vec<Vec<u8>>,
 }
 
+/// A compiled shader, or another block of data the theme reads itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shader {
     pub name: String,

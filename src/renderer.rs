@@ -356,6 +356,7 @@ pub(crate) fn upload(device: &ID3D11Device, texture: &Texture) -> Result<ID3D11S
             Format::Bc7 => DXGI_FORMAT_BC7_UNORM,
             Format::Bc5 => DXGI_FORMAT_BC5_UNORM,
             Format::Rgba8 => DXGI_FORMAT_R8G8B8A8_UNORM,
+            Format::R16 => DXGI_FORMAT_R16_UNORM,
         },
         SampleDesc: DXGI_SAMPLE_DESC {
             Count: 1,
@@ -1039,8 +1040,10 @@ mod tests {
                 .unwrap();
             };
             for (name, hour, seconds, sky, board) in [
+                ("dawn", 6.8, 24., Sky::Clear, None),
                 ("morning", 9.5, 24., Sky::Clear, None),
                 ("noon", 12., 40., Sky::Clear, None),
+                ("afternoon", 15.5, 40., Sky::Clear, None),
                 ("sunset", 17.8, 50., Sky::Clear, None),
                 ("evening", 20., 30., Sky::Clear, None),
                 ("night", 23., 30., Sky::Clear, None),

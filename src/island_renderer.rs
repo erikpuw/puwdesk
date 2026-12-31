@@ -1,5 +1,5 @@
-//! Draws Fishing Island: the sea in a small picture of its own, the ground in full detail, the
-//! pictures over both, then strokes and words by Direct2D on the same surface.
+//! Draws Fishing Island: first what the sun sees, which tells where shadows fall, then the sea in
+//! a small picture of its own, the ground in full detail, the pictures over both, then strokes and words by Direct2D on the same surface.
 
 use crate::renderer::{
     Layer, Program, buffer, plain_target, required, sampler, upload, viewport, write,
@@ -8,12 +8,13 @@ use puwdesk::{
     i18n::Language,
     theme_pack::Pack,
     themes::fishing_island::{
-        TEXTURES,
+        SOLIDS, TEXTURES,
         maps::{self, NOISE_SIDE, SHORE_SIZE},
-        view::{Align, Color, Font, Frame, Ink, Kind, Quad, Run, Uniform},
+        solids::{self, Solid},
+        view::{Align, Cast, Color, Font, Frame, Ink, Kind, Quad, Run, Uniform},
     },
 };
-use std::mem::size_of;
+use std::{collections::HashMap, mem::size_of};
 use windows::{
     Win32::{
         Foundation::E_INVALIDARG,
@@ -31,11 +32,12 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 const MAX_QUADS: usize = 1024;
 /// Texture slots of the shaders; the pack's pictures fill the ones listed here, in order.
-const SLOTS: usize = 9;
-const PACK_SLOTS: [usize; TEXTURES.len()] = [0, 1, 2, 6, 7, 8];
+const SLOTS: usize = 12;
+const PACK_SLOTS: [usize; TEXTURES.len()] = [0, 1, 2, 6, 7, 8, 9, 11];
 const NOISE_SLOT: usize = 3;
 const SHORE_SLOT: usize = 4;
 const WATER_SLOT: usize = 5;
+const SHADOW_SLOT: usize = 10;
 
 /// What the island needs once per graphics device.
 pub struct IslandGpu {
@@ -45,7 +47,8 @@ pub struct IslandGpu {
     /// By `Kind`: pond, shade, sprite, glow.
     kinds: [Program; 4],
     textures: [Option<ID3D11ShaderResourceView>; SLOTS],
-    samplers: [Option<ID3D11SamplerState>; 2],
+    samplers: [Option<ID3D11SamplerState>; 3],
+    shadows: Shadows,
     layout: ID3D11InputLayout,
     quads: ID3D11Buffer,
     uniform: ID3D11Buffer,
@@ -84,6 +87,8 @@ impl IslandGpu {
             SHORE_SIZE,
             &maps::shore(),
         )?);
+        let shadows = Shadows::new(device, pack)?;
+        textures[SHADOW_SLOT] = Some(shadows.view.clone());
         let full = |pixel| Program::new(device, pack, "vs_full", pixel);
         let quad = |pixel| Program::new(device, pack, "vs_quad", pixel);
         let code = pack
@@ -106,6 +111,7 @@ impl IslandGpu {
                     element(s!("EY"), DXGI_FORMAT_R32G32_FLOAT, 16),
                     element(s!("RECT"), DXGI_FORMAT_R32G32B32A32_FLOAT, 24),
                     element(s!("TINT"), DXGI_FORMAT_R32G32B32A32_FLOAT, 40),
+                    element(s!("UP"), DXGI_FORMAT_R32_FLOAT, 56),
                 ],
                 code,
                 Some(&mut layout),
@@ -125,7 +131,9 @@ impl IslandGpu {
             samplers: [
                 Some(sampler(device, D3D11_TEXTURE_ADDRESS_CLAMP)?),
                 Some(sampler(device, D3D11_TEXTURE_ADDRESS_WRAP)?),
+                Some(comparing(device)?),
             ],
+            shadows,
             layout: required(layout, "picture layout")?,
             quads: buffer(
                 device,
@@ -191,6 +199,8 @@ impl IslandGpu {
         write(ctx, &self.uniform, bytemuck::bytes_of(&frame.uniform))?;
         write(ctx, &self.quads, bytemuck::cast_slice(quads))?;
         unsafe {
+            ctx.PSSetShaderResources(SHADOW_SLOT as u32, Some(&[None]));
+            self.shadows.draw(ctx, &self.uniform, &frame.casts)?;
             self.bind(ctx, raster);
             // The sea; its picture must not be bound as a texture meanwhile.
             ctx.PSSetShaderResources(WATER_SLOT as u32, Some(&[None]));
@@ -260,6 +270,223 @@ impl IslandGpu {
             ctx.DrawInstanced(6, count, 0, run.first);
         }
     }
+}
+
+/// The scene as the sun sees it: how far from it the first solid thing lies.
+struct Shadows {
+    shapes: HashMap<String, Solid>,
+    vertex: ID3D11VertexShader,
+    layout: ID3D11InputLayout,
+    corners: ID3D11Buffer,
+    indices: ID3D11Buffer,
+    places: ID3D11Buffer,
+    raster: ID3D11RasterizerState,
+    target: ID3D11DepthStencilView,
+    view: ID3D11ShaderResourceView,
+}
+/// Where the box of a shape stands, how far its top leans, and its size.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct PlacedShape {
+    low: [f32; 3],
+    lean: f32,
+    size: [f32; 3],
+    rest: f32,
+}
+const SHADOW_SIDE: u32 = 2560;
+const MAX_CASTS: usize = 256;
+
+impl Shadows {
+    fn new(device: &ID3D11Device, pack: &Pack) -> Result<Self> {
+        let missing = |what: &str| Error::new(E_INVALIDARG, format!("Theme pack has no {what}"));
+        let code = pack
+            .shader("vs_solid")
+            .ok_or_else(|| missing("shader vs_solid"))?;
+        let solids = pack
+            .shader(SOLIDS)
+            .and_then(solids::read)
+            .ok_or_else(|| missing("shapes for shadows"))?;
+        let element = |name, slot, format, offset| D3D11_INPUT_ELEMENT_DESC {
+            SemanticName: name,
+            Format: format,
+            InputSlot: slot,
+            AlignedByteOffset: offset,
+            InputSlotClass: if slot == 0 {
+                D3D11_INPUT_PER_VERTEX_DATA
+            } else {
+                D3D11_INPUT_PER_INSTANCE_DATA
+            },
+            InstanceDataStepRate: slot,
+            ..Default::default()
+        };
+        let (mut vertex, mut layout, mut raster) = (None, None, None);
+        let (mut texture, mut target, mut view) = (None, None, None);
+        unsafe {
+            device.CreateVertexShader(code, None, Some(&mut vertex))?;
+            device.CreateInputLayout(
+                &[
+                    element(s!("CORNER"), 0, DXGI_FORMAT_R16G16B16A16_UNORM, 0),
+                    element(s!("LOW"), 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 0),
+                    element(s!("SIZE"), 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 16),
+                ],
+                code,
+                Some(&mut layout),
+            )?;
+            device.CreateRasterizerState(
+                &D3D11_RASTERIZER_DESC {
+                    FillMode: D3D11_FILL_SOLID,
+                    CullMode: D3D11_CULL_NONE,
+                    SlopeScaledDepthBias: 1.5,
+                    ..Default::default()
+                },
+                Some(&mut raster),
+            )?;
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: SHADOW_SIDE,
+                Height: SHADOW_SIDE,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_R16_TYPELESS,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: (D3D11_BIND_DEPTH_STENCIL.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
+                ..Default::default()
+            };
+            device.CreateTexture2D(&desc, None, Some(&mut texture))?;
+            let texture: ID3D11Texture2D = required(texture, "shadow map")?;
+            device.CreateDepthStencilView(
+                &texture,
+                Some(&D3D11_DEPTH_STENCIL_VIEW_DESC {
+                    Format: DXGI_FORMAT_D16_UNORM,
+                    ViewDimension: D3D11_DSV_DIMENSION_TEXTURE2D,
+                    ..Default::default()
+                }),
+                Some(&mut target),
+            )?;
+            device.CreateShaderResourceView(
+                &texture,
+                Some(&D3D11_SHADER_RESOURCE_VIEW_DESC {
+                    Format: DXGI_FORMAT_R16_UNORM,
+                    ViewDimension: D3D_SRV_DIMENSION_TEXTURE2D,
+                    Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
+                        Texture2D: D3D11_TEX2D_SRV {
+                            MostDetailedMip: 0,
+                            MipLevels: 1,
+                        },
+                    },
+                }),
+                Some(&mut view),
+            )?;
+        }
+        Ok(Self {
+            shapes: solids.shapes,
+            vertex: required(vertex, "shadow shader")?,
+            layout: required(layout, "shape layout")?,
+            corners: fixed(device, solids.corners, D3D11_BIND_VERTEX_BUFFER)?,
+            indices: fixed(device, solids.indices, D3D11_BIND_INDEX_BUFFER)?,
+            places: buffer(
+                device,
+                MAX_CASTS * size_of::<PlacedShape>(),
+                D3D11_BIND_VERTEX_BUFFER,
+            )?,
+            raster: required(raster, "shadow drawing")?,
+            target: required(target, "shadow map target")?,
+            view: required(view, "shadow map view")?,
+        })
+    }
+
+    unsafe fn draw(
+        &self,
+        ctx: &ID3D11DeviceContext,
+        uniform: &ID3D11Buffer,
+        casts: &[Cast],
+    ) -> Result<()> {
+        let (places, shapes): (Vec<_>, Vec<&Solid>) = casts
+            .iter()
+            .filter_map(|cast| {
+                let shape = self.shapes.get(&cast.name)?;
+                let [wide, tall] = cast.grow;
+                let grow = [wide, tall, wide];
+                let mut low = [0, 1, 2].map(|i| cast.at[i] + shape.low[i] * grow[i]);
+                low[0] += cast.lean * shape.low[1] * tall;
+                let place = PlacedShape {
+                    low,
+                    lean: cast.lean,
+                    size: [0, 1, 2].map(|i| shape.size[i] * grow[i]),
+                    rest: 0.,
+                };
+                Some((place, shape))
+            })
+            .take(MAX_CASTS)
+            .unzip();
+        write(ctx, &self.places, bytemuck::cast_slice(&places))?;
+        unsafe {
+            ctx.OMSetRenderTargets(None, &self.target);
+            ctx.ClearDepthStencilView(&self.target, D3D11_CLEAR_DEPTH.0, 1., 0);
+            viewport(ctx, [SHADOW_SIDE; 2]);
+            ctx.RSSetState(&self.raster);
+            ctx.IASetInputLayout(&self.layout);
+            ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            ctx.IASetVertexBuffers(
+                0,
+                2,
+                Some([Some(self.corners.clone()), Some(self.places.clone())].as_ptr()),
+                Some([solids::CORNER as u32, size_of::<PlacedShape>() as u32].as_ptr()),
+                Some([0, 0].as_ptr()),
+            );
+            ctx.IASetIndexBuffer(&self.indices, DXGI_FORMAT_R16_UINT, 0);
+            ctx.VSSetConstantBuffers(0, Some(&[Some(uniform.clone())]));
+            ctx.VSSetShader(&self.vertex, None);
+            ctx.PSSetShader(None, None);
+            for (i, shape) in shapes.iter().enumerate() {
+                ctx.DrawIndexedInstanced(
+                    shape.indices,
+                    1,
+                    shape.first_index,
+                    shape.first_corner as i32,
+                    i as u32,
+                );
+            }
+            // It can be read only once nothing draws into it any more.
+            ctx.OMSetRenderTargets(None, None);
+        }
+        Ok(())
+    }
+}
+/// A buffer that never changes.
+fn fixed(device: &ID3D11Device, data: &[u8], bind: D3D11_BIND_FLAG) -> Result<ID3D11Buffer> {
+    let desc = D3D11_BUFFER_DESC {
+        ByteWidth: data.len() as u32,
+        Usage: D3D11_USAGE_IMMUTABLE,
+        BindFlags: bind.0 as u32,
+        ..Default::default()
+    };
+    let initial = D3D11_SUBRESOURCE_DATA {
+        pSysMem: data.as_ptr().cast(),
+        ..Default::default()
+    };
+    let mut buffer = None;
+    unsafe { device.CreateBuffer(&desc, Some(&initial), Some(&mut buffer))? };
+    required(buffer, "shape buffer")
+}
+/// Tells which part of a small patch is nearer to the sun than a point; 1 outside the map.
+fn comparing(device: &ID3D11Device) -> Result<ID3D11SamplerState> {
+    let desc = D3D11_SAMPLER_DESC {
+        Filter: D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT,
+        AddressU: D3D11_TEXTURE_ADDRESS_BORDER,
+        AddressV: D3D11_TEXTURE_ADDRESS_BORDER,
+        AddressW: D3D11_TEXTURE_ADDRESS_BORDER,
+        ComparisonFunc: D3D11_COMPARISON_LESS_EQUAL,
+        BorderColor: [1.; 4],
+        MaxLOD: f32::MAX,
+        ..Default::default()
+    };
+    let mut state = None;
+    unsafe { device.CreateSamplerState(&desc, Some(&mut state))? };
+    required(state, "shadow sampler")
 }
 
 /// Blends colours by the two factors; the screen itself always stays opaque.

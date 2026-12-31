@@ -56,6 +56,12 @@ pub struct Uniform {
     lamp_at: [f32; 4],
     /// Wind, rain and storm strength, and the light of a lightning flash.
     weather: [f32; 4],
+    /// The way to the sun or the moon, and whether things cast shadows.
+    sun: [f32; 4],
+    /// What it gives to a surface that faces it.
+    beam: [f32; 4],
+    /// Turns a point of the scene into one of the shadow map: across, down, away from the sun.
+    shade: [[f32; 4]; 3],
 }
 /// One picture: a corner and two edges in scene points, a part of the atlas, and a tint.
 #[repr(C)]
@@ -66,6 +72,16 @@ pub struct Quad {
     ey: [f32; 2],
     uv: [f32; 4],
     color: Color,
+    /// How high the anchor of the picture lies.
+    up: f32,
+}
+/// Something solid that keeps the sun off what is behind it: the shape of the picture `name`.
+pub struct Cast {
+    pub name: String,
+    pub at: [f32; 3],
+    pub grow: Point,
+    /// How far its top leans to the right, per unit of height.
+    pub lean: f32,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -148,6 +164,7 @@ pub struct Frame {
     pub noon: Uniform,
     pub quads: Vec<Quad>,
     pub runs: Vec<Run>,
+    pub casts: Vec<Cast>,
     pub ink: Vec<Ink>,
     /// Pictures on the open board, drawn over the ink.
     pub pictures: Option<Run>,
@@ -202,7 +219,61 @@ fn sunlight(hour: f32) -> [Rgb; 3] {
     let (a, b) = (DAY[next - 1], DAY[next]);
     let q = ((hour - a.0) / (b.0 - a.0)).clamp(0., 1.);
     let mix = |a: Rgb, b: Rgb| [0, 1, 2].map(|i| lerp(a[i], b[i], q));
-    [mix(a.1, b.1), mix(a.2, b.2), mix(a.3, b.3)]
+    // Between sun and moon neither shines, so that shadows never jump from one side to the other.
+    let shines = smooth(0., 0.5, (hour - DAWN).abs()) * smooth(0., 0.5, (hour - DUSK).abs());
+    let [sun, low] = [mix(a.2, b.2), mix(a.3, b.3)].map(|c| c.map(|v| v * shines));
+    [mix(a.1, b.1), sun, low]
+}
+/// The hours at which sun and moon take turns.
+const DAWN: f32 = 5.1;
+const DUSK: f32 = 19.1;
+/// The way to the sun, or at night to the moon: up on the right, over the sea in front of the
+/// island, down on the left. It never gets so low that shadows cover everything. It moves every
+/// half minute, too little to be seen, so that the edges of shadows keep still in between.
+fn toward_sun(hour: f32) -> [f32; 3] {
+    let hour = (hour * 120.).floor() / 120.;
+    let part = if (DAWN..DUSK).contains(&hour) {
+        (hour - DAWN) / (DUSK - DAWN)
+    } else {
+        (hour - DUSK).rem_euclid(24.) / (24. - DUSK + DAWN)
+    };
+    let (s, c) = (PI * part).sin_cos();
+    unit([c, 0.34 + 0.8 * s, 0.16 + 0.42 * s])
+}
+fn unit(v: [f32; 3]) -> [f32; 3] {
+    let length = v.iter().map(|v| v * v).sum::<f32>().sqrt();
+    v.map(|v| v / length)
+}
+/// Looks at the island from the sun: the map covers whatever can be seen of it.
+fn shade_map(to: [f32; 3]) -> [[f32; 4]; 3] {
+    let [x, y, z] = to;
+    let across = unit([z, 0., -x]);
+    let down = [
+        across[1] * z - across[2] * y,
+        across[2] * x - across[0] * z,
+        across[0] * y - across[1] * x,
+    ];
+    let row = |axis: [f32; 3], [bottom, top]: [f32; 2]| {
+        // The garden lies above the sea, so the lower edge of the picture is further in front.
+        let reach = [[330., 1990.], [bottom, top], [-30., 1145. / KZ]];
+        let ends = [f32::min, f32::max].map(|pick| {
+            (0..3)
+                .map(|i| pick(axis[i] * reach[i][0], axis[i] * reach[i][1]))
+                .sum::<f32>()
+        });
+        let size = ends[1] - ends[0];
+        [
+            axis[0] / size,
+            axis[1] / size,
+            axis[2] / size,
+            -ends[0] / size,
+        ]
+    };
+    [
+        row(across, [0., 260.]),
+        row(down, [0., 260.]),
+        row(to.map(|v| -v), [-110., 700.]),
+    ]
 }
 /// The same light under rain clouds: grey, dim and without sunshine; lightning whitens it.
 fn overcast([sky, sun, low]: [Rgb; 3], [_, rain, storm, flash]: [f32; 4]) -> [Rgb; 3] {
@@ -282,6 +353,35 @@ enum Thing {
     Man,
 }
 
+/// Where the anchor of a picture is: a point on the screen, and how high it lies.
+#[derive(Clone, Copy)]
+struct Spot {
+    at: Point,
+    up: f32,
+}
+impl From<Point> for Spot {
+    /// For pictures whose shape already knows its height.
+    fn from(at: Point) -> Self {
+        Self { at, up: 0. }
+    }
+}
+/// The spot `up` above the sea and over the game point.
+fn above([x, y]: Point, up: f32) -> Spot {
+    Spot {
+        at: [x, y - up * KY],
+        up,
+    }
+}
+fn foot(p: Point) -> Spot {
+    above(p, land::ground(p[0], p[1] / KZ).height)
+}
+fn lift(p: Point) -> Spot {
+    above(p, land::stand(p[0], p[1]))
+}
+fn pool(p: Point) -> Spot {
+    above(p, POND.water)
+}
+
 struct Painter<'a> {
     game: &'a Game,
     /// Everything that sways follows this clock, which stands still under reduced motion.
@@ -290,6 +390,9 @@ struct Painter<'a> {
     night: f32,
     quads: Vec<Quad>,
     runs: Vec<Run>,
+    casts: Vec<Cast>,
+    /// Whether what is put into the scene now casts a shadow.
+    casting: bool,
     ink: Vec<Ink>,
     air: [f32; 4],
     /// Left, top, width and height of what the screen shows, in scene points.
@@ -328,6 +431,8 @@ pub fn draw(game: &Game, size: [u32; 2], measure: &mut dyn FnMut(&str, Font) -> 
     };
 
     let porch = porch_lamp();
+    let to = toward_sun(game.hour);
+    let beam = |sun: Rgb, low: Rgb| wide([0, 1, 2].map(|i| sun[i] * 1.3 + low[i] * 2.2));
     let mut uniform = Uniform {
         frame: view,
         time: [
@@ -375,6 +480,9 @@ pub fn draw(game: &Game, size: [u32; 2], measure: &mut dyn FnMut(&str, Font) -> 
             porch[1],
         ],
         weather: air,
+        sun: [to[0], to[1], to[2], 1.],
+        beam: beam(sun, low),
+        shade: shade_map(to),
     };
     for (slot, ring) in uniform.rings.iter_mut().zip(&game.rings) {
         *slot = [ring.at[0], ring.at[1], ring.strength, ring.age];
@@ -398,6 +506,8 @@ pub fn draw(game: &Game, size: [u32; 2], measure: &mut dyn FnMut(&str, Font) -> 
         light: [sky, sun, [0.; 3], low].map(wide),
         lamps: [0.; 4],
         weather: [0.; 4],
+        sun: [-0.59, 0.73, 0.35, 0.],
+        beam: beam(sun, low),
         ..uniform
     };
 
@@ -408,19 +518,26 @@ pub fn draw(game: &Game, size: [u32; 2], measure: &mut dyn FnMut(&str, Font) -> 
         night,
         quads: Vec::with_capacity(256),
         runs: Vec::new(),
+        casts: Vec::with_capacity(96),
+        casting: true,
         ink: Vec::new(),
         air,
         view,
     };
     let pictures = painter.scene(measure);
     let Painter {
-        quads, runs, ink, ..
+        quads,
+        runs,
+        casts,
+        ink,
+        ..
     } = painter;
     Frame {
         uniform,
         noon,
         quads,
         runs,
+        casts,
         ink,
         pictures,
         sea,
@@ -487,14 +604,23 @@ impl Painter<'_> {
         }
         self.quads.push(quad);
     }
-    fn put(&mut self, name: &str, at: Point) {
+    fn put(&mut self, name: &str, at: impl Into<Spot>) {
         self.put_with(name, at, PUT);
     }
-    fn put_with(&mut self, name: &str, [x, y]: Point, put: Put) {
+    fn put_with(&mut self, name: &str, spot: impl Into<Spot>, put: Put) {
+        let Spot { at: [x, y], up } = spot.into();
         let Some(sprite) = atlas::sprite(name) else {
             return;
         };
         let shadow = name.contains("hadow");
+        if self.casting && !shadow && put.alpha > 0.5 {
+            self.casts.push(Cast {
+                name: name.into(),
+                at: [x, up, (y + up * KY) / KZ],
+                grow: put.grow,
+                lean: put.lean * KY,
+            });
+        }
         let (s, c) = put.turn.sin_cos();
         let place = |i: f32, j: f32| {
             let a = (sprite.at[0] + i / sprite.detail - put.pivot[0]) * put.grow[0];
@@ -514,6 +640,7 @@ impl Painter<'_> {
                 ey: [below[0] - origin[0], below[1] - origin[1]],
                 uv: [uv(0, near), uv(1, near), uv(0, far[0]), uv(1, far[1])],
                 color: [1., 1., 1., put.alpha],
+                up,
             },
         );
     }
@@ -526,6 +653,7 @@ impl Painter<'_> {
                 ey: [0., r * 2.],
                 uv: [-1., -1., 1., 1.],
                 color: [red, green, blue, alpha],
+                up: 0.,
             },
         );
     }
@@ -535,6 +663,7 @@ impl Painter<'_> {
         let pose = self.pose();
         self.ground(&pose);
         self.things(&pose);
+        self.casting = false;
         let man = land::lift(game.man.at, 0.);
         let hand = atlas::sprite(&format!("act_{}", pose.name)).map_or(man, |sprite| {
             [man[0] + sprite.hand[0], man[1] + sprite.hand[1]]
@@ -635,6 +764,7 @@ impl Painter<'_> {
                 ey: [0., half[1] * 2.],
                 uv: [0.; 4],
                 color: [1.; 4],
+                up: 0.,
             },
         );
         for name in [
@@ -663,31 +793,31 @@ impl Painter<'_> {
             let alpha = (game.yard.grain * 3. - part as f32).clamp(0., 1.);
             if alpha > 0. {
                 let name = format!("grain{part}");
-                self.put_with(&name, land::foot(GRAIN), Put { alpha, ..PUT });
+                self.put_with(&name, foot(GRAIN), Put { alpha, ..PUT });
             }
         }
         for (i, tree) in TREES.iter().enumerate() {
             let name = game.tree_picture(i).replace("tree", "treeShadow");
-            self.put(&name, land::foot(*tree));
+            self.put(&name, foot(*tree));
         }
         for (i, at) in BAMBOO.iter().enumerate() {
-            self.put(&format!("bambooShadow{i}"), land::foot(*at));
+            self.put(&format!("bambooShadow{i}"), foot(*at));
         }
         for animal in game.yard.herd.iter().filter(|a| !a.on_porch()) {
             let alpha = animal.shows();
-            let at = land::foot(animal.body.at);
+            let at = foot(animal.body.at);
             self.put_with(&animal.names()[1], at, Put { alpha, ..PUT });
         }
         for duck in game.yard.ducks.iter().filter(|duck| !duck.is_afloat()) {
             let alpha = duck.shows();
-            let at = land::lift(duck.body.at, 0.);
+            let at = lift(duck.body.at);
             self.put_with("duckShadow", at, Put { alpha, ..PUT });
         }
         for crab in &game.crabs.all {
             let alpha = crab.visible();
-            self.put_with("crabShadow", land::foot(crab.body.at), Put { alpha, ..PUT });
+            self.put_with("crabShadow", foot(crab.body.at), Put { alpha, ..PUT });
         }
-        let beds = BEDS.map(land::foot);
+        let beds = BEDS.map(foot);
         for at in beds {
             self.put("bedShadow", at);
         }
@@ -704,7 +834,7 @@ impl Painter<'_> {
             }
         }
         if !game.man.inside {
-            let at = land::lift(game.man.at, 0.);
+            let at = lift(game.man.at);
             self.put(&format!("actShadow_{}", pose.name), at);
         }
     }
@@ -814,13 +944,16 @@ impl Painter<'_> {
                 }
                 Thing::Tree(i) => self.tree(i),
                 Thing::Palm(i) => {
-                    let (at, top) = (land::foot(PALMS[i].at), land::crown(i));
+                    let (spot, top) = (foot(PALMS[i].at), land::crown(i));
                     let shake = (game.time * 24.).sin() * 0.02 * game.palm_shake[i];
                     let lean = self.wind(i + 4) * 1.5 + shake;
-                    self.put_with(["trunk0", "trunk1"][i], at, Put { lean, ..PUT });
+                    self.put_with(["trunk0", "trunk1"][i], spot, Put { lean, ..PUT });
                     self.put_with(
                         ["crown0", "crown1"][i],
-                        [top[0] + (at[1] - top[1]) * lean, top[1]],
+                        Spot {
+                            at: [top[0] + (spot.at[1] - top[1]) * lean, top[1]],
+                            up: spot.up + PALMS[i].height,
+                        },
                         Put {
                             turn: lean * 1.8,
                             ..PUT
@@ -835,7 +968,7 @@ impl Painter<'_> {
                         ..PUT
                     };
                     let name = format!("crop{}{}", bed.kind, bed.stage);
-                    self.put_with(&name, land::foot(BEDS[i]), put);
+                    self.put_with(&name, foot(BEDS[i]), put);
                 }
                 Thing::Fence => self.put("fence", [0.; 2]),
                 Thing::Shed(i) => {
@@ -845,20 +978,20 @@ impl Painter<'_> {
                         self.put(eggs, [0.; 2]);
                     }
                 }
-                Thing::Board(board) => self.put(board.picture(), land::foot(board.at())),
+                Thing::Board(board) => self.put(board.picture(), foot(board.at())),
                 Thing::Reed(i) => {
                     let lean = self.wind(i + 9) * 2.4;
                     let name = ["reed0", "reed1", "reed2"][i];
-                    self.put_with(name, land::pool(reeds[i]), Put { lean, ..PUT });
+                    self.put_with(name, pool(reeds[i]), Put { lean, ..PUT });
                 }
                 Thing::Bamboo(i) => {
                     let lean = self.wind(i + 14) * 1.5;
                     let put = Put { lean, ..PUT };
-                    self.put_with(&format!("bamboo{i}"), land::foot(BAMBOO[i]), put);
+                    self.put_with(&format!("bamboo{i}"), foot(BAMBOO[i]), put);
                 }
                 Thing::Animal(i) => {
                     let animal = &yard.herd[i];
-                    let ([name, shadow], at) = (animal.names(), land::lift(animal.body.at, 0.));
+                    let ([name, shadow], at) = (animal.names(), lift(animal.body.at));
                     if animal.on_porch() {
                         self.put(&shadow, at); // The boards would hide it below.
                     }
@@ -866,7 +999,7 @@ impl Painter<'_> {
                     self.put_with(&name, at, Put { alpha, ..PUT });
                 }
                 Thing::Bowl(i) => {
-                    let at = land::lift(bowls()[i], 0.);
+                    let at = lift(bowls()[i]);
                     self.put(&format!("bowlShadow{i}"), at);
                     self.put(&format!("bowl{i}_0"), at);
                     let alpha = (yard.food[i] * 4.).min(1.);
@@ -878,18 +1011,18 @@ impl Painter<'_> {
                     let crab = &game.crabs.all[i];
                     let ([side, pose], alpha) = (crab.picture(), crab.visible());
                     let name = format!("crab{side}_{pose}");
-                    self.put_with(&name, land::foot(crab.body.at), Put { alpha, ..PUT });
+                    self.put_with(&name, foot(crab.body.at), Put { alpha, ..PUT });
                 }
                 Thing::Duck(i) => {
                     let duck = &yard.ducks[i];
                     let [side, pose] = duck.picture();
                     let name = format!("duck{}{side}_{pose}", duck.kind);
                     if !duck.is_afloat() {
-                        let (at, alpha) = (land::lift(duck.body.at, 0.), duck.shows());
+                        let (at, alpha) = (lift(duck.body.at), duck.shows());
                         self.put_with(&name, at, Put { alpha, ..PUT });
                         continue;
                     }
-                    let [x, y] = land::pool(duck.body.at);
+                    let Spot { at: [x, y], up } = pool(duck.body.at);
                     // It rides the pond's small waves and rocks with its strokes.
                     let clock = self.sway * 1.9 + i as f32 * 2.;
                     let bob = (clock + x * 0.05).sin() * 0.8 - duck.heave;
@@ -901,12 +1034,12 @@ impl Painter<'_> {
                         ..PUT
                     };
                     self.put_with(&name, [x, y - bob * 0.5 + 2.], mirrored);
-                    self.put_with(&name, [x, y + bob], Put { turn, ..PUT });
+                    let at = [x, y + bob];
+                    self.put_with(&name, Spot { at, up }, Put { turn, ..PUT });
                 }
                 Thing::Bucket => self.bucket(),
                 Thing::Lantern => {
-                    let [x, y] = PIER.lantern;
-                    self.put("lantern", [x, y - PIER.top * KY]);
+                    self.put("lantern", above(PIER.lantern, PIER.top));
                 }
                 Thing::Man => self.man(pose),
             }
@@ -915,13 +1048,14 @@ impl Painter<'_> {
     fn tree(&mut self, i: usize) {
         let game = self.game;
         let tree = game.progress.trees[i];
-        let at = land::foot(TREES[i]);
+        let spot = foot(TREES[i]);
+        let at = spot.at;
         let lean = if tree.plot.stage > 1 {
             self.wind(i) + (game.time * 26.).sin() * 0.03 * game.tree_shake[i]
         } else {
             0.
         };
-        self.put_with(&game.tree_picture(i), at, Put { lean, ..PUT });
+        self.put_with(&game.tree_picture(i), spot, Put { lean, ..PUT });
         if tree.plot.stage < 3 {
             return;
         }
@@ -931,7 +1065,10 @@ impl Painter<'_> {
             if size > 0.12 {
                 self.put_with(
                     &fruit,
-                    [at[0] + x - y * lean, at[1] + y],
+                    Spot {
+                        at: [at[0] + x - y * lean, at[1] + y],
+                        up: spot.up - y / KY,
+                    },
                     Put {
                         grow: [size; 2],
                         turn: (self.sway * 1.6 + j as f32).sin() * 0.06,
@@ -943,7 +1080,8 @@ impl Painter<'_> {
     }
     /// The bucket on the pier, with up to three kinds of fish looking out.
     fn bucket(&mut self) {
-        let at = [BUCKET[0], BUCKET[1] - PIER.top * KY];
+        let spot = above(BUCKET, PIER.top);
+        let at = spot.at;
         let caught = self.game.progress.caught.iter().zip(&FISH).enumerate();
         let kinds: Vec<usize> = caught
             .filter(|(_, (catch, fish))| {
@@ -954,7 +1092,10 @@ impl Painter<'_> {
         for (i, fish) in kinds.iter().rev().take(3).enumerate() {
             self.put_with(
                 &format!("fish{fish}"),
-                [at[0] - 5. + i as f32 * 5., at[1] - 20.],
+                Spot {
+                    at: [at[0] - 5. + i as f32 * 5., at[1] - 20.],
+                    up: PIER.top + 20. / KY,
+                },
                 Put {
                     grow: [0.2; 2],
                     turn: 1.45 + i as f32 * 0.18,
@@ -963,17 +1104,18 @@ impl Painter<'_> {
                 },
             );
         }
-        self.put("bucket", at);
+        self.put("bucket", spot);
     }
     fn man(&mut self, pose: &Pose) {
         let game = self.game;
-        let at = land::lift(game.man.at, 0.);
+        let spot = lift(game.man.at);
+        let at = spot.at;
         let [u, v] = land::house_local(game.man.at[0], game.man.at[1]);
         let deep = v - HOUSE.d / 2.;
         let porch = (u + 10.).abs() < 30. && deep < HOUSE.porch && deep > -40.;
         let name = format!("act_{}", pose.name);
         let alpha = if porch { smooth(-27., -8., deep) } else { 1. };
-        self.put_with(&name, at, Put { alpha, ..PUT });
+        self.put_with(&name, spot, Put { alpha, ..PUT });
         if porch {
             let cover = if deep < -16. {
                 "door_front"
@@ -988,7 +1130,10 @@ impl Painter<'_> {
             let swing = (game.time * 6.).sin() * 0.1 * (1. - smooth(0.6, 2., line.since));
             self.put_with(
                 &format!("fish{}", line.fish),
-                [at[0] + hand[0], at[1] + hand[1] + 3.],
+                Spot {
+                    at: [at[0] + hand[0], at[1] + hand[1] + 3.],
+                    up: spot.up - hand[1] / KY,
+                },
                 Put {
                     grow: [fish_length(line.size) / 130. * smooth(0., 0.25, line.since); 2],
                     turn: -PI / 2. + swing,
@@ -1120,6 +1265,7 @@ impl Painter<'_> {
                 ey: along.map(|v| v * 2.),
                 uv: [-1., -1., 1., 1.],
                 color,
+                up: 0.,
             },
         );
     }
@@ -1753,7 +1899,7 @@ fn capital(word: &str) -> String {
     })
 }
 
-const _: () = assert!(size_of::<Uniform>().is_multiple_of(16) && size_of::<Quad>() == 56);
+const _: () = assert!(size_of::<Uniform>().is_multiple_of(16) && size_of::<Quad>() == 60);
 
 #[cfg(test)]
 mod tests {
@@ -1844,6 +1990,29 @@ mod tests {
             .filter(|n| atlas::sprite(n).is_none())
             .collect();
         assert!(missing.is_empty(), "{missing:?}");
+    }
+
+    #[test]
+    fn the_sun_crosses_the_sky_and_the_shadow_map_holds_the_island() {
+        for (hour, side) in [(6.5, 1.), (17.5, -1.), (20.5, 1.), (3.5, -1.)] {
+            let [x, up, front] = toward_sun(hour);
+            assert!(x * side > 0.3 && up > 0.3 && front > 0., "{hour}");
+        }
+        assert!(toward_sun(12.)[1] > toward_sun(8.)[1]);
+        for hour in [DAWN, DUSK] {
+            let [_, sun, low] = sunlight(hour);
+            assert_eq!([sun, low], [[0.; 3]; 2], "{hour}");
+        }
+        for hour in 0..24 {
+            let map = shade_map(toward_sun(hour as f32));
+            for [x, y] in [[1300., 0.], [1920., 0.], [700., 1080.], [1920., 1080.]] {
+                let p = [x, 60., (y + 60. * KY) / KZ, 1.];
+                for row in map {
+                    let v: f32 = (0..4).map(|i| row[i] * p[i]).sum();
+                    assert!((0. ..=1.).contains(&v), "{hour} {x} {y}: {v}");
+                }
+            }
+        }
     }
 
     #[test]
