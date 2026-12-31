@@ -103,7 +103,7 @@ pub fn text(key: TextKey, language: Language) -> &'static str {
         TextKey::EmptyFolder => [
             "Thư mục này không có file nào dùng được. puwdesk không tìm trong thư mục con.",
             "This folder has no files puwdesk can use here. Subfolders are not searched.",
-            "此文件夹中没有可用的文件。puwdesk 不会搜索子文件夹。",
+            "这个文件夹里没有 puwdesk 能用的文件。puwdesk 不会搜索子文件夹。",
             "이 폴더에는 사용할 수 있는 파일이 없습니다. 하위 폴더는 검색하지 않습니다.",
             "このフォルダーには使えるファイルがありません。サブフォルダーは検索しません。",
             "โฟลเดอร์นี้ไม่มีไฟล์ที่ puwdesk รองรับ โดยจะไม่ค้นหาในโฟลเดอร์ย่อย",
@@ -200,7 +200,7 @@ pub fn text(key: TextKey, language: Language) -> &'static str {
         TextKey::ThemeMissing => [
             "Không nạp được theme. Cài lại puwdesk, hoặc giữ thư mục themes cạnh puwdesk.exe. Vẫn dùng được hình nền video và ảnh.",
             "Could not load the theme. Reinstall puwdesk, or keep the themes folder next to puwdesk.exe. Video and picture wallpapers still work.",
-            "无法加载主题。请重新安装 puwdesk，或将 themes 文件夹保留在 puwdesk.exe 旁边。视频和图片壁纸仍可使用。",
+            "无法加载主题。请重新安装 puwdesk，或将 themes 文件夹放在 puwdesk.exe 同一目录下。视频和图片壁纸仍可使用。",
             "테마를 불러올 수 없습니다. puwdesk를 다시 설치하거나 themes 폴더를 puwdesk.exe 옆에 두세요. 동영상과 사진 배경 화면은 계속 사용할 수 있습니다.",
             "テーマを読み込めませんでした。puwdesk を再インストールするか、themes フォルダーを puwdesk.exe と同じ場所に置いてください。動画と画像の壁紙は引き続き使えます。",
             "โหลดธีมไม่ได้ ให้ติดตั้ง puwdesk ใหม่ หรือวางโฟลเดอร์ themes ไว้ในโฟลเดอร์เดียวกับ puwdesk.exe วอลเปเปอร์วิดีโอและรูปภาพยังใช้งานได้",
@@ -272,7 +272,7 @@ pub fn text(key: TextKey, language: Language) -> &'static str {
         TextKey::AutoWork => [
             "Ông lão tự làm việc",
             "The old man works on his own",
-            "老爷爷自己干活",
+            "老爷爷自动工作",
             "할아버지가 알아서 일하기",
             "おじいさんが自分で働く",
             "คุณตาทำงานเอง",
@@ -326,7 +326,7 @@ pub fn text(key: TextKey, language: Language) -> &'static str {
         TextKey::StartupFailed => [
             "Không thể truy cập tùy chọn chạy cùng Windows.",
             "Could not access the Windows startup option.",
-            "无法访问 Windows 启动选项。",
+            "无法修改“随 Windows 启动”设置。",
             "Windows 시작 프로그램 설정에 접근할 수 없습니다.",
             "Windows のスタートアップ設定にアクセスできませんでした。",
             "เข้าถึงตัวเลือกการเริ่มพร้อม Windows ไม่ได้",
