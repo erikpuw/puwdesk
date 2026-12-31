@@ -45,7 +45,8 @@ pub struct Uniform {
     ducks: [[f32; 4]; 3],
     /// How the path behind each duck bends, and how hard it rocks.
     wakes: [[f32; 4]; 3],
-    fish_color: [f32; 4],
+    /// Where the swimming fish lie in the atlas: two kinds of the sea, then the pond's.
+    swim: [[f32; 4]; 3],
     /// Foot of each post, how hard waves strike it, and the part of a wave gone by since the last.
     piles: [[f32; 4]; 12],
     /// The way of the swell, waves per unit of length, and waves so far.
@@ -161,55 +162,40 @@ pub struct Frame {
 
 /// Hour, sky, sun (the moon at night), low sun.
 type Light = (f32, Rgb, Rgb, Rgb);
-const NIGHT: [Rgb; 3] = [[0.050, 0.082, 0.185], [0.105, 0.155, 0.30], [0.; 3]];
+const NIGHT: [Rgb; 3] = [[0.5, 0.66, 0.92], [0.5, 0.62, 0.84], [0.; 3]];
 const DAY: [Light; 12] = [
-    (0., NIGHT[0], NIGHT[1], NIGHT[2]),
+    (0.0, NIGHT[0], NIGHT[1], NIGHT[2]),
     (4.7, NIGHT[0], NIGHT[1], NIGHT[2]),
+    (5.7, [0.75, 0.8, 1.25], [0.12, 0.12, 0.16], [1.3, 0.75, 0.5]),
+    (7.0, [1.1, 1.25, 1.5], [0.6, 0.5, 0.45], [1.9, 1.35, 0.8]),
     (
-        5.7,
-        [0.20, 0.22, 0.36],
-        [0.05, 0.06, 0.10],
-        [0.95, 0.52, 0.38],
+        9.0,
+        [1.05, 1.42, 1.82],
+        [1.8, 1.48, 1.5],
+        [0.15, 0.12, 0.07],
     ),
     (
-        7.,
-        [0.38, 0.46, 0.58],
-        [0.55, 0.46, 0.34],
-        [1.35, 0.92, 0.58],
+        12.0,
+        [1.04, 1.45, 1.87],
+        [2.02, 1.65, 1.75],
+        [0.0, 0.0, 0.0],
     ),
-    (
-        9.,
-        [0.47, 0.58, 0.75],
-        [1.50, 1.36, 1.10],
-        [0.12, 0.10, 0.07],
-    ),
-    (12., [0.50, 0.62, 0.80], [1.75, 1.60, 1.34], [0.; 3]),
     (
         15.5,
-        [0.47, 0.57, 0.73],
-        [1.55, 1.37, 1.07],
-        [0.15, 0.10, 0.06],
+        [1.03, 1.36, 1.7],
+        [1.8, 1.42, 1.35],
+        [0.25, 0.17, 0.09],
     ),
-    (
-        17.2,
-        [0.36, 0.37, 0.50],
-        [0.72, 0.50, 0.30],
-        [2.00, 1.16, 0.54],
-    ),
+    (17.2, [1.2, 1.45, 1.7], [0.6, 0.42, 0.3], [2.4, 1.55, 0.7]),
     (
         18.4,
-        [0.26, 0.24, 0.42],
-        [0.06, 0.05, 0.10],
-        [1.62, 0.66, 0.32],
+        [0.95, 1.0, 1.4],
+        [0.08, 0.08, 0.14],
+        [2.2, 1.05, 0.45],
     ),
-    (
-        19.6,
-        [0.095, 0.125, 0.27],
-        [0.07, 0.10, 0.20],
-        [0.04, 0.02, 0.03],
-    ),
-    (21., NIGHT[0], NIGHT[1], NIGHT[2]),
-    (24., NIGHT[0], NIGHT[1], NIGHT[2]),
+    (19.6, [0.7, 0.85, 1.4], [0.4, 0.45, 0.8], [0.05, 0.03, 0.04]),
+    (21.0, NIGHT[0], NIGHT[1], NIGHT[2]),
+    (24.0, NIGHT[0], NIGHT[1], NIGHT[2]),
 ];
 fn sunlight(hour: f32) -> [Rgb; 3] {
     let next = DAY.iter().position(|d| d.0 >= hour).unwrap_or(11).max(1);
@@ -223,11 +209,10 @@ fn overcast([sky, sun, low]: [Rgb; 3], [_, rain, storm, flash]: [f32; 4]) -> [Rg
     let luma = |c: Rgb| c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
     let gray = rain * 0.8 + storm * 0.2;
     let dark = 1. - rain * 0.1 - storm * 0.25;
-    let scattered = luma(sky) + luma(sun) * 0.2 + luma(low) * 0.18;
+    let scattered = luma(sky) + luma(sun) * 0.05 + luma(low) * 0.12;
     [
         [0, 1, 2].map(|i| {
-            lerp(sky[i], scattered * [0.95, 1., 1.08][i], gray) * dark
-                + flash * [0.5, 0.56, 0.72][i]
+            lerp(sky[i], scattered * [0.8, 1., 1.36][i], gray) * dark + flash * [1.1, 1.25, 1.6][i]
         }),
         sun.map(|v| v * (1. - gray * 0.9) * dark),
         low.map(|v| v * (1. - gray * 0.85) * dark),
@@ -320,10 +305,10 @@ pub fn draw(game: &Game, size: [u32; 2], measure: &mut dyn FnMut(&str, Font) -> 
     let [wind, rain, storm, _] = air;
     let [sky, sun, low] = overcast(sunlight(game.hour), air);
     let night = nightness(game.hour);
-    let lamp = [2.3, 1.12, 0.42].map(|v| v * night);
+    let lamp = [9., 4.7, 1.9].map(|v| v * night);
     let shine = [0, 1, 2].map(|i| {
-        let light = sky[i] * 0.9 + sun[i] + low[i] * 0.6 + lamp[i] * 0.06;
-        (light / [2.2, 2.2, 2.05][i]).powf(0.45).clamp(0.2, 1.05)
+        let light = sky[i] * 0.9 + sun[i] + low[i] * 0.6 + lamp[i] * 0.02;
+        (light / [2.95, 2.95, 3.43][i]).powf(0.45).clamp(0.2, 1.05)
     });
     let flicker = 1. + (sway * 7.).sin() * 0.03 + (sway * 13.7).sin() * 0.03;
     let sea_scale = (SEA_ROWS as f32 / size[1].max(1) as f32).min(1.);
@@ -339,9 +324,10 @@ pub fn draw(game: &Game, size: [u32; 2], measure: &mut dyn FnMut(&str, Font) -> 
     // The sea mirrors a deep blue sky, or grey clouds.
     let mirror = |i: usize| {
         let blue = lerp([0.5, 0.72, 0.92][i], [0.64, 0.72, 0.78][i], rain);
-        sky[i] * blue * 0.9 + low[i] * 0.22
+        sky[i] * blue * 0.45 + low[i] * 0.2
     };
 
+    let porch = porch_lamp();
     let mut uniform = Uniform {
         frame: view,
         time: [
@@ -372,11 +358,7 @@ pub fn draw(game: &Game, size: [u32; 2], measure: &mut dyn FnMut(&str, Font) -> 
         school: [[0.; 4]; 8],
         ducks: [[0.; 4]; 3],
         wakes: [[0.; 4]; 3],
-        fish_color: [
-            [0.13, 0.17, 0.13, 0.],
-            [0.60, 0.30, 0.05, 0.],
-            [0.74, 0.20, 0.11, 0.],
-        ][game.progress.pond.kind],
+        swim: [0, 1, 2 + game.progress.pond.kind].map(swim_sheet),
         piles: strikes(game),
         swell: [
             SWELL[0],
@@ -389,8 +371,8 @@ pub fn draw(game: &Game, size: [u32; 2], measure: &mut dyn FnMut(&str, Font) -> 
         lamp_at: [
             PIER.lantern[0] + LAMP_OUT,
             PIER.lantern[1] + (PIER.top + LAMP_UP) * KY,
-            0.,
-            0.,
+            porch[0],
+            porch[1],
         ],
         weather: air,
     };
@@ -447,9 +429,26 @@ pub fn draw(game: &Game, size: [u32; 2], measure: &mut dyn FnMut(&str, Font) -> 
     }
 }
 
+fn porch_lamp() -> Point {
+    land::house_top(30., HOUSE.d / 2. + 11., 82.)
+}
 /// Where a fish hangs that nobody holds: above the bucket on the pier.
 fn over_bucket() -> Point {
     land::lift(BUCKET, 88.)
+}
+/// Corner of a sheet of swimming fish in the atlas and the size of one of its pictures.
+/// Across are the headings, down are the beats of the tail.
+const SWIM_SHEET: [f32; 2] = [16., 6.];
+fn swim_sheet(kind: usize) -> [f32; 4] {
+    let size = atlas::size(false);
+    atlas::sprite(&format!("swim{kind}")).map_or([0.; 4], |s| {
+        [
+            s.atlas[0] / size[0],
+            s.atlas[1] / size[1],
+            s.size[0] / SWIM_SHEET[0] / size[0],
+            s.size[1] / SWIM_SHEET[1] / size[1],
+        ]
+    })
 }
 /// The posts of the pier for the shader. No two waves strike with the same force.
 fn strikes(game: &Game) -> [[f32; 4]; 12] {
@@ -1081,7 +1080,7 @@ impl Painter<'_> {
         self.glow(lamp, 26., flame, n * f * 0.85);
         self.glow(lamp, 120., warm, n * f * 0.38);
         if !self.game.is_asleep() {
-            let porch = land::house_top(30., HOUSE.d / 2. + 11., 82.);
+            let porch = porch_lamp();
             self.glow(porch, 24., flame, n * 0.8);
             self.glow(porch, 110., warm, n * 0.3);
             for u in [-88., 74.] {
@@ -1759,7 +1758,7 @@ const _: () = assert!(size_of::<Uniform>().is_multiple_of(16) && size_of::<Quad>
 #[cfg(test)]
 mod tests {
     use super::super::{
-        data::{CROPS, TREE_KINDS},
+        data::{CROPS, POND_KINDS, TREE_KINDS},
         game::Now,
         save::Progress,
     };
@@ -1783,6 +1782,7 @@ mod tests {
         add("item", CROPS);
         add("fruit", TREE_KINDS);
         add("reed", 3);
+        add("swim", 2 + POND_KINDS);
         add("palmShadow", 2);
         add("bamboo", BAMBOO.len());
         add("bambooShadow", BAMBOO.len());
