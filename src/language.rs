@@ -12,11 +12,28 @@ pub enum Language {
     Ko,
     Ja,
     Th,
+    Es,
+    Pt,
+    De,
+    Ru,
+    Fr,
 }
 /// One text in every language, in the order of `Language::ALL`.
 pub type Words = [&'static str; Language::ALL.len()];
 impl Language {
-    pub const ALL: [Self; 6] = [Self::Vi, Self::En, Self::Zh, Self::Ko, Self::Ja, Self::Th];
+    pub const ALL: [Self; 11] = [
+        Self::Vi,
+        Self::En,
+        Self::Zh,
+        Self::Ko,
+        Self::Ja,
+        Self::Th,
+        Self::Es,
+        Self::Pt,
+        Self::De,
+        Self::Ru,
+        Self::Fr,
+    ];
 
     pub fn pick(self, words: Words) -> &'static str {
         words[self as usize]
@@ -30,6 +47,11 @@ impl Language {
             "한국어",
             "日本語",
             "ไทย",
+            "Español",
+            "Português",
+            "Deutsch",
+            "Русский",
+            "Français",
         ])
     }
     /// The Windows font made for its script. Left to itself, Windows may mix Chinese and Japanese
@@ -42,6 +64,11 @@ impl Language {
             "Malgun Gothic",
             "Yu Gothic UI",
             "Leelawadee UI",
+            "Segoe UI",
+            "Segoe UI",
+            "Segoe UI",
+            "Segoe UI",
+            "Segoe UI",
         ])
     }
 }

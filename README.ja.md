@@ -11,7 +11,7 @@
   Rust 製です。ゲーム中や全画面ウィンドウの使用中は自動で一時停止します。
 </p>
 
-<p align="center"><a href="README.vi.md">Tiếng Việt</a> · <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ko.md">한국어</a> · <b>日本語</b> · <a href="README.th.md">ไทย</a> · <a href="https://github.com/erikpuw/puwdesk/releases/latest"><img src="https://img.shields.io/github/v/release/erikpuw/puwdesk?label=%E6%9C%80%E6%96%B0%E7%89%88" alt="最新版" valign="middle"></a></p>
+<p align="center"><a href="README.vi.md">Tiếng Việt</a> · <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ko.md">한국어</a> · <b>日本語</b> · <a href="README.th.md">ไทย</a> · <a href="README.es.md">Español</a> · <a href="README.pt.md">Português</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a> · <a href="README.fr.md">Français</a> · <a href="https://github.com/erikpuw/puwdesk/releases/latest"><img src="https://img.shields.io/github/v/release/erikpuw/puwdesk?label=%E6%9C%80%E6%96%B0%E7%89%88" alt="最新版" valign="middle"></a></p>
 
 > **必ず作者の配布元からダウンロードしてください。** puwdesk を公開しているのは [github.com/erikpuw/puwdesk](https://github.com/erikpuw/puwdesk) だけです。ほかの場所にあるものは改変されている可能性があります。
 
@@ -39,7 +39,7 @@
 | **画像** | JPG または PNG ファイルを使えます。表示方法は「画面を埋める」「全体を表示」「引き伸ばす」「中央に表示」の 4 種類です。puwdesk を初めて開いたとき、一覧にはサイゴンの絵が入っています。 |
 | **一覧** | ファイルを 1 つずつ、またはフォルダーごと追加でき、プレビューも表示されます。内容が同じファイルは追加されません。 |
 | **自動一時停止** | ウィンドウの最大化や全画面表示、ゲームのときはライブ壁紙が止まり、デスクトップに戻るとすぐに動き出します。ロック画面やディスプレイの電源オフのときはメモリも解放します。 |
-| **6 つの言語** | ベトナム語、英語、簡体字中国語、韓国語、日本語、タイ語に対応し、設定で切り替えられます。 |
+| **11 の言語** | ベトナム語、英語、簡体字中国語、韓国語、日本語、タイ語、スペイン語、ポルトガル語、ドイツ語、ロシア語、フランス語に対応し、設定で切り替えられます。 |
 
 ## インストール
 

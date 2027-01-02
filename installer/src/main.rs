@@ -251,17 +251,24 @@ impl From<RectF> for D2D_RECT_F {
 }
 
 const LANG_BUTTON: RectF = rect(WIN_W - 22.0 - 132.0, 22.0, WIN_W - 22.0, 50.0);
+const LANG_COLS: usize = 2;
+const LANG_COL_W: f32 = 132.0;
 const LANG_ROW: f32 = 30.0;
+const LANG_ROWS: usize = Language::ALL.len().div_ceil(LANG_COLS);
 /// The open list of languages, right under its button.
 const LANG_LIST: RectF = rect(
-    LANG_BUTTON.left,
+    LANG_BUTTON.right - LANG_COL_W * LANG_COLS as f32 - 8.0,
     LANG_BUTTON.bottom + 2.0,
     LANG_BUTTON.right,
-    LANG_BUTTON.bottom + 2.0 + 8.0 + LANG_ROW * Language::ALL.len() as f32,
+    LANG_BUTTON.bottom + 2.0 + 8.0 + LANG_ROW * LANG_ROWS as f32,
 );
 fn lang_item(language: Language) -> RectF {
-    let top = LANG_LIST.top + 4.0 + LANG_ROW * language as usize as f32;
-    rect(LANG_LIST.left + 4.0, top, LANG_LIST.right - 4.0, top + LANG_ROW)
+    let i = language as usize;
+    let col = i / LANG_ROWS;
+    let row = i % LANG_ROWS;
+    let left = LANG_LIST.left + 4.0 + LANG_COL_W * col as f32;
+    let top = LANG_LIST.top + 4.0 + LANG_ROW * row as f32;
+    rect(left, top, left + LANG_COL_W, top + LANG_ROW)
 }
 
 fn contains(r: RectF, x: f32, y: f32) -> bool {

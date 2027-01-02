@@ -11,7 +11,7 @@
   เขียนด้วย Rust และหยุดชั่วคราวเองเมื่อคุณเล่นเกมหรือใช้หน้าต่างเต็มหน้าจอ
 </p>
 
-<p align="center"><a href="README.vi.md">Tiếng Việt</a> · <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ko.md">한국어</a> · <a href="README.ja.md">日本語</a> · <b>ไทย</b> · <a href="https://github.com/erikpuw/puwdesk/releases/latest"><img src="https://img.shields.io/github/v/release/erikpuw/puwdesk?label=%E0%B9%80%E0%B8%A7%E0%B8%AD%E0%B8%A3%E0%B9%8C%E0%B8%8A%E0%B8%B1%E0%B8%99%E0%B8%A5%E0%B9%88%E0%B8%B2%E0%B8%AA%E0%B8%B8%E0%B8%94" alt="เวอร์ชันล่าสุด" valign="middle"></a></p>
+<p align="center"><a href="README.vi.md">Tiếng Việt</a> · <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ko.md">한국어</a> · <a href="README.ja.md">日本語</a> · <b>ไทย</b> · <a href="README.es.md">Español</a> · <a href="README.pt.md">Português</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a> · <a href="README.fr.md">Français</a> · <a href="https://github.com/erikpuw/puwdesk/releases/latest"><img src="https://img.shields.io/github/v/release/erikpuw/puwdesk?label=%E0%B9%80%E0%B8%A7%E0%B8%AD%E0%B8%A3%E0%B9%8C%E0%B8%8A%E0%B8%B1%E0%B8%99%E0%B8%A5%E0%B9%88%E0%B8%B2%E0%B8%AA%E0%B8%B8%E0%B8%94" alt="เวอร์ชันล่าสุด" valign="middle"></a></p>
 
 > **ดาวน์โหลดจากผู้พัฒนาเท่านั้น** puwdesk เผยแพร่ที่ [github.com/erikpuw/puwdesk](https://github.com/erikpuw/puwdesk) เพียงแห่งเดียว ไฟล์จากที่อื่นอาจถูกดัดแปลง
 
@@ -39,7 +39,7 @@
 | **รูปภาพ** | ใช้ไฟล์ JPG หรือ PNG แสดงผลได้สี่แบบ ได้แก่ เติมเต็ม พอดี ยืด และกึ่งกลาง เมื่อเปิด puwdesk ครั้งแรกจะมีภาพวาดเมืองไซ่ง่อนอยู่ในรายการ |
 | **รายการ** | เพิ่มทีละไฟล์หรือทั้งโฟลเดอร์ก็ได้ พร้อมภาพตัวอย่าง ไฟล์ที่มีเนื้อหาซ้ำกันจะถูกข้าม |
 | **หยุดชั่วคราวอัตโนมัติ** | วอลเปเปอร์เคลื่อนไหวจะหยุดเมื่อมีหน้าต่างขยายใหญ่สุดหรือเต็มหน้าจอ หรือเล่นเกม แล้วเล่นต่อทันทีเมื่อกลับมา ถ้าล็อกหน้าจอหรือปิดจอ จะคืนหน่วยความจำด้วย |
-| **หกภาษา** | เวียดนาม อังกฤษ จีนตัวย่อ เกาหลี ญี่ปุ่น และไทย เปลี่ยนได้ในการตั้งค่า |
+| **สิบเอ็ดภาษา** | เวียดนาม อังกฤษ จีนตัวย่อ เกาหลี ญี่ปุ่น ไทย สเปน โปรตุเกส เยอรมัน รัสเซีย และฝรั่งเศส เปลี่ยนได้ในการตั้งค่า |
 
 ## ติดตั้ง
 

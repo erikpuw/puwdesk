@@ -1664,7 +1664,9 @@ impl Painter<'_> {
         let name = game.language.pick(fish.name);
         let new = game
             .language
-            .pick(["Mới", "New", "新", "신규", "新", "ใหม่"]);
+            .pick([
+                "Mới", "New", "新", "신규", "新", "ใหม่", "Nuevo", "Novo", "Neu", "Новая", "Nouveau",
+            ]);
         let [x, y] = if game.is_alone() {
             let [x, y] = over_bucket();
             [x, y - 48.]
@@ -1753,7 +1755,19 @@ impl Painter<'_> {
                     note: if *count > 0 {
                         format!(
                             "{} ×{count}",
-                            tell(["Đã thu", "Gathered", "已收", "수확", "収穫", "เก็บแล้ว"])
+                            tell([
+                                "Đã thu",
+                                "Gathered",
+                                "已收",
+                                "수확",
+                                "収穫",
+                                "เก็บแล้ว",
+                                "Recogido",
+                                "Colhido",
+                                "Gesammelt",
+                                "Собрано",
+                                "Récolté",
+                            ])
                         )
                     } else {
                         tell([
@@ -1763,6 +1777,11 @@ impl Painter<'_> {
                             "아직 없음",
                             "まだなし",
                             "ยังไม่มี",
+                            "Aún nada",
+                            "Ainda nada",
+                            "Noch nichts",
+                            "Пока нет",
+                            "Pas encore",
                         ])
                         .into()
                     },
@@ -1789,6 +1808,11 @@ impl Painter<'_> {
                 "{all}종 중 {met}종 발견",
                 "{all}種中{met}種を発見",
                 "พบแล้ว {met}/{all} ชนิด",
+                "{met} de {all} especies",
+                "{met} de {all} espécies",
+                "{met} von {all} Arten",
+                "Найдено {met} из {all}",
+                "{met} sur {all} espèces",
             ])
             .replace("{met}", &met.to_string())
             .replace("{all}", &all.to_string());
@@ -1800,6 +1824,11 @@ impl Painter<'_> {
                     "물고기 도감",
                     "魚の図鑑",
                     "กระดานปลา",
+                    "Tablero de peces",
+                    "Quadro de peixes",
+                    "Fischübersicht",
+                    "Доска рыбы",
+                    "Tableau des poissons",
                 ]),
                 total,
             )
@@ -1813,10 +1842,18 @@ impl Painter<'_> {
                     "수확 기록",
                     "収穫の記録",
                     "กระดานผลผลิต",
+                    "Tablero de cosecha",
+                    "Quadro da colheita",
+                    "Ernteübersicht",
+                    "Доска урожая",
+                    "Tableau des récoltes",
                 ]),
                 format!(
                     "{} {sum}",
-                    tell(["Tổng", "Total", "总计", "합계", "合計", "รวม"])
+                    tell([
+                        "Tổng", "Total", "总计", "합계", "合計", "รวม", "Total", "Total", "Gesamt",
+                        "Всего", "Total",
+                    ])
                 ),
             )
         };

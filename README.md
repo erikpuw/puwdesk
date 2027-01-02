@@ -11,7 +11,7 @@
   Written in Rust. It pauses by itself while you play a game or use a fullscreen window.
 </p>
 
-<p align="center"><a href="README.vi.md">Tiếng Việt</a> · <b>English</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ko.md">한국어</a> · <a href="README.ja.md">日本語</a> · <a href="README.th.md">ไทย</a> · <a href="https://github.com/erikpuw/puwdesk/releases/latest"><img src="https://img.shields.io/github/v/release/erikpuw/puwdesk?label=latest" alt="Latest release" valign="middle"></a></p>
+<p align="center"><a href="README.vi.md">Tiếng Việt</a> · <b>English</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ko.md">한국어</a> · <a href="README.ja.md">日本語</a> · <a href="README.th.md">ไทย</a> · <a href="README.es.md">Español</a> · <a href="README.pt.md">Português</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a> · <a href="README.fr.md">Français</a> · <a href="https://github.com/erikpuw/puwdesk/releases/latest"><img src="https://img.shields.io/github/v/release/erikpuw/puwdesk?label=latest" alt="Latest release" valign="middle"></a></p>
 
 > **Only download from the author.** puwdesk is released only at [github.com/erikpuw/puwdesk](https://github.com/erikpuw/puwdesk). Copies from other places may have been modified.
 
@@ -39,7 +39,7 @@
 | **Pictures** | Uses JPG or PNG files, with four display modes: Fill, Fit, Stretch and Center. A painting of Saigon is in the list the first time you open puwdesk. |
 | **Lists** | Add single files or a whole folder, with previews. Files with the same content are skipped. |
 | **Auto pause** | Live wallpapers pause for maximized or fullscreen windows and games, then carry on the moment you are back. On the lock screen or with the display off they also free up memory. |
-| **Six languages** | Vietnamese, English, Simplified Chinese, Korean, Japanese and Thai, switched in settings. |
+| **Eleven languages** | Vietnamese, English, Simplified Chinese, Korean, Japanese, Thai, Spanish, Portuguese, German, Russian and French, switched in settings. |
 
 ## Install
 

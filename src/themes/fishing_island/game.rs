@@ -840,6 +840,11 @@ impl Game {
                         "{} 씨를 뿌렸어요",
                         "{}の種をまいた",
                         "หว่านเมล็ด{}",
+                        "Sembró {}",
+                        "Semeou {}",
+                        "{} gesät",
+                        "Посадил: {}",
+                        "A semé : {}",
                     ],
                     name,
                 );
@@ -856,6 +861,11 @@ impl Game {
                         "{}에 물을 줬어요",
                         "{}に水をやった",
                         "รดน้ำ{}แล้ว",
+                        "Regó {}",
+                        "Regou {}",
+                        "{} gegossen",
+                        "Полил: {}",
+                        "A arrosé : {}",
                     ],
                     name,
                 );
@@ -890,6 +900,11 @@ impl Game {
                         "{}나무를 심었어요",
                         "{}の木を植えた",
                         "ปลูกต้น{}",
+                        "Plantó un árbol de {}",
+                        "Plantou um pé de {}",
+                        "{}-Baum gepflanzt",
+                        "Посадил дерево: {}",
+                        "A planté un arbre de {}",
                     ],
                     name,
                 );
@@ -906,6 +921,11 @@ impl Game {
                         "{}나무에 물을 줬어요",
                         "{}の木に水をやった",
                         "รดน้ำต้น{}แล้ว",
+                        "Regó el árbol de {}",
+                        "Regou o pé de {}",
+                        "{}-Baum gegossen",
+                        "Полил дерево: {}",
+                        "A arrosé l'arbre de {}",
                     ],
                     name,
                 );
@@ -946,6 +966,11 @@ impl Game {
                         "어린 {}를 풀어줬어요",
                         "{}の稚魚を放した",
                         "ปล่อยลูก{}",
+                        "Soltó crías de {}",
+                        "Soltou filhotes de {}",
+                        "Junge {} ausgesetzt",
+                        "Выпустил мальков: {}",
+                        "A lâché de jeunes {}",
                     ],
                     &name,
                 );
@@ -960,6 +985,11 @@ impl Game {
                     "물고기에게 먹이를 줬어요",
                     "魚にエサをやった",
                     "ให้อาหารปลาแล้ว",
+                    "Alimentó a los peces",
+                    "Alimentou os peixes",
+                    "Fische gefüttert",
+                    "Покормил рыб",
+                    "A nourri les poissons",
                 ]);
                 self.tag(land::lift(Job::Pond.spot(), 118.), text);
             }
@@ -997,6 +1027,11 @@ impl Game {
                             "닭에게 모이를 줬어요",
                             "ニワトリにエサをやった",
                             "ให้อาหารไก่แล้ว",
+                            "Alimentó a las gallinas",
+                            "Alimentou as galinhas",
+                            "Hühner gefüttert",
+                            "Покормил кур",
+                            "A nourri les poules",
                         ],
                         Flock::Pets => [
                             "Đã cho chó mèo ăn",
@@ -1005,6 +1040,11 @@ impl Game {
                             "개와 고양이에게 밥을 줬어요",
                             "犬と猫にごはんをあげた",
                             "ให้อาหารหมากับแมวแล้ว",
+                            "Alimentó al perro y al gato",
+                            "Alimentou o cão e o gato",
+                            "Hund und Katze gefüttert",
+                            "Покормил собаку и кота",
+                            "A nourri le chien et le chat",
                         ],
                     },
                 );
@@ -1056,6 +1096,11 @@ impl Game {
                 "아직 익은 열매가 없어요",
                 "まだ実が熟していない",
                 "ผลไม้ยังไม่สุก",
+                "Aún no hay fruta madura",
+                "Ainda não há fruta madura",
+                "Noch kein reifes Obst",
+                "Фрукты ещё не созрели",
+                "Pas encore de fruits mûrs",
             ]);
             return self.tag([x, y - 130.], text);
         }
@@ -1224,6 +1269,11 @@ impl Game {
                             "놓쳤어요!",
                             "逃げられた！",
                             "หลุดไปแล้ว!",
+                            "¡Se escapó!",
+                            "Escapou!",
+                            "Entwischt!",
+                            "Сорвалась!",
+                            "Il s'est échappé !",
                         ]);
                         self.tag(raise(self.line.float, 40.), text);
                         self.phase(Phase::Wait);
@@ -1441,6 +1491,11 @@ impl Game {
                             "닭이 배불러요",
                             "ニワトリはおなかいっぱい",
                             "ไก่อิ่มแล้ว",
+                            "Las gallinas están llenas",
+                            "As galinhas estão cheias",
+                            "Die Hühner sind satt",
+                            "Куры сыты",
+                            "Les poules sont rassasiées",
                         ],
                         Flock::Pets => [
                             "Chó mèo no rồi",
@@ -1449,6 +1504,11 @@ impl Game {
                             "개와 고양이가 배불러요",
                             "犬と猫はおなかいっぱい",
                             "หมากับแมวอิ่มแล้ว",
+                            "El perro y el gato están llenos",
+                            "O cão e o gato estão cheios",
+                            "Hund und Katze sind satt",
+                            "Собака и кот сыты",
+                            "Le chien et le chat sont rassasiés",
                         ],
                     },
                 );
@@ -1461,6 +1521,11 @@ impl Game {
                     "알은 내일 아침에 나와요",
                     "卵は明日の朝までありません",
                     "พรุ่งนี้เช้าถึงจะมีไข่",
+                    "No hay huevos hasta mañana",
+                    "Só haverá ovos amanhã de manhã",
+                    "Erst morgen früh gibt es Eier",
+                    "Яйца будут завтра утром",
+                    "Pas d'œufs avant demain matin",
                 ]);
                 let [x, y] = land::foot(SHEDS[i].door(0.));
                 return self.tag([x, y - 84.], text);
@@ -1493,6 +1558,11 @@ impl Game {
                     "쉿, 할아버지가 주무세요",
                     "しーっ、おじいさんは寝ています",
                     "ชู่ว์ คุณตาหลับอยู่",
+                    "Chist, está durmiendo",
+                    "Shh, ele está dormindo",
+                    "Pst, er schläft",
+                    "Тсс, он спит",
+                    "Chut, il dort",
                 ])
             } else if !self.is_home_time() {
                 self.say([
@@ -1502,6 +1572,11 @@ impl Game {
                     "폭풍이 심해서 할아버지가 집에 계세요",
                     "嵐なので、おじいさんは家にいます",
                     "พายุแรง คุณตาหลบอยู่ในบ้าน",
+                    "Se resguarda de la tormenta",
+                    "Ele está se abrigando da tempestade",
+                    "Er sucht Schutz vor dem Sturm",
+                    "Он пережидает грозу дома",
+                    "Il s'abrite de l'orage",
                 ])
             } else {
                 self.say([
@@ -1511,6 +1586,11 @@ impl Game {
                     "날이 저물어 할아버지가 쉬고 계세요",
                     "もう遅いので、おじいさんはお休みです",
                     "ค่ำแล้ว คุณตาพักแล้ว",
+                    "Es tarde, ya terminó por hoy",
+                    "Está tarde, ele já parou por hoje",
+                    "Es ist spät, er hat Feierabend",
+                    "Поздно, на сегодня он закончил",
+                    "Il est tard, il a fini pour aujourd'hui",
                 ])
             };
             return self.tag(land::house_top(0., 0., HOUSE.wall + 128.), text);
@@ -1525,6 +1605,11 @@ impl Game {
                         "쉿, 물고기가 오고 있어요…",
                         "しーっ、魚が来ています…",
                         "ชู่ว์ ปลากำลังมา…",
+                        "Chist, se acerca un pez…",
+                        "Shh, um peixe está vindo…",
+                        "Pst, ein Fisch kommt…",
+                        "Тсс, рыба подплывает…",
+                        "Chut, un poisson approche…",
                     ]);
                     self.tag(land::lift(self.man.at, 104.), text);
                 }

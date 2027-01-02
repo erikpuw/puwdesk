@@ -11,7 +11,7 @@
   使用 Rust 编写。玩游戏或使用全屏窗口时会自动暂停。
 </p>
 
-<p align="center"><a href="README.vi.md">Tiếng Việt</a> · <a href="README.md">English</a> · <b>简体中文</b> · <a href="README.ko.md">한국어</a> · <a href="README.ja.md">日本語</a> · <a href="README.th.md">ไทย</a> · <a href="https://github.com/erikpuw/puwdesk/releases/latest"><img src="https://img.shields.io/github/v/release/erikpuw/puwdesk?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC" alt="最新版本" valign="middle"></a></p>
+<p align="center"><a href="README.vi.md">Tiếng Việt</a> · <a href="README.md">English</a> · <b>简体中文</b> · <a href="README.ko.md">한국어</a> · <a href="README.ja.md">日本語</a> · <a href="README.th.md">ไทย</a> · <a href="README.es.md">Español</a> · <a href="README.pt.md">Português</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a> · <a href="README.fr.md">Français</a> · <a href="https://github.com/erikpuw/puwdesk/releases/latest"><img src="https://img.shields.io/github/v/release/erikpuw/puwdesk?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC" alt="最新版本" valign="middle"></a></p>
 
 > **请只从作者处下载。** puwdesk 仅在 [github.com/erikpuw/puwdesk](https://github.com/erikpuw/puwdesk) 发布。其他来源的副本可能已被改动。
 
@@ -39,7 +39,7 @@
 | **图片** | 支持 JPG 和 PNG 文件，有四种显示方式：填充、适应、拉伸和居中。首次打开 puwdesk 时，列表中已有一幅西贡的画。 |
 | **列表** | 可以添加单个文件或整个文件夹，并显示预览。内容相同的文件会自动跳过。 |
 | **自动暂停** | 有最大化或全屏窗口、玩游戏时，动态壁纸会暂停，回到桌面马上继续。锁屏或关闭显示器时还会释放内存。 |
-| **六种语言** | 越南语、英语、简体中文、韩语、日语和泰语，可在设置中切换。 |
+| **十一种语言** | 越南语、英语、简体中文、韩语、日语、泰语、西班牙语、葡萄牙语、德语、俄语和法语，可在设置中切换。 |
 
 ## 安装
 

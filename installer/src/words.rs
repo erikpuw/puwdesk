@@ -10,6 +10,11 @@ pub const FLAG: Words = [
     "--ko",
     "--ja",
     "--th",
+    "--es",
+    "--pt",
+    "--de",
+    "--ru",
+    "--fr",
 ];
 pub const ABOUT: Words = [
     "Trình cài đặt hình nền động cho Windows",
@@ -18,6 +23,11 @@ pub const ABOUT: Words = [
     "Windows용 라이브 배경 화면 설치 프로그램",
     "Windows 用ライブ壁紙のインストーラー",
     "ตัวติดตั้งวอลเปเปอร์เคลื่อนไหวสำหรับ Windows",
+    "Instalador de fondos animados para Windows",
+    "Instalador de papéis de parede animados para Windows",
+    "Installationsprogramm für animierte Hintergründe unter Windows",
+    "Установщик живых обоев для Windows",
+    "Installateur de fonds d'écran animés pour Windows",
 ];
 pub const UNINSTALL_TITLE: Words = [
     "Gỡ cài đặt puwdesk khỏi máy tính này",
@@ -26,6 +36,11 @@ pub const UNINSTALL_TITLE: Words = [
     "이 컴퓨터에서 puwdesk 제거",
     "このパソコンから puwdesk をアンインストール",
     "ถอนการติดตั้ง puwdesk ออกจากคอมพิวเตอร์นี้",
+    "Desinstalar puwdesk de este equipo",
+    "Desinstalar o puwdesk deste computador",
+    "puwdesk von diesem Computer deinstallieren",
+    "Удалить puwdesk с этого компьютера",
+    "Désinstaller puwdesk de cet ordinateur",
 ];
 pub const INSTALL_DIR: Words = [
     "Thư mục cài đặt",
@@ -34,6 +49,11 @@ pub const INSTALL_DIR: Words = [
     "설치 폴더",
     "インストール先フォルダー",
     "โฟลเดอร์ติดตั้ง",
+    "Carpeta de instalación",
+    "Pasta de instalação",
+    "Installationsordner",
+    "Папка установки",
+    "Dossier d'installation",
 ];
 pub const FOLDER: Words = [
     "Thư mục",
@@ -42,6 +62,11 @@ pub const FOLDER: Words = [
     "폴더",
     "フォルダー",
     "โฟลเดอร์",
+    "Carpeta",
+    "Pasta",
+    "Ordner",
+    "Папка",
+    "Dossier",
 ];
 pub const BROWSE: Words = [
     "Chọn thư mục…",
@@ -50,6 +75,11 @@ pub const BROWSE: Words = [
     "찾아보기…",
     "参照…",
     "เลือกโฟลเดอร์…",
+    "Examinar…",
+    "Procurar…",
+    "Durchsuchen…",
+    "Обзор…",
+    "Parcourir…",
 ];
 pub const PICK_DIR: Words = [
     "Chọn thư mục cài đặt puwdesk",
@@ -58,6 +88,11 @@ pub const PICK_DIR: Words = [
     "puwdesk 설치 폴더 선택",
     "puwdesk のインストール先フォルダーを選択",
     "เลือกโฟลเดอร์ติดตั้ง puwdesk",
+    "Elige la carpeta de instalación de puwdesk",
+    "Escolha a pasta de instalação do puwdesk",
+    "Installationsordner für puwdesk wählen",
+    "Выберите папку установки puwdesk",
+    "Choisissez le dossier d'installation de puwdesk",
 ];
 pub const START_WITH_WINDOWS: Words = [
     "Chạy cùng Windows",
@@ -66,6 +101,11 @@ pub const START_WITH_WINDOWS: Words = [
     "Windows 시작 시 실행",
     "Windows と同時に起動",
     "เริ่มพร้อม Windows",
+    "Iniciar con Windows",
+    "Iniciar com o Windows",
+    "Mit Windows starten",
+    "Запускать вместе с Windows",
+    "Lancer avec Windows",
 ];
 pub const START_MENU: Words = [
     "Tạo lối tắt trong Start Menu",
@@ -74,6 +114,11 @@ pub const START_MENU: Words = [
     "시작 메뉴에 바로 가기 만들기",
     "スタートメニューにショートカットを作成",
     "สร้างทางลัดในเมนูเริ่ม",
+    "Crear acceso directo en el menú Inicio",
+    "Criar atalho no Menu Iniciar",
+    "Verknüpfung im Startmenü erstellen",
+    "Создать ярлык в меню «Пуск»",
+    "Créer un raccourci dans le menu Démarrer",
 ];
 pub const DESKTOP: Words = [
     "Tạo lối tắt ngoài Desktop",
@@ -82,6 +127,11 @@ pub const DESKTOP: Words = [
     "바탕 화면에 바로 가기 만들기",
     "デスクトップにショートカットを作成",
     "สร้างทางลัดบนเดสก์ท็อป",
+    "Crear acceso directo en el escritorio",
+    "Criar atalho na Área de Trabalho",
+    "Verknüpfung auf dem Desktop erstellen",
+    "Создать ярлык на рабочем столе",
+    "Créer un raccourci sur le Bureau",
 ];
 pub const LAUNCH: Words = [
     "Mở puwdesk sau khi cài xong",
@@ -90,6 +140,11 @@ pub const LAUNCH: Words = [
     "설치 후 puwdesk 실행",
     "インストール後に puwdesk を起動",
     "เปิด puwdesk หลังติดตั้งเสร็จ",
+    "Abrir puwdesk al terminar la instalación",
+    "Abrir o puwdesk após a instalação",
+    "puwdesk nach der Installation starten",
+    "Запустить puwdesk после установки",
+    "Lancer puwdesk après l'installation",
 ];
 pub const CHANGES: Words = [
     "Quyền & thay đổi trên máy",
@@ -98,6 +153,11 @@ pub const CHANGES: Words = [
     "권한 및 시스템 변경 사항",
     "権限とシステムへの変更",
     "สิทธิ์และการเปลี่ยนแปลงระบบ",
+    "Permisos y cambios del sistema",
+    "Permissões e alterações no sistema",
+    "Berechtigungen & Systemänderungen",
+    "Права и изменения системы",
+    "Autorisations et modifications système",
 ];
 pub const UAC_GRANTED: Words = [
     "• Quyền quản trị (UAC): Đã cấp",
@@ -106,6 +166,11 @@ pub const UAC_GRANTED: Words = [
     "• 관리자 권한(UAC): 허용됨",
     "• 管理者権限 (UAC): 許可済み",
     "• สิทธิ์ผู้ดูแลระบบ (UAC): ได้รับแล้ว",
+    "• Administrador (UAC): Concedido",
+    "• Administrador (UAC): Concedido",
+    "• Administrator (UAC): Erteilt",
+    "• Администратор (UAC): Разрешено",
+    "• Administrateur (UAC) : Accordé",
 ];
 pub const UAC_ASKS: Words = [
     "• Quyền quản trị (UAC): Sẽ hỏi khi ghi vào thư mục hệ thống",
@@ -114,6 +179,11 @@ pub const UAC_ASKS: Words = [
     "• 관리자 권한(UAC): 시스템 폴더에 쓸 때 확인합니다",
     "• 管理者権限 (UAC): システムフォルダーに書き込むときに確認します",
     "• สิทธิ์ผู้ดูแลระบบ (UAC): ระบบจะขออนุญาตเมื่อเขียนไฟล์ลงโฟลเดอร์ระบบ",
+    "• Administrador (UAC): Se solicitará al escribir en la carpeta del sistema",
+    "• Administrador (UAC): Será solicitado ao gravar na pasta do sistema",
+    "• Administrator (UAC): Fragt beim Schreiben in den Systemordner nach",
+    "• Администратор (UAC): Запросит права при записи в системную папку",
+    "• Administrateur (UAC) : Demandera pour écrire dans le dossier système",
 ];
 pub const UAC_NOT_NEEDED: Words = [
     "• Quyền quản trị (UAC): Không cần (cài trong thư mục người dùng)",
@@ -122,6 +192,11 @@ pub const UAC_NOT_NEEDED: Words = [
     "• 관리자 권한(UAC): 필요 없음(사용자 폴더에 설치)",
     "• 管理者権限 (UAC): 不要 (ユーザーフォルダーにインストール)",
     "• สิทธิ์ผู้ดูแลระบบ (UAC): ไม่จำเป็น (ติดตั้งในโฟลเดอร์ผู้ใช้)",
+    "• Administrador (UAC): No necesario (instalación en carpeta de usuario)",
+    "• Administrador (UAC): Não necessário (instalação na pasta do usuário)",
+    "• Administrator (UAC): Nicht nötig (Installation im Benutzerordner)",
+    "• Администратор (UAC): Не требуется (установка в папку пользователя)",
+    "• Administrateur (UAC) : Non requis (dossier utilisateur)",
 ];
 pub const ADDS_STARTUP: Words = [
     "• Thêm puwdesk vào danh sách khởi động của Windows (không cần UAC)",
@@ -130,6 +205,11 @@ pub const ADDS_STARTUP: Words = [
     "• puwdesk를 Windows 시작 프로그램에 추가합니다(UAC 불필요)",
     "• puwdesk を Windows のスタートアップに追加します (UAC 不要)",
     "• เพิ่ม puwdesk ในรายการเริ่มพร้อม Windows (ไม่ต้องใช้ UAC)",
+    "• Añade puwdesk al inicio de Windows (sin UAC)",
+    "• Adiciona o puwdesk à inicialização do Windows (sem UAC)",
+    "• Fügt puwdesk zum Windows-Autostart hinzu (ohne UAC)",
+    "• Добавляет puwdesk в автозапуск Windows (без UAC)",
+    "• Ajoute puwdesk au démarrage de Windows (sans UAC)",
 ];
 pub const NO_STARTUP: Words = [
     "• Không tự khởi động cùng Windows",
@@ -138,6 +218,11 @@ pub const NO_STARTUP: Words = [
     "• Windows 시작 시 실행하지 않습니다",
     "• Windows と同時には起動しません",
     "• puwdesk จะไม่เริ่มพร้อม Windows",
+    "• puwdesk no se iniciará con Windows",
+    "• O puwdesk não será iniciado com o Windows",
+    "• puwdesk startet nicht mit Windows",
+    "• puwdesk не будет запускаться с Windows",
+    "• puwdesk ne se lancera pas avec Windows",
 ];
 pub const REGISTERS: Words = [
     "• Đăng ký gỡ cài đặt trong Windows Settings -> Apps",
@@ -146,6 +231,11 @@ pub const REGISTERS: Words = [
     "• Windows 설정 -> 앱에 제거 항목을 등록합니다",
     "• Windows の設定 -> アプリにアンインストール項目を登録します",
     "• เพิ่มรายการสำหรับถอนการติดตั้งใน Windows Settings -> Apps",
+    "• Registra la desinstalación en Configuración de Windows -> Aplicaciones",
+    "• Registra a desinstalação em Configurações do Windows -> Aplicativos",
+    "• Registriert die Deinstallation unter Windows-Einstellungen -> Apps",
+    "• Добавляет запись удаления в Параметры Windows -> Приложения",
+    "• Enregistre la désinstallation dans Paramètres Windows -> Applications",
 ];
 pub const REMOVES: Words = [
     "• Tắt puwdesk, xoá mục khởi động, lối tắt và mục Settings -> Apps",
@@ -154,6 +244,11 @@ pub const REMOVES: Words = [
     "• puwdesk를 종료하고 시작 항목, 바로 가기, 설정 -> 앱 항목을 삭제합니다",
     "• puwdesk を終了し、スタートアップ、ショートカット、アプリ一覧の項目を削除します",
     "• ปิด puwdesk ลบรายการเริ่มพร้อม Windows ทางลัด และรายการใน Settings -> Apps",
+    "• Cierra puwdesk, elimina el inicio automático, accesos directos y la entrada en Aplicaciones",
+    "• Encerra o puwdesk, remove a inicialização, atalhos e a entrada em Aplicativos",
+    "• Beendet puwdesk, entfernt Autostart, Verknüpfungen und den App-Eintrag",
+    "• Закрывает puwdesk, удаляет автозапуск, ярлыки и запись в Приложениях",
+    "• Ferme puwdesk, supprime le démarrage, les raccourcis et l'entrée Applications",
 ];
 pub const KEEPS: Words = [
     "• Giữ nguyên cài đặt người dùng tại %LOCALAPPDATA%\\PuwDesk",
@@ -162,6 +257,11 @@ pub const KEEPS: Words = [
     "• %LOCALAPPDATA%\\PuwDesk의 사용자 설정은 그대로 둡니다",
     "• %LOCALAPPDATA%\\PuwDesk のユーザー設定は残します",
     "• เก็บการตั้งค่าผู้ใช้ไว้ที่ %LOCALAPPDATA%\\PuwDesk",
+    "• Conserva la configuración del usuario en %LOCALAPPDATA%\\PuwDesk",
+    "• Mantém as configurações do usuário em %LOCALAPPDATA%\\PuwDesk",
+    "• Behält Benutzereinstellungen in %LOCALAPPDATA%\\PuwDesk bei",
+    "• Сохраняет настройки пользователя в %LOCALAPPDATA%\\PuwDesk",
+    "• Conserve les paramètres utilisateur dans %LOCALAPPDATA%\\PuwDesk",
 ];
 pub const UNSIGNED: Words = [
     "Bản cài đặt chưa có chữ ký số (Unsigned) · Chỉ tải từ github.com/erikpuw/puwdesk",
@@ -170,6 +270,11 @@ pub const UNSIGNED: Words = [
     "디지털 서명이 없는 설치 파일 · github.com/erikpuw/puwdesk에서만 받으세요",
     "デジタル署名のないインストーラー · 入手は github.com/erikpuw/puwdesk からのみ",
     "ตัวติดตั้งไม่มีลายเซ็นดิจิทัล · ดาวน์โหลดจาก github.com/erikpuw/puwdesk เท่านั้น",
+    "Instalador sin firma digital · Descárgalo solo de github.com/erikpuw/puwdesk",
+    "Instalador sem assinatura digital · Baixe apenas em github.com/erikpuw/puwdesk",
+    "Unsignierter Installer · Nur von github.com/erikpuw/puwdesk laden",
+    "Установщик без цифровой подписи · Скачивайте только с github.com/erikpuw/puwdesk",
+    "Installateur non signé · Téléchargez uniquement depuis github.com/erikpuw/puwdesk",
 ];
 pub const INSTALL: Words = [
     "Cài đặt",
@@ -178,6 +283,11 @@ pub const INSTALL: Words = [
     "설치",
     "インストール",
     "ติดตั้ง",
+    "Instalar",
+    "Instalar",
+    "Installieren",
+    "Установить",
+    "Installer",
 ];
 pub const UNINSTALL: Words = [
     "Gỡ cài đặt",
@@ -186,6 +296,11 @@ pub const UNINSTALL: Words = [
     "제거",
     "アンインストール",
     "ถอนการติดตั้ง",
+    "Desinstalar",
+    "Desinstalar",
+    "Deinstallieren",
+    "Удалить",
+    "Désinstaller",
 ];
 pub const CLOSE: Words = [
     "Hủy",
@@ -194,6 +309,11 @@ pub const CLOSE: Words = [
     "취소",
     "キャンセル",
     "ยกเลิก",
+    "Cancelar",
+    "Cancelar",
+    "Abbrechen",
+    "Отмена",
+    "Annuler",
 ];
 pub const FINISH: Words = [
     "Hoàn tất",
@@ -202,6 +322,11 @@ pub const FINISH: Words = [
     "마침",
     "完了",
     "เสร็จสิ้น",
+    "Finalizar",
+    "Concluir",
+    "Fertig",
+    "Готово",
+    "Terminer",
 ];
 pub const INSTALLING: Words = [
     "Đang cài đặt…",
@@ -210,6 +335,11 @@ pub const INSTALLING: Words = [
     "설치 중…",
     "インストール中…",
     "กำลังติดตั้ง…",
+    "Instalando…",
+    "Instalando…",
+    "Wird installiert…",
+    "Установка…",
+    "Installation…",
 ];
 pub const UNINSTALLING: Words = [
     "Đang gỡ…",
@@ -218,6 +348,11 @@ pub const UNINSTALLING: Words = [
     "제거 중…",
     "アンインストール中…",
     "กำลังถอนการติดตั้ง…",
+    "Desinstalando…",
+    "Desinstalando…",
+    "Wird deinstalliert…",
+    "Удаление…",
+    "Désinstallation…",
 ];
 pub const INSTALL_WAIT: Words = [
     "Đang cài đặt puwdesk, vui lòng chờ…",
@@ -226,6 +361,11 @@ pub const INSTALL_WAIT: Words = [
     "puwdesk를 설치하고 있습니다. 잠시 기다려 주세요…",
     "puwdesk をインストールしています。お待ちください…",
     "กำลังติดตั้ง puwdesk โปรดรอสักครู่…",
+    "Instalando puwdesk, espera un momento…",
+    "Instalando o puwdesk, aguarde…",
+    "puwdesk wird installiert, bitte warten…",
+    "Установка puwdesk, подождите…",
+    "Installation de puwdesk, veuillez patienter…",
 ];
 pub const UNINSTALL_WAIT: Words = [
     "Đang gỡ cài đặt puwdesk, vui lòng chờ…",
@@ -234,6 +374,11 @@ pub const UNINSTALL_WAIT: Words = [
     "puwdesk를 제거하고 있습니다. 잠시 기다려 주세요…",
     "puwdesk をアンインストールしています。お待ちください…",
     "กำลังถอนการติดตั้ง puwdesk โปรดรอสักครู่…",
+    "Desinstalando puwdesk, espera un momento…",
+    "Desinstalando o puwdesk, aguarde…",
+    "puwdesk wird deinstalliert, bitte warten…",
+    "Удаление puwdesk, подождите…",
+    "Désinstallation de puwdesk, veuillez patienter…",
 ];
 /// `{app}` is the name and version, `{}` the folder.
 pub const INSTALLED: Words = [
@@ -243,6 +388,11 @@ pub const INSTALLED: Words = [
     "{app} 설치 완료: {}",
     "{app} を {} にインストールしました",
     "ติดตั้ง {app} ใน {} แล้ว",
+    "{app} se instaló en {}",
+    "{app} instalado em {}",
+    "{app} wurde in {} installiert",
+    "{app} установлен в {}",
+    "{app} a été installé dans {}",
 ];
 pub const UNINSTALLED: Words = [
     "Đã gỡ cài đặt puwdesk khỏi máy.",
@@ -251,6 +401,11 @@ pub const UNINSTALLED: Words = [
     "puwdesk를 제거했습니다.",
     "puwdesk をアンインストールしました。",
     "ถอนการติดตั้ง puwdesk แล้ว",
+    "puwdesk se ha desinstalado.",
+    "O puwdesk foi desinstalado.",
+    "puwdesk wurde deinstalliert.",
+    "puwdesk удалён.",
+    "puwdesk a été désinstallé.",
 ];
 /// `{}` is the reason Windows gave.
 pub const UAC_REFUSED: Words = [
@@ -260,4 +415,9 @@ pub const UAC_REFUSED: Words = [
     "관리자 권한 요청이 취소되었습니다(UAC): {}",
     "管理者権限の要求がキャンセルされました (UAC): {}",
     "การขอสิทธิ์ผู้ดูแลระบบ (UAC) ถูกยกเลิก: {}",
+    "Permiso de administrador (UAC) cancelado: {}",
+    "Elevação UAC cancelada: {}",
+    "UAC-Abfrage abgebrochen: {}",
+    "Запрос прав администратора (UAC) отменён: {}",
+    "Demande d'élévation (UAC) annulée : {}",
 ];

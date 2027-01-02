@@ -342,7 +342,10 @@ fn ui_has_readable_distinct_translations_in_every_language() {
     ] {
         for language in Language::ALL {
             assert!(!text(key, language).is_empty());
-            if language != Language::En && !matches!(key, TextKey::Title | TextKey::Error) {
+            if language != Language::En
+                && !matches!(key, TextKey::Title | TextKey::Error)
+                && !matches!((key, language), (TextKey::General, Language::Es))
+            {
                 assert_ne!(text(key, language), text(key, Language::En));
             }
         }
