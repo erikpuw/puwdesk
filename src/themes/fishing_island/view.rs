@@ -1662,11 +1662,19 @@ impl Painter<'_> {
         let line = &game.line;
         let fish = &FISH[line.fish];
         let name = game.language.pick(fish.name);
-        let new = game
-            .language
-            .pick([
-                "Mới", "New", "新", "신규", "新", "ใหม่", "Nuevo", "Novo", "Neu", "Новая", "Nouveau",
-            ]);
+        let new = game.language.pick([
+            "Mới",
+            "New",
+            "新",
+            "신규",
+            "新",
+            "ใหม่",
+            "Nuevo",
+            "Novo",
+            "Neu",
+            "Новая",
+            "Nouveau",
+        ]);
         let [x, y] = if game.is_alone() {
             let [x, y] = over_bucket();
             [x, y - 48.]
@@ -1851,8 +1859,17 @@ impl Painter<'_> {
                 format!(
                     "{} {sum}",
                     tell([
-                        "Tổng", "Total", "总计", "합계", "合計", "รวม", "Total", "Total", "Gesamt",
-                        "Всего", "Total",
+                        "Tổng",
+                        "Total",
+                        "总计",
+                        "합계",
+                        "合計",
+                        "รวม",
+                        "Total",
+                        "Total",
+                        "Gesamt",
+                        "Всего",
+                        "Total",
                     ])
                 ),
             )

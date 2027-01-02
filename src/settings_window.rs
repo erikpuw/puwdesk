@@ -61,7 +61,9 @@ use windows_numerics::Vector2;
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::{
-        Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
+        Dwm::{
+            DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
+        },
         Gdi::*,
     },
     System::{LibraryLoader::GetModuleHandleW, SystemInformation::GetTickCount},
