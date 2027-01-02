@@ -67,35 +67,37 @@ Gut zu wissen:
 
 Vögel, Schmetterlinge und Bienen kommen am Tag, Glühwürmchen und Sternschnuppen in der Nacht. Das Wetter wechselt zwischen klar, windig, regnerisch und stürmisch. Alles läuft offline auf deinem PC.
 
-Beim Schütteln des Baums fällt manchmal einer von 100 Gegenständen herab, darunter auch ein paar freche Scherzartikel. Bei zu viel Bewegung schalte „Bewegung reduzieren“ ein.
+Beim Schütteln des Baums fällt manchmal einer von 100 Gegenständen herab, darunter auch ein paar freche Scherzartikel. Bei zu viel Bewegung schalte „Bewegung reduzieren“ neben Schwebender Garten unter Design ein.
 
-Über die Listen Zeit und Wetter kannst du eine Tageszeit oder Wetterart festhalten.
+Über die Listen Zeit und Wetter neben Schwebender Garten unter Design kannst du eine Tageszeit oder Wetterart festhalten.
 
-Musik und Geräusche sind anfangs aus. Sie reagieren auf Wetter und Klicks und stoppen, solange eine Vollbild-App den Desktop verdeckt.
+Musik und Geräusche sind anfangs aus. Sie folgen dem Wetter und deinen Klicks: Wind, Regen, Donner, Vögel am Tag und Grillen in der Nacht. Sie stoppen, solange eine Vollbild-App oder ein Spiel den Desktop verdeckt.
 
 ## Ba Na Hills – Goldene Brücke
 
-Zwei steinerne Hände tragen die Brücke über dem Wald. Wolken ziehen durchs Tal und Bäume wiegen sich im Wind. Die Szene folgt deiner Uhr von Sonnenaufgang bis zur Sternennacht mit beleuchteter Brücke.
+Zwei steinerne Hände tragen die Brücke über dem Wald. Wolken ziehen durchs Tal und Bäume wiegen sich im Wind. Die Szene folgt deiner Uhr: Sonnenaufgang, Mittag, Sonnenuntergang und Sternennacht mit Lichtern im Tal und Lampen entlang der Brücke.
 
-Das Wetter wechselt zwischen klar, nebelig, regnerisch und stürmisch. Nebel verdeckt ferne Berge und lässt die Brücke frei.
+Das Wetter wechselt zwischen klar, nebelig, regnerisch und stürmisch. Nebel verdeckt ferne Berge und lässt die Brücke frei. Stürme bringen Blitze.
 
-Wenn du die Maus bewegst, verschieben sich die fernen Berge leicht. Mit „Die Ansicht folgt der Maus“ lässt sich das abschalten.
+Wenn du die Maus bewegst, verschieben sich die fernen Berge leicht. Mit „Die Ansicht folgt der Maus“ neben dem Design lässt sich das abschalten.
 
-Es gibt eigene Listen für Zeit, Wetter, Musik, Geräusche und Bewegung reduzieren.
+Es gibt eigene Listen für Zeit und Wetter sowie Musik, Geräusche und Bewegung reduzieren. Musik und Geräusche sind zunächst aus.
 
 ## Angelinsel
 
-Tagsüber kümmert sich der alte Mann allein um die Insel, solange „Der alte Mann arbeitet allein“ an ist. Er sät und erntet, schüttelt Obstbäume, gießt, füttert die Tiere und pflegt den Teich. Dazwischen angelt er, spaziert oder ruht sich drinnen aus. Ein Klick auf Steg, Beet, Baum oder Teich zieht ihn zuerst dorthin. Ist die Option aus, bleibt er im Haus und du klickst direkt.
+Tagsüber kümmert sich der alte Mann allein um die Insel, solange „Der alte Mann arbeitet allein“ unter Design an ist. Er sät und erntet die Beete, schüttelt reifes Obst von den Bäumen, gießt bei Trockenheit, füttert die Tiere und pflegt den Teich. Dazwischen angelt er kurz, spaziert über den Hof oder ruht sich drinnen aus. Ein Klick auf Steg, Beet, Baum oder Teich zieht ihn zuerst dorthin. Ist die Option aus, bleibt er im Haus und du klickst direkt. Die zwei Stände am Strand öffnen Fischübersicht und Ernteübersicht, und puwdesk merkt sich jeden Fang und jede Ernte.
 
-Es gibt fünf Obstbäume: Mango, Orange, Rosenapfel, Pomelo und Sternapfel. Hinter dem Haus stehen Bambus, Hühner und Enten im Teich. Bei Dunkelheit oder Regen gehen sie in ihre Ställe. Jeden Morgen gibt es Eier.
+Es gibt fünf Obstbäume: Mango, Orange, Rosenapfel, Pomelo und Sternapfel. Hinter dem Haus stehen Bambus, Hühner auf dem Rasen und Enten im Teich. Der Hühnerstall steht neben dem Haus, das Entenhaus am Teich. Bei Dunkelheit oder Regen gehen sie hinein und morgens oder bei Trockenheit wieder heraus. Jeden Morgen gibt es in beiden Ställen Eier zum Einsammeln.
 
-Ein Hund und eine Katze streifen über den Hof. Sie bekommen zweimal täglich Futter. Bei Regen oder Dunkelheit warten sie auf der Veranda. Krabben krabbeln aus dem Meer an Land und zurück.
+Ein Hund und eine Katze streifen über den Hof. Klicke auf Hühner, Hund, Katze oder ihre Näpfe, um sie zweimal täglich zu füttern. Wenn sie gerade gegessen haben, nehmen sie nichts mehr. Bei Regen oder Dunkelheit laufen sie auf die Veranda. Krabben krabbeln aus dem Meer über den Sand und zurück. Hühner, Hund und Katze treten zur Seite, wenn der alte Mann vorbeigeht.
 
-Die Insel folgt deiner Uhr. Schatten wandern mit Sonne und Mond. Abends steigt Rauch aus dem Schornstein, nachts schläft er und bei Sturm bleibt er drinnen. Du kannst die Insel dann selbst pflegen oder angeln.
+Die Insel folgt deiner Uhr. Schatten drehen sich und werden länger mit der Sonne, nachts wirft der Mond sie. Abends steigt Rauch aus dem Schornstein, während er kocht. Nachts schläft er, bei Sturm bleibt er drinnen. Während er ruht, kannst du die Insel selbst pflegen oder die Angel auswerfen und beim Biss erneut klicken. Bei leichtem Regen arbeitet er weiter.
 
-Über Zeit und Wetter lässt sich die Stimmung fixieren. Pflanzen wachsen weiter nach Echtzeit.
+Über Zeit und Wetter neben Angelinsel lässt sich eine Tageszeit oder Wetterart festhalten. Pflanzen wachsen weiter nach Echtzeit.
 
-Die Angelinsel hat eigene Musik und Geräusche und läuft sparsam mit 30 Bildern pro Sekunde.
+Die Angelinsel hat eigene Musik und Geräusche, ebenfalls standardmäßig aus: Wellen, Wetter, Schritte, Tür, Auswerfen, Fisch und Ernte.
+
+Sie läuft mit 30 Bildern pro Sekunde, um leicht zu bleiben. Ihre eigene Option „Bewegung reduzieren“ liegt direkt daneben unter Design.
 
 ## Wie die Designs gezeichnet werden
 

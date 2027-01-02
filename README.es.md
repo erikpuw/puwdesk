@@ -85,19 +85,19 @@ Tiene sus propias listas de Hora y Clima, Música, Sonidos y Reducir movimiento.
 
 ## Isla de pesca
 
-De día, con "El anciano trabaja solo" activado, él cuida la isla por su cuenta. Cosecha y siembra los huertos, sacude los árboles con fruta madura, riega cuando está seco, alimenta a los animales y atiende el estanque. Entre tareas pesca un rato, pasea o descansa en casa. Haz clic en el muelle, un huerto, un árbol o el estanque y lo hará primero. Si lo desactivas, se queda en casa y puedes hacerlo tú directamente. Los dos puestos en la playa abren el tablero de peces y el de cosecha.
+De día, con "El anciano trabaja solo" activado en Tema, él cuida la isla por su cuenta. Cosecha y siembra los huertos, sacude los árboles con fruta madura, riega cuando está seco, alimenta a los animales y atiende el estanque. Entre tareas pesca a ratos, pasea por el patio o descansa dentro en lugar de quedarse siempre en el muelle. Haz clic en el muelle, un huerto, un árbol o el estanque y lo hará primero. Si lo desactivas, vuelve a casa y puedes cuidar los huertos, recoger fruta, alimentar a los animales o pescar tú mismo. Los dos puestos en la playa abren el tablero de peces y el de cosecha, y puwdesk recuerda todo lo que ha pescado y recogido.
 
-Hay cinco tipos de árboles frutales: mango, naranja, manzana de agua, pomelo y caimito. Detrás de la casa hay bambú, gallinas en el jardín y patos en el estanque. Al oscurecer o llover vuelven a sus casetas. Cada mañana hay huevos para recoger.
+Hay cinco tipos de árboles frutales: mango, naranja, manzana de agua, pomelo y caimito. Detrás de la casa hay bambú, gallinas en el césped y patos nadando en el estanque. El gallinero está junto a la casa y la caseta de los patos junto al estanque. Vuelven dentro al oscurecer o llover y salen de nuevo por la mañana o cuando deja de llover. Cada mañana hay huevos en ambas casetas. Haz clic en una caseta para recogerlos o deja que lo haga el anciano.
 
-Un perro y un gato pasean por el patio. Haz clic en las gallinas, el perro, el gato o sus platos para darles de comer dos veces al día. Si oscurece o llueve, se refugian en el porche. Los cangrejos salen del mar por la arena y regresan.
+Un perro y un gato pasean por el patio. Haz clic en las gallinas, el perro, el gato o sus platos para darles de comer. Tienen dos comidas al día, por la mañana y por la tarde. Si acaban de comer, no quieren más. Cuando oscurece o empieza a llover, corren al porche hasta que aclara y deja de llover. Los cangrejos salen del mar, cruzan la arena y vuelven. Las gallinas, el perro y el gato se apartan cuando pasa el anciano.
 
-La isla sigue tu reloj. Las sombras giran con el sol y la luna las proyecta de noche. Al anochecer cocina y sale humo de la chimenea. De noche duerme y en las tormentas se resguarda dentro. Mientras descansa, puedes hacer clic para cuidar los huertos, recoger fruta, alimentar animales o pescar tú mismo.
+La isla sigue tu reloj. Las sombras giran y se alargan con el sol y la luna las proyecta de noche. Al anochecer vuelve a casa y sale humo de la chimenea mientras cocina. De noche duerme y en las tormentas se resguarda dentro. Mientras descansa, puedes hacer clic para cuidar los huertos, recoger fruta, alimentar a los animales o lanzar la caña y volver a hacer clic cuando pique un pez. Con lluvia ligera sigue trabajando.
 
-Las listas Hora y Clima fijan el momento o el tiempo. Las plantas siguen creciendo con el reloj real.
+Las listas Hora y Clima junto a Isla de pesca fijan una hora del día o un tipo de clima. Las plantas siguen creciendo con el reloj real.
 
-Isla de pesca tiene su propia Música y Sonidos, apagados por defecto: olas, clima, pasos, puerta, pesca y cosecha.
+Isla de pesca tiene su propia Música y Sonidos, también apagados hasta que los actives. Oyes las olas y el clima, sus pasos, la puerta, el lanzamiento, los peces y la cosecha.
 
-Funciona a 30 fotogramas por segundo para ser ligero. Tiene su propia opción Reducir movimiento.
+Funciona a 30 fotogramas por segundo para ser ligero. Tiene su propia opción Reducir movimiento junto a ella en Tema.
 
 ## Cómo se dibujan los temas
 

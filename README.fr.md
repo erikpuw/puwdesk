@@ -67,35 +67,37 @@ Dans Vidéo ou Images, ajoutez un fichier ou un dossier puis cliquez sur un aper
 
 Oiseaux, papillons et abeilles passent le jour, lucioles et étoiles filantes la nuit. Le temps passe de dégagé à venteux, pluvieux et orageux. Tout fonctionne hors ligne sur votre PC.
 
-Secouer l'arbre peut faire tomber l'un des 100 objets à déplacer ou lancer, dont quelques blagues pour adultes. Si cela bouge trop, activez « Réduire les animations ».
+Secouer l'arbre peut faire tomber l'un des 100 objets à déplacer ou lancer, dont quelques blagues pour adultes. Si cela bouge trop, activez « Réduire les animations » à côté de Jardin flottant dans Thème.
 
-Les listes Heure et Météo permettent de fixer une ambiance.
+Les listes Heure et Météo à côté de Jardin flottant permettent de fixer un moment ou une météo.
 
-Musique et Sons sont coupés par défaut. Ils suivent la météo et vos clics et s'arrêtent quand une application plein écran couvre le bureau.
+Musique et Sons sont coupés par défaut. Ils suivent la météo et vos clics : vent, pluie, tonnerre, oiseaux le jour et grillons la nuit. Ils s'arrêtent quand une application plein écran ou un jeu couvre le bureau.
 
 ## Ba Na Hills – Pont d'Or
 
-Deux mains de pierre soutiennent le pont au-dessus de la forêt. Les nuages dérivent dans la vallée et les arbres bougent dans le vent. La scène suit votre horloge jusqu'à la nuit étoilée avec le pont illuminé.
+Deux mains de pierre soutiennent le pont au-dessus de la forêt. Les nuages dérivent dans la vallée et les arbres bougent dans le vent. La scène suit votre horloge : lever du soleil, midi, coucher du soleil et nuit étoilée avec les lumières de la vallée et du pont.
 
-La météo alterne entre dégagé, brouillard, pluie et orage. Le brouillard cache les montagnes lointaines tout en laissant le pont visible.
+La météo alterne entre dégagé, brouillard, pluie et orage. Le brouillard cache les montagnes lointaines tout en laissant le pont visible. Les orages apportent des éclairs.
 
-En bougeant la souris, l'horizon se décale légèrement. Désactivez « La vue suit la souris » pour arrêter cet effet.
+En bougeant la souris, l'horizon se décale légèrement. Désactivez « La vue suit la souris » à côté du thème pour arrêter cet effet.
 
-Il possède ses propres listes Heure, Météo, Musique, Sons et Réduire les animations.
+Il possède ses propres listes Heure et Météo, Musique, Sons et Réduire les animations. Musique et Sons sont coupés au départ.
 
 ## Île de pêche
 
-Le jour, quand « Le vieil homme travaille seul » est activé, il s'occupe de l'île tout seul : potager, arbres fruitiers, arrosage, animaux et bassin. Entre deux tâches il pêche, se promène ou se repose chez lui. Un clic sur le ponton, un carré, un arbre ou le bassin le dirige d'abord là-bas. Si vous désactivez l'option, il reste à l'intérieur et vous agissez directement.
+Le jour, quand « Le vieil homme travaille seul » est activé dans Thème, il s'occupe de l'île tout seul : potager, arbres fruitiers mûrs, arrosage, animaux et bassin. Entre deux tâches il pêche brièvement, se promène ou se repose chez lui. Un clic sur le ponton, un carré, un arbre ou le bassin le dirige d'abord là-bas. Si vous désactivez l'option, il reste à l'intérieur et vous agissez directement. Les deux stands sur la plage ouvrent le tableau des poissons et celui des récoltes, et puwdesk retient tout ce qu'il a attrapé et récolté.
 
-Cinq arbres fruitiers poussent ici : manguier, oranger, pommier-rose, pomelo et pommier de lait. Derrière la maison se trouvent le bambou, les poules et les canards dans le bassin. Ils rentrent le soir et sous la pluie. Des œufs apparaissent chaque matin.
+Cinq arbres fruitiers poussent ici : manguier, oranger, pommier-rose, pomelo et pommier de lait. Derrière la maison se trouvent le bambou, les poules sur la pelouse et les canards dans le bassin. Le poulailler est près de la maison et l'abri des canards près du bassin. Ils rentrent à la nuit tombée ou sous la pluie et ressortent le matin ou quand il fait sec. Des œufs apparaissent chaque matin dans les deux abris.
 
-Un chien et un chat vivent dans la cour et mangent deux fois par jour. Ils s'abritent sous la véranda la nuit ou sous la pluie. Des crabes sortent de la mer puis y retournent.
+Un chien et un chat vivent dans la cour. Cliquez sur les poules, le chien, le chat ou leurs gamelles pour les nourrir deux fois par jour. S'ils viennent de manger, ils refusent. Ils s'abritent sous la véranda la nuit ou sous la pluie. Des crabes sortent de la mer sur le sable puis y retournent. Les poules, le chien et le chat s'écartent quand le vieil homme passe.
 
-L'île suit votre horloge. Les ombres tournent avec le soleil et la lune. Le soir de la fumée sort de la cheminée, la nuit il dort et par orage il reste dedans. Pendant son repos vous pouvez tout faire vous-même et pêcher.
+L'île suit votre horloge. Les ombres tournent et s'allongent avec le soleil, et la lune les projette la nuit. Le soir de la fumée sort de la cheminée pendant qu'il cuisine. La nuit il dort et par orage il reste dedans. Pendant son repos vous pouvez tout faire vous-même, lancer la ligne et cliquer à nouveau quand ça mord. Il travaille même sous une pluie légère.
 
-Heure et Météo fixent l'ambiance. Les plantes continuent de pousser en temps réel.
+Heure et Météo à côté d'Île de pêche fixent l'ambiance. Les plantes continuent de pousser en temps réel.
 
-Le thème a sa propre musique et ses sons, et tourne à 30 images par seconde pour rester léger.
+Le thème a sa propre musique et ses sons, coupés par défaut : vagues, météo, pas, porte, lancer, poisson et récolte.
+
+Il tourne à 30 images par seconde pour rester léger. Son option Réduire les animations est juste à côté dans Thème.
 
 ## Comment les thèmes sont dessinés
 

@@ -85,19 +85,19 @@ Tem suas próprias listas de Hora e Clima, Música, Sons e Reduzir movimento. M�
 
 ## Ilha de Pesca
 
-De dia, com "O senhor trabalha sozinho" ligado, ele cuida da ilha. Colhe e semeia os canteiros, sacode as árvores frutíferas, rega quando está seco, alimenta os animais e cuida do lago. Entre as tarefas, pesca um pouco, caminha ou descansa em casa. Clique no píer, em um canteiro, em uma árvore ou no lago e ele faz isso primeiro. Se você desligar, ele fica em casa e você faz tudo diretamente. As duas barracas na praia abrem o quadro de peixes e o quadro da colheita.
+De dia, com "O senhor trabalha sozinho" ligado em Tema, ele cuida da ilha por conta própria. Colhe e semeia os canteiros, sacode as árvores com fruta madura, rega quando está seco, alimenta os animais e cuida do lago. Entre as tarefas, pesca por períodos curtos, caminha pelo quintal ou descansa dentro de casa em vez de ficar o tempo todo no píer. Clique no píer, em um canteiro, em uma árvore ou no lago e ele faz isso primeiro. Se você desligar, ele fica em casa e você cuida dos canteiros, colhe frutas, alimenta os animais ou pesca diretamente. As duas barracas na praia abrem o quadro de peixes e o quadro da colheita, e o puwdesk lembra tudo o que ele pegou e colheu.
 
-Há cinco tipos de árvores frutíferas: manga, laranja, jambo, pomelo e caimito. Atrás da casa há bambu, galinhas no jardim e patos no lago. Ao escurecer ou chover, entram nos abrigos. Toda manhã há ovos para recolher.
+Há cinco tipos de árvores frutíferas: manga, laranja, jambo, pomelo e caimito. Atrás da casa há bambu, galinhas ciscando no gramado e patos nadando no lago. O galinheiro fica ao lado da casa e o abrigo dos patos perto do lago. Eles entram quando escurece ou chove e saem de manhã ou quando seca. Toda manhã há ovos nos dois abrigos. Clique em um abrigo para recolher ou deixe o senhor fazer isso.
 
-Um cão e um gato andam pelo quintal. Clique nas galinhas, no cão, no gato ou nas tigelas para alimentá-los duas vezes por dia. Se escurecer ou chover, correm para a varanda. Caranguejos saem do mar, atravessam a areia e voltam.
+Um cão e um gato andam pelo quintal. Clique nas galinhas, no cão, no gato ou nas tigelas para alimentá-los. Eles fazem duas refeições por dia, de manhã e à tarde. Se acabaram de comer, não aceitam mais. Quando escurece ou começa a chover, correm para a varanda até clarear e parar de chover. Caranguejos saem do mar, atravessam a areia e voltam. As galinhas, o cão e o gato dão passagem quando o senhor passa.
 
-A ilha segue seu relógio. As sombras giram com o sol e a lua as projeta à noite. À noite ele cozinha e sai fumaça da chaminé. De madrugada dorme e em tempestades fica dentro de casa. Enquanto ele descansa, você pode cuidar da ilha ou pescar sozinho.
+A ilha segue seu relógio. As sombras giram e se alongam com o sol e a lua as projeta à noite. Ao entardecer ele volta para casa e sai fumaça da chaminé enquanto cozinha. À noite dorme e em tempestades fica dentro de casa. Enquanto descansa, clique pela ilha para cuidar dos canteiros, colher frutas, alimentar os animais ou lançar a linha e clicar de novo quando o peixe morder. Ele trabalha mesmo sob chuva leve.
 
-As listas Hora e Clima mantêm um horário ou tempo fixo. As plantas continuam crescendo pelo relógio real.
+As listas Hora e Clima ao lado de Ilha de Pesca mantêm uma hora do dia ou um tipo de clima. As plantas continuam crescendo pelo relógio real.
 
-A Ilha de Pesca tem Música e Sons próprios, desligados até você ativar: ondas, clima, passos, porta, pesca e colheita.
+A Ilha de Pesca tem Música e Sons próprios, também desligados até você ativar. Você ouve as ondas e o clima, os passos, a porta, o arremesso, os peixes e a colheita.
 
-Roda a 30 quadros por segundo para ficar leve. Tem sua própria opção Reduzir movimento.
+Roda a 30 quadros por segundo para ficar leve. Tem sua própria opção Reduzir movimento ao lado dela em Tema.
 
 ## Como os temas são desenhados
 
