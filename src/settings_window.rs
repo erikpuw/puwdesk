@@ -61,16 +61,17 @@ use windows_numerics::Vector2;
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::{
-        Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
+        Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
         Gdi::*,
     },
-    System::LibraryLoader::GetModuleHandleW,
+    System::{LibraryLoader::GetModuleHandleW, SystemInformation::GetTickCount},
     UI::{
         Controls::{Dialogs::*, *},
         HiDpi::*,
         Input::KeyboardAndMouse::{
             EnableWindow, GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus,
-            VK_DELETE, VK_LBUTTON, VK_SPACE,
+            VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F4, VK_HOME, VK_LBUTTON, VK_RETURN, VK_SPACE,
+            VK_UP,
         },
         Shell::{DefSubclassProc, SetWindowSubclass, ShellExecuteW},
         WindowsAndMessaging::*,
@@ -2341,8 +2342,303 @@ unsafe fn list_extent(list: HWND) -> Option<(i32, i32, i32)> {
         })
     }
 }
-/// Dropdowns on the theme page leave the wheel to the page, or scrolling would change them.
-unsafe extern "system" fn wheel_to_page(
+struct DropdownState {
+    combo: HWND,
+    owner: HWND,
+    items: Vec<String>,
+    selected: usize,
+    hovered: Option<usize>,
+    scroll: usize,
+    visible: usize,
+    row_h: i32,
+    pad: i32,
+}
+thread_local! {
+    static LAST_DROPDOWN_CLOSE: Cell<(isize, u32)> = const { Cell::new((0, 0)) };
+}
+unsafe fn open_instant_dropdown(combo: HWND) {
+    unsafe {
+        let count = SendMessageW(combo, CB_GETCOUNT, 0, 0);
+        if count <= 0 {
+            return;
+        }
+        let mut items = Vec::with_capacity(count as usize);
+        for i in 0..count {
+            let len = SendMessageW(combo, CB_GETLBTEXTLEN, i as usize, 0);
+            if len < 0 {
+                items.push(String::new());
+                continue;
+            }
+            let mut buf = vec![0u16; len as usize + 1];
+            let got = SendMessageW(combo, CB_GETLBTEXT, i as usize, buf.as_mut_ptr() as isize);
+            if got >= 0 {
+                buf.truncate(got as usize);
+                items.push(String::from_utf16_lossy(&buf));
+            } else {
+                items.push(String::new());
+            }
+        }
+        let selected = (SendMessageW(combo, CB_GETCURSEL, 0, 0).max(0) as usize)
+            .min(items.len().saturating_sub(1));
+        let owner = GetParent(combo);
+        let dpi = GetDpiForWindow(owner).max(96) as i32;
+        let scale = |v: i32| v * dpi / 96;
+        let row_h = scale(28);
+        let pad = scale(4);
+        let mut rc: RECT = std::mem::zeroed();
+        GetWindowRect(combo, &mut rc);
+        let width = rc.right - rc.left;
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = size_of::<MONITORINFO>() as u32;
+        let monitor = MonitorFromWindow(combo, MONITOR_DEFAULTTONEAREST);
+        let work = if GetMonitorInfoW(monitor, &mut info) != 0 {
+            info.rcWork
+        } else {
+            RECT {
+                left: 0,
+                top: 0,
+                right: rc.right + width,
+                bottom: rc.bottom + row_h * 11 + pad * 2,
+            }
+        };
+        let max_rows = ((work.bottom - work.top - pad * 2) / row_h).max(1) as usize;
+        let visible = items.len().min(11).min(max_rows);
+        let height = visible as i32 * row_h + pad * 2;
+        let gap = scale(2);
+        let y = if rc.bottom + gap + height <= work.bottom {
+            rc.bottom + gap
+        } else {
+            (rc.top - height - gap).max(work.top)
+        };
+        let max_scroll = items.len().saturating_sub(visible);
+        let scroll = selected.saturating_sub(visible / 2).min(max_scroll);
+        let state = Box::new(DropdownState {
+            combo,
+            owner,
+            items,
+            selected,
+            hovered: Some(selected),
+            scroll,
+            visible,
+            row_h,
+            pad,
+        });
+        let popup = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            wide("PuwDesk.Dropdown").as_ptr(),
+            wide("").as_ptr(),
+            WS_POPUP,
+            rc.left,
+            y,
+            width,
+            height,
+            owner,
+            null_mut(),
+            GetModuleHandleW(null()),
+            Box::into_raw(state).cast(),
+        );
+        if popup.is_null() {
+            return;
+        }
+        let disable: u32 = 1;
+        DwmSetWindowAttribute(
+            popup,
+            DWMWA_TRANSITIONS_FORCEDISABLED as u32,
+            (&raw const disable).cast(),
+            size_of::<u32>() as u32,
+        );
+        ShowWindow(popup, SW_SHOW);
+        UpdateWindow(popup);
+    }
+}
+unsafe fn commit_dropdown(hwnd: HWND, state: &DropdownState, index: usize) {
+    unsafe {
+        if index < state.items.len() {
+            SendMessageW(state.combo, CB_SETCURSEL, index, 0);
+            let id = GetDlgCtrlID(state.combo) as usize;
+            SendMessageW(
+                state.owner,
+                WM_COMMAND,
+                ((CBN_SELCHANGE as usize) << 16) | id,
+                state.combo as isize,
+            );
+        }
+        DestroyWindow(hwnd);
+        SetFocus(state.combo);
+    }
+}
+unsafe extern "system" fn dropdown_popup_proc(
+    hwnd: HWND,
+    msg: u32,
+    w: WPARAM,
+    l: LPARAM,
+) -> LRESULT {
+    unsafe {
+        if msg == WM_NCCREATE {
+            let cs = &*(l as *const CREATESTRUCTW);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, cs.lpCreateParams as isize);
+            return 1;
+        }
+        let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut DropdownState;
+        if msg == WM_NCDESTROY {
+            if !ptr.is_null() {
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+                drop(Box::from_raw(ptr));
+            }
+            return DefWindowProcW(hwnd, msg, w, l);
+        }
+        if ptr.is_null() {
+            return DefWindowProcW(hwnd, msg, w, l);
+        }
+        let state = &mut *ptr;
+        match msg {
+            WM_ERASEBKGND => 1,
+            WM_PAINT => {
+                let mut paint: PAINTSTRUCT = std::mem::zeroed();
+                let dc = BeginPaint(hwnd, &mut paint);
+                let mut rect: RECT = std::mem::zeroed();
+                GetClientRect(hwnd, &mut rect);
+                let data = GetWindowLongPtrW(state.owner, GWLP_USERDATA) as *const UiState;
+                let mut drew_d2d = false;
+                if !data.is_null() {
+                    let d2d_ref = (*data).d2d.borrow();
+                    if let Some(d2d) = d2d_ref.as_ref()
+                        && d2d.bind(dc, rect)
+                    {
+                        let scale = (*data).dpi.get() as f32 / 96.0;
+                        let full = D2D_RECT_F {
+                            left: 0.0,
+                            top: 0.0,
+                            right: rect.right as f32,
+                            bottom: rect.bottom as f32,
+                        };
+                        d2d.fill_rect(full, SURFACE);
+                        let end = (state.scroll + state.visible).min(state.items.len());
+                        for (row, idx) in (state.scroll..end).enumerate() {
+                            let top = (state.pad + row as i32 * state.row_h) as f32;
+                            let row_r = D2D_RECT_F {
+                                left: 4.0 * scale,
+                                top,
+                                right: full.right - 4.0 * scale,
+                                bottom: top + state.row_h as f32,
+                            };
+                            if idx == state.selected {
+                                d2d.fill_rounded(row_r, 4.0 * scale, NAV_SELECTED);
+                                let bar = D2D_RECT_F {
+                                    left: row_r.left,
+                                    top: row_r.top + 6.0 * scale,
+                                    right: row_r.left + 3.0 * scale,
+                                    bottom: row_r.bottom - 6.0 * scale,
+                                };
+                                d2d.fill_rounded(bar, 1.5 * scale, ACCENT_LIGHT);
+                            } else if state.hovered == Some(idx) {
+                                d2d.fill_rounded(row_r, 4.0 * scale, HOVER);
+                            }
+                            let text_r = D2D_RECT_F {
+                                left: row_r.left + 10.0 * scale,
+                                top: row_r.top,
+                                right: row_r.right - 8.0 * scale,
+                                bottom: row_r.bottom,
+                            };
+                            d2d.draw_text(
+                                &wide(&state.items[idx]),
+                                text_r,
+                                &d2d.body,
+                                DWRITE_TEXT_ALIGNMENT_LEADING,
+                                TEXT,
+                            );
+                        }
+                        d2d.stroke_rounded(inset_rect(full, 0.5), 4.0 * scale, 1.0, LINE);
+                        d2d.end();
+                        drew_d2d = true;
+                    }
+                }
+                if !drew_d2d {
+                    fill(dc, &rect, SURFACE);
+                }
+                EndPaint(hwnd, &paint);
+                0
+            }
+            WM_MOUSEMOVE => {
+                let y = (l >> 16) as i16 as i32;
+                let hovered = if y >= state.pad {
+                    let idx = state.scroll + ((y - state.pad) / state.row_h) as usize;
+                    (idx < state.items.len() && idx < state.scroll + state.visible).then_some(idx)
+                } else {
+                    None
+                };
+                if hovered != state.hovered {
+                    state.hovered = hovered;
+                    InvalidateRect(hwnd, null(), 0);
+                }
+                0
+            }
+            WM_LBUTTONDOWN => {
+                let y = (l >> 16) as i16 as i32;
+                if y >= state.pad {
+                    let idx = state.scroll + ((y - state.pad) / state.row_h) as usize;
+                    if idx < state.items.len() && idx < state.scroll + state.visible {
+                        commit_dropdown(hwnd, state, idx);
+                    }
+                }
+                0
+            }
+            WM_MOUSEWHEEL => {
+                let max_scroll = state.items.len().saturating_sub(state.visible);
+                if max_scroll > 0 {
+                    let delta = (w >> 16) as i16 as i32;
+                    let step = if delta > 0 { -2 } else { 2 };
+                    let next = (state.scroll as i32 + step).clamp(0, max_scroll as i32) as usize;
+                    if next != state.scroll {
+                        state.scroll = next;
+                        InvalidateRect(hwnd, null(), 0);
+                    }
+                }
+                0
+            }
+            WM_KEYDOWN => {
+                let cur = state.hovered.unwrap_or(state.selected);
+                let last = state.items.len().saturating_sub(1);
+                let next = match w as u16 {
+                    VK_ESCAPE => {
+                        let combo = state.combo;
+                        DestroyWindow(hwnd);
+                        SetFocus(combo);
+                        return 0;
+                    }
+                    VK_RETURN | VK_SPACE => {
+                        commit_dropdown(hwnd, state, cur);
+                        return 0;
+                    }
+                    VK_UP => cur.saturating_sub(1),
+                    VK_DOWN => (cur + 1).min(last),
+                    VK_HOME => 0,
+                    VK_END => last,
+                    _ => return DefWindowProcW(hwnd, msg, w, l),
+                };
+                state.hovered = Some(next);
+                if next < state.scroll {
+                    state.scroll = next;
+                } else if next >= state.scroll + state.visible {
+                    state.scroll = next + 1 - state.visible;
+                }
+                InvalidateRect(hwnd, null(), 0);
+                0
+            }
+            WM_ACTIVATE => {
+                if (w & 0xffff) as u32 == WA_INACTIVE {
+                    LAST_DROPDOWN_CLOSE.set((state.combo as isize, GetTickCount()));
+                    DestroyWindow(hwnd);
+                }
+                0
+            }
+            _ => DefWindowProcW(hwnd, msg, w, l),
+        }
+    }
+}
+/// All dropdowns open an instant dark popup (no Win32 slide animation). Theme dropdowns also pass
+/// mouse wheel events to the page when closed so scrolling does not change settings by accident.
+unsafe extern "system" fn dropdown_proc(
     hwnd: HWND,
     msg: u32,
     w: WPARAM,
@@ -2351,8 +2647,32 @@ unsafe extern "system" fn wheel_to_page(
     _: usize,
 ) -> LRESULT {
     unsafe {
-        if msg == WM_MOUSEWHEEL && SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0) == 0 {
-            return SendMessageW(GetParent(hwnd), msg, w, l);
+        match msg {
+            WM_MOUSEWHEEL => {
+                let id = GetDlgCtrlID(hwnd);
+                if CARDS.iter().any(|c| c.mood.time == id || c.mood.sky == id) {
+                    return SendMessageW(GetParent(hwnd), msg, w, l);
+                }
+            }
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                let (last_hwnd, tick) = LAST_DROPDOWN_CLOSE.get();
+                if last_hwnd == hwnd as isize && GetTickCount().wrapping_sub(tick) < 200 {
+                    LAST_DROPDOWN_CLOSE.set((0, 0));
+                    return 0;
+                }
+                SetFocus(hwnd);
+                open_instant_dropdown(hwnd);
+                return 0;
+            }
+            WM_KEYDOWN if w == VK_F4 as usize || w == VK_SPACE as usize => {
+                open_instant_dropdown(hwnd);
+                return 0;
+            }
+            WM_SYSKEYDOWN if w == VK_DOWN as usize || w == VK_UP as usize => {
+                open_instant_dropdown(hwnd);
+                return 0;
+            }
+            _ => {}
         }
         DefSubclassProc(hwnd, msg, w, l)
     }
@@ -2678,6 +2998,17 @@ impl SettingsWindow {
             if RegisterClassW(&wc) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
                 return Err("Cannot register settings scroll bar".into());
             }
+            let dropdown = wide("PuwDesk.Dropdown");
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(dropdown_popup_proc),
+                hInstance: instance,
+                lpszClassName: dropdown.as_ptr(),
+                hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+                ..std::mem::zeroed()
+            };
+            if RegisterClassW(&wc) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
+                return Err("Cannot register settings dropdown".into());
+            }
             InitCommonControlsEx(&INITCOMMONCONTROLSEX {
                 dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
                 dwICC: ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES,
@@ -2845,11 +3176,10 @@ impl SettingsWindow {
             SendMessageW(list, LVM_SETBKCOLOR, 0, BACKGROUND as isize);
             let languages = GetDlgItem(hwnd, LANG);
             let dropdowns = CARDS.iter().flat_map(|c| [c.mood.time, c.mood.sky]);
-            for id in dropdowns.clone() {
-                SetWindowSubclass(GetDlgItem(hwnd, id), Some(wheel_to_page), 0, 0);
-            }
             for id in [LANG, FIT].into_iter().chain(dropdowns) {
-                SetWindowTheme(GetDlgItem(hwnd, id), wide("DarkMode_CFD").as_ptr(), null());
+                let control = GetDlgItem(hwnd, id);
+                SetWindowSubclass(control, Some(dropdown_proc), 0, 0);
+                SetWindowTheme(control, wide("DarkMode_CFD").as_ptr(), null());
             }
             for name in Language::ALL.map(Language::name) {
                 SendMessageW(languages, CB_ADDSTRING, 0, wide(name).as_ptr() as isize);
