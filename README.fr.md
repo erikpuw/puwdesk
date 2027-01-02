@@ -53,7 +53,7 @@ Faites un clic droit sur l'icône puwdesk dans la zone de notification pour ouvr
 
 Dans Vidéo ou Images, ajoutez un fichier ou un dossier puis cliquez sur un aperçu. Les trois thèmes sont dans Thème. La langue et le lancement avec Windows sont dans Général.
 
-<p align="center"><img src="docs/images/settings-en.png" width="560" alt="Fenêtre des paramètres puwdesk sur l'onglet Images avec la peinture de Saïgon"></p>
+<p align="center"><img src="docs/images/settings-fr.png" width="560" alt="Fenêtre des paramètres puwdesk sur l'onglet Images avec la peinture de Saïgon"></p>
 
 À savoir :
 

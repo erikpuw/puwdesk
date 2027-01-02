@@ -53,7 +53,7 @@ Rechtsklicke auf das puwdesk-Symbol im Infobereich, um Einstellungen zu öffnen 
 
 Wähle unter Video oder Bilder eine Datei oder „Ordner hinzufügen...“ und klicke auf eine Vorschau. Die drei Designs findest du unter Design (einfach scrollen). Sprache und Autostart liegen unter Allgemein.
 
-<p align="center"><img src="docs/images/settings-en.png" width="560" alt="Das puwdesk-Einstellungsfenster auf dem Tab Bilder mit dem Saigon-Gemälde"></p>
+<p align="center"><img src="docs/images/settings-de.png" width="560" alt="Das puwdesk-Einstellungsfenster auf dem Tab Bilder mit dem Saigon-Gemälde"></p>
 
 Gut zu wissen:
 

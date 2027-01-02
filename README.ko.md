@@ -53,7 +53,7 @@
 
 동영상이나 사진으로 이동해 파일을 추가하거나 "폴더 추가..."를 클릭한 다음, 미리 보기를 클릭하면 배경 화면이 바뀝니다. 하늘 정원, 바나힐, 낚시 섬은 테마에 있으며 아래로 스크롤하면 모두 볼 수 있습니다. 언어와 Windows 시작 시 실행은 일반에 있습니다.
 
-<p align="center"><img src="docs/images/settings-en.png" width="560" alt="사이공 그림이 목록에 있는 puwdesk 설정 창의 사진 탭(영어 화면)"></p>
+<p align="center"><img src="docs/images/settings-ko.png" width="560" alt="사이공 그림이 목록에 있는 puwdesk 설정 창의 사진 탭"></p>
 
 알아 두면 좋은 점:
 

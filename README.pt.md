@@ -53,7 +53,7 @@ Clique com o botão direito no ícone do puwdesk na bandeja do sistema para abri
 
 Vá em Vídeo ou Imagens, adicione um arquivo ou clique em "Adicionar pasta..." e depois clique em uma prévia para trocar o papel de parede. Jardim Flutuante, Ba Na Hills e Ilha de Pesca ficam em Tema. Role para baixo para ver todos. Idioma e Iniciar com o Windows ficam em Geral.
 
-<p align="center"><img src="docs/images/settings-en.png" width="560" alt="Janela de configurações do puwdesk na aba de imagens, com a pintura de Saigon na lista"></p>
+<p align="center"><img src="docs/images/settings-pt.png" width="560" alt="Janela de configurações do puwdesk na aba de imagens, com a pintura de Saigon na lista"></p>
 
 Bom saber:
 

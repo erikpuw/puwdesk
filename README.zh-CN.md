@@ -53,7 +53,7 @@
 
 进入“视频”或“图片”，添加文件或点击“添加文件夹...”，然后点击预览图即可更换壁纸。“空中花园”“巴拿山 – 金桥”和“垂钓小岛”在“主题”中，向下滚动可以看到全部。“语言”和“随 Windows 启动”在“常规”中。
 
-<p align="center"><img src="docs/images/settings-en.png" width="560" alt="puwdesk 设置窗口（英文界面）的图片页，列表中有西贡的画"></p>
+<p align="center"><img src="docs/images/settings-zh-CN.png" width="560" alt="puwdesk 设置窗口的图片页，列表中有西贡的画"></p>
 
 使用须知：
 

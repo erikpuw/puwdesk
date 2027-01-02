@@ -53,7 +53,7 @@ Haz clic derecho en el icono de puwdesk en la bandeja del sistema para abrir los
 
 Ve a Vídeo o Imágenes, añade un archivo o pulsa "Añadir carpeta..." y haz clic en una vista previa para cambiar el fondo. Jardín flotante, Ba Na Hills e Isla de pesca están en Tema. Desplázate para verlos todos. Idioma e Iniciar con Windows están en General.
 
-<p align="center"><img src="docs/images/settings-en.png" width="560" alt="Ventana de ajustes de puwdesk en la pestaña de imágenes, con la pintura de Saigón en la lista"></p>
+<p align="center"><img src="docs/images/settings-es.png" width="560" alt="Ventana de ajustes de puwdesk en la pestaña de imágenes, con la pintura de Saigón en la lista"></p>
 
 Conviene saber:
 
