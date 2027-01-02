@@ -115,6 +115,8 @@ struct ThemeCard {
     interact: TextKey,
     /// Whether its old man looks for work by himself.
     auto_work: Option<i32>,
+    /// Engine label shown below the theme name, when applicable.
+    engine: Option<&'static str>,
     mood: MoodControls,
 }
 /// Dropdowns with their labels, and the two sound checkboxes.
@@ -151,6 +153,7 @@ const CARDS: [ThemeCard; ThemeId::ALL.len()] = [
         reduced: 104,
         interact: TextKey::Interaction,
         auto_work: None,
+        engine: None,
         mood: GARDEN,
     },
     ThemeCard {
@@ -160,6 +163,7 @@ const CARDS: [ThemeCard; ThemeId::ALL.len()] = [
         reduced: 144,
         interact: TextKey::BridgeInteraction,
         auto_work: None,
+        engine: None,
         mood: BRIDGE,
     },
     ThemeCard {
@@ -169,6 +173,7 @@ const CARDS: [ThemeCard; ThemeId::ALL.len()] = [
         reduced: 127,
         interact: TextKey::IslandInteraction,
         auto_work: Some(AUTO_WORK),
+        engine: Some("puw3D-engine"),
         mood: ISLAND,
     },
 ];
@@ -253,16 +258,19 @@ fn theme_page_height() -> i32 {
 /// How far one notch of the mouse wheel scrolls it.
 const WHEEL_STEP: i32 = 60;
 const HEADING_RECT: (i32, i32, i32, i32) = (NAV_WIDTH + 20, 14, 160, 26);
-const TILE_CAPTIONED: (i32, i32) = (
-    THEME_TILE.0 + 2 * TILE_BORDER,
-    THEME_TILE.1 + 2 * TILE_BORDER + CAPTION,
-);
+const fn tile_size(card: &ThemeCard) -> (i32, i32) {
+    let extra = if card.engine.is_some() { SUBTITLE } else { 0 };
+    (
+        THEME_TILE.0 + 2 * TILE_BORDER,
+        THEME_TILE.1 + 2 * TILE_BORDER + CAPTION + extra,
+    )
+}
 /// Everything on the theme page that scrolls, with its place before scrolling.
 fn theme_controls() -> impl Iterator<Item = (i32, i32, i32, i32, i32)> {
     let cards = CARDS.iter().enumerate().flat_map(|(index, card)| {
         let (x, y, w, h) = card_rect(index);
         // The options sit right of the picture, which is centered on their height.
-        let (tile_w, tile_h) = TILE_CAPTIONED;
+        let (tile_w, tile_h) = tile_size(card);
         let (left, list) = (x + 10 + tile_w + 16, x + w - 152);
         let (label, wide) = (list - left - 8, x + w - 12 - left);
         let m = &card.mood;
@@ -286,6 +294,7 @@ fn theme_controls() -> impl Iterator<Item = (i32, i32, i32, i32, i32)> {
 const WIN_TILE: (i32, i32) = (160, 90);
 const TILE_BORDER: i32 = 3;
 const CAPTION: i32 = 24;
+const SUBTITLE: i32 = 16;
 /// How many tiles fit side by side, and how many rows are visible at once.
 const COLUMNS: usize = 3;
 const ROWS: usize = 3;
@@ -1380,6 +1389,7 @@ impl UiState {
                     THEME_TILE,
                     self.theme_previews[index].as_deref(),
                     theme_name(theme, language),
+                    CARDS[index].engine,
                     in_use,
                     info.uItemState & CDIS_HOT != 0,
                     shows_focus(info.hdr.hwndFrom),
@@ -1721,6 +1731,7 @@ impl UiState {
                 FILE_TILE,
                 Some(&path),
                 &title(&path),
+                None,
                 in_use,
                 info.uItemState & CDIS_HOT != 0 || states & LVIS_SELECTED != 0,
                 states & LVIS_FOCUSED != 0 && shows_focus(list),
@@ -1736,6 +1747,7 @@ impl UiState {
         size: (i32, i32),
         preview: Option<&Path>,
         name: &str,
+        subtitle: Option<&str>,
         in_use: bool,
         highlighted: bool,
         focused: bool,
@@ -1743,6 +1755,7 @@ impl UiState {
         unsafe {
             let (w, h) = self.scaled(size);
             let border = self.scale(TILE_BORDER);
+            let extra = if subtitle.is_some() { SUBTITLE } else { 0 };
             let scale = self.dpi.get() as f32 / 96.0;
             let outer = RECT {
                 left: x,
@@ -1754,7 +1767,7 @@ impl UiState {
                 left: x,
                 top: y,
                 right: outer.right,
-                bottom: outer.bottom + self.scale(CAPTION - 2),
+                bottom: outer.bottom + self.scale(CAPTION - 2 + extra),
             };
             let picture = RECT {
                 left: x + border,
@@ -1840,11 +1853,12 @@ impl UiState {
                     WHITE,
                 );
             }
+            let caption_bottom = outer_r.bottom + self.scale(CAPTION - 2) as f32;
             let caption = D2D_RECT_F {
                 left: pic_r.left,
                 top: outer_r.bottom,
                 right: pic_r.right,
-                bottom: (total.bottom - total.top) as f32,
+                bottom: caption_bottom,
             };
             d2d.draw_text(
                 &wide(name),
@@ -1853,6 +1867,21 @@ impl UiState {
                 DWRITE_TEXT_ALIGNMENT_LEADING,
                 TEXT,
             );
+            if let Some(sub) = subtitle {
+                let sub_rect = D2D_RECT_F {
+                    left: pic_r.left,
+                    top: caption_bottom - 2.0 * scale,
+                    right: pic_r.right,
+                    bottom: (total.bottom - total.top) as f32,
+                };
+                d2d.draw_text(
+                    &wide(sub),
+                    sub_rect,
+                    &d2d.small,
+                    DWRITE_TEXT_ALIGNMENT_LEADING,
+                    MUTED,
+                );
+            }
             d2d.end();
         }
     }
