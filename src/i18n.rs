@@ -63,6 +63,8 @@ pub enum TextKey {
     Version,
     WindowsWallpaper,
     WindowsWallpaperNote,
+    About,
+    Website,
 }
 
 pub fn text(key: TextKey, language: Language) -> &'static str {
@@ -751,6 +753,32 @@ pub fn text(key: TextKey, language: Language) -> &'static str {
             "Beim Beenden von puwdesk kehrt der Desktop zu diesem Hintergrund zurück.",
             "После закрытия puwdesk рабочий стол вернётся к этим обоям.",
             "Lorsque puwdesk se ferme, le bureau revient à ce fond d'écran.",
+        ],
+        TextKey::About => [
+            "Hình nền động cho Windows, viết bằng Rust.",
+            "Live wallpapers for Windows, written in Rust.",
+            "使用 Rust 编写的 Windows 动态壁纸。",
+            "Rust로 만든 Windows용 라이브 배경 화면.",
+            "Rust 製の Windows 用ライブ壁紙。",
+            "วอลเปเปอร์เคลื่อนไหวสำหรับ Windows เขียนด้วย Rust",
+            "Fondos animados para Windows, escritos en Rust.",
+            "Papéis de parede animados para Windows, em Rust.",
+            "Animierte Hintergründe für Windows, in Rust geschrieben.",
+            "Живые обои для Windows, написанные на Rust.",
+            "Fonds d'écran animés pour Windows, écrits en Rust.",
+        ],
+        TextKey::Website => [
+            "Trang web",
+            "Website",
+            "网站",
+            "웹사이트",
+            "サイト",
+            "เว็บไซต์",
+            "Sitio web",
+            "Site",
+            "Webseite",
+            "Сайт",
+            "Site web",
         ],
     };
     language.pick(words)

@@ -72,7 +72,7 @@ use windows_sys::Win32::{
             EnableWindow, GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus,
             VK_DELETE, VK_LBUTTON, VK_SPACE,
         },
-        Shell::{DefSubclassProc, SetWindowSubclass},
+        Shell::{DefSubclassProc, SetWindowSubclass, ShellExecuteW},
         WindowsAndMessaging::*,
     },
 };
@@ -94,7 +94,25 @@ const ADD_FOLDER: i32 = 118;
 const VERSION: i32 = 119;
 const WIN_WALLPAPER: i32 = 124;
 const VIDEO_SOUND: i32 = 151;
+const ABOUT: i32 = 152;
+const LINK_GITHUB: i32 = 153;
+const LINK_WEBSITE: i32 = 154;
+const GITHUB_URL: &str = "https://github.com/erikpuw/puwdesk";
+const WEBSITE_URL: &str = "https://erikpuw.github.io";
 const THEME_SCROLL: i32 = 141;
+
+unsafe fn open_url(hwnd: HWND, url: &str) {
+    unsafe {
+        ShellExecuteW(
+            hwnd,
+            wide("open").as_ptr(),
+            wide(url).as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        );
+    }
+}
 /// One navigation button per page, in page order.
 const NAV: [(i32, TextKey); 4] = [
     (120, TextKey::Video),
@@ -888,10 +906,13 @@ impl UiState {
                 (VIDEO_SOUND, TextKey::VideoSound),
                 (STARTUP, TextKey::StartWithWindows),
                 (HINT, TextKey::Hint),
+                (ABOUT, TextKey::About),
+                (LINK_WEBSITE, TextKey::Website),
                 (EXIT, TextKey::Exit),
             ]) {
                 SetWindowTextW(GetDlgItem(hwnd, id), wide(text(key, s.language)).as_ptr());
             }
+            SetWindowTextW(GetDlgItem(hwnd, LINK_GITHUB), wide("GitHub").as_ptr());
             let listed = self.list_language.replace(Some(s.language));
             let relist = listed != Some(s.language);
             if relist && listed.is_some() {
@@ -1024,6 +1045,9 @@ impl UiState {
                 (STARTUP, page == GENERAL_PAGE),
                 (HINT, page == GENERAL_PAGE),
                 (WIN_WALLPAPER, page == GENERAL_PAGE),
+                (ABOUT, page == GENERAL_PAGE),
+                (LINK_GITHUB, page == GENERAL_PAGE),
+                (LINK_WEBSITE, page == GENERAL_PAGE),
                 (EXIT, page == GENERAL_PAGE),
                 (VERSION, page == GENERAL_PAGE),
             ] {
@@ -1216,6 +1240,9 @@ impl UiState {
                 (STARTUP, left, 96, width, 44),
                 (HINT, left, 154, width, 40),
                 (WIN_WALLPAPER, left, 212, width, 114),
+                (ABOUT, left + 12, 348, width - 208, 50),
+                (LINK_GITHUB, left + width - 186, 357, 82, 32),
+                (LINK_WEBSITE, left + width - 96, 357, 84, 32),
                 (EXIT, left, bottom, 130, 32),
                 (VERSION, left + 140, bottom + 6, width - 140, 20),
             ];
@@ -1319,6 +1346,26 @@ impl UiState {
                         bottom: self.scale(y) + 1,
                     };
                     fill(dc, &line, LINE);
+                }
+                let d2d_ref = self.d2d.borrow();
+                if let Some(d2d) = d2d_ref.as_ref() {
+                    let card = RECT {
+                        left: self.scale(NAV_WIDTH + 20),
+                        top: self.scale(338),
+                        right: self.scale(CLIENT.0 - 20),
+                        bottom: self.scale(408),
+                    };
+                    if d2d.bind(dc, card) {
+                        let scale = self.dpi.get() as f32 / 96.0;
+                        let edge = D2D_RECT_F {
+                            left: 0.0,
+                            top: 0.0,
+                            right: (card.right - card.left) as f32,
+                            bottom: (card.bottom - card.top) as f32,
+                        };
+                        d2d.stroke_rounded(inset_rect(edge, 0.5 * scale), 8.0 * scale, scale, LINE);
+                        d2d.end();
+                    }
                 }
             } else if self.page.get() == THEME_PAGE {
                 let d2d_ref = self.d2d.borrow();
@@ -1580,6 +1627,35 @@ impl UiState {
                 DWRITE_TEXT_ALIGNMENT_LEADING,
                 MUTED,
             ),
+            ABOUT => {
+                let scale = self.dpi.get() as f32 / 96.0;
+                let title = D2D_RECT_F {
+                    left: 0.0,
+                    top: 0.0,
+                    right: r.right,
+                    bottom: 20.0 * scale,
+                };
+                let desc = D2D_RECT_F {
+                    left: 0.0,
+                    top: 22.0 * scale,
+                    right: r.right,
+                    bottom: r.bottom,
+                };
+                d2d.draw_text(
+                    &wide("puwdesk"),
+                    title,
+                    &d2d.body,
+                    DWRITE_TEXT_ALIGNMENT_LEADING,
+                    TEXT,
+                );
+                d2d.draw_text(
+                    &words,
+                    desc,
+                    &d2d.small_wrap,
+                    DWRITE_TEXT_ALIGNMENT_LEADING,
+                    MUTED,
+                );
+            }
             EMPTY => d2d.draw_text(&words, r, &d2d.body, DWRITE_TEXT_ALIGNMENT_CENTER, MUTED),
             VERSION => d2d.draw_text(&words, r, &d2d.small, DWRITE_TEXT_ALIGNMENT_TRAILING, MUTED),
             _ => {}
@@ -2476,6 +2552,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                 unsafe {
                     PostQuitMessage(0);
                 }
+            } else if id == LINK_GITHUB {
+                unsafe {
+                    open_url(hwnd, GITHUB_URL);
+                }
+            } else if id == LINK_WEBSITE {
+                unsafe {
+                    open_url(hwnd, WEBSITE_URL);
+                }
             } else if id == IDOK {
                 unsafe {
                     if GetFocus() == GetDlgItem(hwnd, FILES) {
@@ -2722,6 +2806,9 @@ impl SettingsWindow {
                 (STARTUP, "BUTTON", check),
                 (HINT, "STATIC", SS_OWNERDRAW),
                 (WIN_WALLPAPER, "STATIC", SS_OWNERDRAW),
+                (ABOUT, "STATIC", SS_OWNERDRAW),
+                (LINK_GITHUB, "BUTTON", push),
+                (LINK_WEBSITE, "BUTTON", push),
                 (EXIT, "BUTTON", push),
                 (VERSION, "STATIC", SS_OWNERDRAW),
             ];
@@ -2979,6 +3066,9 @@ mod tests {
                 ADD_FOLDER,
                 VERSION,
                 WIN_WALLPAPER,
+                ABOUT,
+                LINK_GITHUB,
+                LINK_WEBSITE,
                 THEME_SCROLL,
             ]
             .contains(&VIDEO_SOUND)
